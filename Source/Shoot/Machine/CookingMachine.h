@@ -14,6 +14,7 @@ class AItemActor;
 class USceneComponent;
 class APlateSystem;
 class UResearchProgressWidget;
+class USoundBase;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FNoParmaEvent);
 
@@ -120,6 +121,7 @@ public:
 	float GetRequiredCookTime() const;
 	UFUNCTION(BlueprintPure, Category = "Shoot|Food")
 	bool IsAttentionAvailable() const;
+	bool GetAttentionTimeLeft(float& Fraction) const;
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Food")
 	bool PerformAttention();
 
@@ -142,6 +144,10 @@ public:
 	bool CanAddFoodMateral(int32 FoodMaterialID);//能否添加食材
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Food")
 	int GetMenuFood();//取餐
+	bool IsTossPot() const { return MachineID == 1001 || MachineID == 1002; }
+	FVector GetTossMouth() const;
+	FSphere GetTossHighlightSphere() const;
+	bool CanReceiveToss(int32 IngredientID);
 	bool IsWaitingForPlate() const { return bWaitingForPlate; }
 
 
@@ -231,6 +237,7 @@ public:
 protected:
 	// Called when the game starts or when spawned
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 	virtual void Tick(float DeltaTime) override;
 
 	/** 编辑器里改 InteractionBoxExtent 时立即写进组件，关卡视口中即可看到真实判定盒 */
@@ -262,6 +269,12 @@ protected:
 private:
 	bool bWaitingForPlate = false;
 	bool bAttentionPerformed = false;
+	bool bAttentionCuePlayed = false;
+	UPROPERTY(Transient)
+	TObjectPtr<class UPanEdgeHintWidget> EdgeHint;
+
+	UPROPERTY()
+	TObjectPtr<USoundBase> AttentionCue = nullptr;
 	bool UsesAttention() const;
 	ULocalPlayer* LocalPlayer;
 

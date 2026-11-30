@@ -7,6 +7,7 @@
 #include "Item/ItemActor.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/BoxComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -135,7 +136,7 @@ void AAnimalCharacter::BeginPlay()
 	}
 	CurrentMoveSpeed = MoveSpeed; // 初始为走路速度
 	SetupPerception();
-	if (bAutoSpawn)
+	if (bAutoSpawn && !bLayEggs)
 	{
 		StartSpawning();
 	}
@@ -188,7 +189,7 @@ void AAnimalCharacter::Tick(float DeltaTime)
 	}
 
 	// 下蛋独立于 AI 距离剔除：玩家不在附近时也照常累积(受附近蛋数上限约束)
-	UpdateEggLaying(DeltaTime);
+	if (UpdateEggLaying(DeltaTime)) return;
 
 	UpdateAIDistanceCull();
 	if (!bAIActive)
@@ -607,6 +608,48 @@ void AAnimalCharacter::UpdateBehavior(float DeltaTime)
 	}
 
 	// 需求优先：中断当前活跃行为去觅食/找水
+	// The hen pen is small and open. Local steering keeps walks inside it even
+	// when a navmesh path to a nearby point would detour around the fencing.
+	if (bLayEggs && ActiveBehavior == EAnimalActiveBehavior::RoamInRange)
+	{
+		CurrentBehavior = ActiveBehavior;
+		if (bSeekingNeed && !NeedSourceActor.IsValid() && GetWorld()->GetTimeSeconds() >= NextNeedSearchTime)
+		{
+			const EAnimalNeed Need = Thirst >= Hunger ? EAnimalNeed::Water : EAnimalNeed::Food;
+			AActor* Source = FindNearestNeedSource(Need);
+			if (Source && FVector::DistSquared2D(Source->GetActorLocation(), HomeLocation) <= FMath::Square(WanderRadius))
+			{
+				ActiveNeed = Need;
+				NeedSourceActor = Source;
+				CurrentDestination = Source->GetActorLocation();
+				bHasDestination = true;
+			}
+			NextNeedSearchTime = GetWorld()->GetTimeSeconds() + 2.f;
+		}
+		if (bSeekingNeed && NeedSourceActor.IsValid() && (bIsEating || bIsDrinking ||
+			FVector::DistSquared2D(GetActorLocation(), NeedSourceActor->GetActorLocation()) <= FMath::Square(NeedInteractDistance)))
+		{
+			if (!bIsEating && !bIsDrinking) StartConsumingNeed(ActiveNeed);
+			UpdateSeekNeed(DeltaTime);
+			return;
+		}
+		if (!bHasDestination || WaitRemaining <= 0.f)
+		{
+			const FVector2D Offset = FMath::RandPointInCircle(WanderRadius);
+			CurrentDestination = NeedSourceActor.IsValid() ? NeedSourceActor->GetActorLocation() : HomeLocation + FVector(Offset, 0.f);
+			bHasDestination = true;
+			WaitRemaining = FMath::FRandRange(2.f, 4.f);
+		}
+		WaitRemaining -= DeltaTime;
+		const FVector ToGoal = CurrentDestination - GetActorLocation();
+		if (ToGoal.SizeSquared2D() > FMath::Square(ArriveThreshold))
+		{
+			GetCharacterMovement()->MaxWalkSpeed = MoveSpeed;
+			AddMovementInput(ToGoal.GetSafeNormal2D());
+		}
+		return;
+	}
+
 	if (bSeekingNeed)
 	{
 		CurrentBehavior = EAnimalActiveBehavior::SeekNeed;
@@ -1116,6 +1159,7 @@ FVector AAnimalCharacter::GetRandomPointInNavMesh(float Radius) const
 // ============================================================
 void AAnimalCharacter::StartSpawning()
 {
+	if (bLayEggs) return;
 	if (SpawnActorClasses.Num() == 0)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("AAnimalCharacter::StartSpawning: SpawnActorClasses 为空，无法生成"));
@@ -1156,6 +1200,8 @@ AActor* AAnimalCharacter::SpawnOnce()
 
 AActor* AAnimalCharacter::DoSpawn()
 {
+	// Hens lay only after returning to their nest, including when startled.
+	if (bLayEggs) return nullptr;
 	// 处于饥饿/口渴(需求)状态时抑制生成行为(由 bDisableSpawnWhenNeeding 控制是否启用)
 	if (bDisableSpawnWhenNeeding && bSeekingNeed)
 	{
@@ -1254,7 +1300,7 @@ int32 AAnimalCharacter::CountNearbyEggs() const
 		return 0;
 	}
 	int32 Count = 0;
-	const FVector Loc = GetActorLocation();
+	const FVector Loc = HomeLocation;
 	const float RadiusSq = NearbyEggCheckRadius * NearbyEggCheckRadius;
 	for (const FSpawnClassEntry& Entry : SpawnActorClasses)
 	{
@@ -1263,7 +1309,7 @@ int32 AAnimalCharacter::CountNearbyEggs() const
 		UGameplayStatics::GetAllActorsOfClass(World, Entry.Class, Found);
 		for (AActor* A : Found)
 		{
-			if (A && FVector::DistSquared(A->GetActorLocation(), Loc) <= RadiusSq)
+			if (IsValid(A) && !A->GetAttachParentActor() && FVector::DistSquared2D(A->GetActorLocation(), Loc) <= RadiusSq)
 			{
 				Count++;
 			}
@@ -1290,69 +1336,118 @@ AActor* AAnimalCharacter::LayEggOnGround()
 		return nullptr;
 	}
 
-	// 落在脚边地面(不用骨骼 Socket)：胶囊底部略上方，带一点前后/左右随机
-	const float HalfHeight = GetCapsuleComponent() ? GetCapsuleComponent()->GetScaledCapsuleHalfHeight() : 90.f;
-	const FVector Forward = GetActorForwardVector().GetSafeNormal2D();
-	const FVector Right = FVector::CrossProduct(FVector::UpVector, Forward);
-	const FVector Offset = Forward * FMath::FRandRange(20.f, 70.f) + Right * FMath::FRandRange(-40.f, 40.f);
-	FVector SpawnLocation = GetActorLocation() + Offset;
-	SpawnLocation.Z = GetActorLocation().Z - HalfHeight + 10.f;
-
-	FActorSpawnParameters Params;
-	Params.Owner = this;
-	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-	AActor* Spawned = World->SpawnActor<AActor>(ClassToSpawn, SpawnLocation, FRotator(0.f, FMath::FRandRange(0.f, 360.f), 0.f), Params);
-	if (Spawned)
+	// Try adjoining spots behind the resting hen. Existing eggs keep their places.
+	const FVector Rear = -GetActorForwardVector().GetSafeNormal2D();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(HenNestFloor), false, this);
+	TArray<AActor*> Eggs;
+	UGameplayStatics::GetAllActorsOfClass(World, ClassToSpawn, Eggs);
+	for (const float Angle : {0.f, -40.f, 40.f, -75.f, 75.f})
 	{
-		SpawnedCount++;
+		const FVector Spot = GetActorLocation() + Rear.RotateAngleAxis(Angle, FVector::UpVector) * 34.f;
+		if (Eggs.ContainsByPredicate([&Spot](const AActor* Egg)
+			{ return IsValid(Egg) && !Egg->GetAttachParentActor() && FVector::DistSquared2D(Spot, Egg->GetActorLocation()) < FMath::Square(20.f); }))
+			continue;
+		FHitResult Floor;
+		if (!World->LineTraceSingleByObjectType(Floor, Spot, Spot - FVector(0,0,240),
+			FCollisionObjectQueryParams(ECC_WorldStatic), Params) || Floor.ImpactNormal.Z < 0.7f)
+			continue;
+
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.Owner = this;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		AActor* Egg = World->SpawnActor<AActor>(ClassToSpawn, Floor.ImpactPoint, GetActorRotation(), SpawnParams);
+		if (!Egg) return nullptr;
+		if (UPrimitiveComponent* Body = Cast<UPrimitiveComponent>(Egg->GetRootComponent()))
+		{
+			Body->SetSimulatePhysics(false);
+			Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			const float Bottom = Body->Bounds.Origin.Z - Body->Bounds.BoxExtent.Z;
+			Egg->AddActorWorldOffset(FVector(0, 0, Floor.ImpactPoint.Z - Bottom), false, nullptr, ETeleportType::TeleportPhysics);
+		}
+		++SpawnedCount;
+		return Egg;
 	}
-	return Spawned;
+	return nullptr;
 }
 
-void AAnimalCharacter::UpdateEggLaying(float DeltaTime)
+bool AAnimalCharacter::UpdateEggLaying(float DeltaTime)
 {
-	if (!bLayEggs || bDie || SpawnActorClasses.Num() == 0)
-	{
-		return;
-	}
-
-	// 逃跑/警觉中不下蛋(这期间由逃跑掉落负责)，跑完再继续计时
-	if (bFleeing || bAlerting)
-	{
-		LayEggRemaining = FMath::Max(LayEggRemaining, 3.f);
-		return;
-	}
-
+	if (!bLayEggs || SpawnActorClasses.IsEmpty()) return false;
 	if (LayEggRemaining > 0.f)
 	{
 		LayEggRemaining -= DeltaTime;
-		if (LayEggRemaining > 0.f)
-		{
-			return;
-		}
+		return false;
 	}
 
-	NearbyEggCount = CountNearbyEggs();
-	if (MaxNearbyEggs >= 0 && NearbyEggCount >= MaxNearbyEggs)
+	// A new cycle starts only if the nest still has room.
+	// 警觉(问号)阶段不打断下蛋，只有真正逃跑或被蛋数上限挡住才推迟。
+	if (NestApproachTime == 0.f && NestPoseTime == 0.f)
 	{
-		// 周围蛋数已到上限：暂停，等玩家捡走后再下
-		LayEggRemaining = 10.f;
-		return;
+		NearbyEggCount = CountNearbyEggs();
+		if (bFleeing || (MaxNearbyEggs >= 0 && NearbyEggCount >= MaxNearbyEggs)
+			|| (MaxSpawnCount >= 0 && SpawnedCount >= MaxSpawnCount))
+		{
+			LayEggRemaining = 4.f;
+			return false;
+		}
+		bHasDestination = false;
+		WaitRemaining = 0.f;
 	}
 
-	if (LayEggOnGround())
+	constexpr float LayAt = 1.4f;
+	if (FVector::DistSquared2D(GetActorLocation(), HomeLocation) > FMath::Square(45.f)
+		&& NestPoseTime < LayAt)
 	{
-		const float Jitter = FMath::FRandRange(-LayEggIntervalJitter, LayEggIntervalJitter);
-		LayEggRemaining = FMath::Max(5.f, LayEggInterval + Jitter);
-		if (bEnableDebugLog)
+		// A passing pawn can push a settled hen. Return before placing an egg.
+		if (NestPoseTime > 0.f)
 		{
-			UE_LOG(LogTemp, Log, TEXT("[%s] 下蛋(周围已有 %d 颗)，下次约 %.1f 秒后"), *GetName(), NearbyEggCount, LayEggRemaining);
+			GetMesh()->SetRelativeLocation(NestMeshStart);
+			NestPoseTime = 0.f;
 		}
+		AAIController* AI = GetAnimalController();
+		if (!AI || NestApproachTime > 8.f)
+		{
+			NestApproachTime = 0.f;
+			LayEggRemaining = 4.f;
+			return false;
+		}
+		if (ActiveBehavior == EAnimalActiveBehavior::RoamInRange)
+		{
+			GetCharacterMovement()->MaxWalkSpeed = MoveSpeed;
+			AddMovementInput((HomeLocation - GetActorLocation()).GetSafeNormal2D());
+		}
+		else if (NestApproachTime == 0.f || FMath::FloorToInt(NestApproachTime + DeltaTime) != FMath::FloorToInt(NestApproachTime))
+		{
+			GetCharacterMovement()->MaxWalkSpeed = MoveSpeed;
+			AI->MoveToLocation(HomeLocation, 15.f, false, true, true);
+		}
+		NestApproachTime += DeltaTime;
+		return true;
 	}
-	else
+
+	constexpr float StandAt = 2.2f;
+	if (NestPoseTime == 0.f)
 	{
-		LayEggRemaining = 10.f;
+		if (AAIController* AI = GetAnimalController()) AI->StopMovement();
+		GetCharacterMovement()->StopMovementImmediately();
+		NestMeshStart = GetMesh()->GetRelativeLocation();
 	}
+	const float Previous = NestPoseTime;
+	NestPoseTime += DeltaTime;
+	const float Crouch = FMath::Min(FMath::Clamp(NestPoseTime / 0.6f, 0.f, 1.f),
+		FMath::Clamp((StandAt - NestPoseTime) / 0.6f, 0.f, 1.f));
+	GetMesh()->SetRelativeLocation(NestMeshStart - FVector(0, 0, 8.f * FMath::SmoothStep(0.f, 1.f, Crouch)));
+	if (Previous < LayAt && NestPoseTime >= LayAt)
+	{
+		const bool bHasSpace = MaxNearbyEggs < 0 || CountNearbyEggs() < MaxNearbyEggs;
+		if (bHasSpace) LayEggOnGround();
+	}
+	if (NestPoseTime >= StandAt)
+	{
+		NestApproachTime = NestPoseTime = 0.f;
+		LayEggRemaining = FMath::Max(5.f, LayEggInterval + FMath::FRandRange(-LayEggIntervalJitter, LayEggIntervalJitter));
+	}
+	return true;
 }
 
 void AAnimalCharacter::SpawnTick()

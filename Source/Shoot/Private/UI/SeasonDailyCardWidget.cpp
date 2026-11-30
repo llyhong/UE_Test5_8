@@ -14,6 +14,8 @@
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
+#include "Components/Overlay.h"
+#include "Components/OverlaySlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -41,14 +43,38 @@ namespace
 	constexpr float CardFadeOutSeconds = 0.4f;
 	constexpr float HudSuppressInterval = 0.25f;
 
-	/** 星级演出时间轴：逐颗点亮 → 定性文案 → 理由逐条 → 收尾 */
-	constexpr float RevealStarStart = 0.35f;
-	constexpr float RevealStarStep = 0.18f;
-	constexpr float RevealStarPop = 0.28f;
-	constexpr float RevealPhraseAt = 1.30f;
-	constexpr float RevealReasonStart = 1.52f;
+	/** 星级演出时间轴：Banner 弹入 → 五星依次弹出 → 达标星点亮 → 定性文案 → 理由 */
+	constexpr float RevealBannerAt = 0.02f;
+	constexpr float RevealBannerDur = 0.30f;
+	constexpr float RevealStarIntroStart = 0.18f;
+	constexpr float RevealStarIntroStep = 0.07f;
+	constexpr float RevealStarIntroDur = 0.34f;
+	constexpr float RevealStarLightStart = 0.80f;
+	constexpr float RevealStarLightStep = 0.17f;
+	constexpr float RevealStarBounceDur = 0.30f;
+	constexpr float RevealPhraseAt = 1.55f;
+	constexpr float RevealReasonStart = 1.75f;
 	constexpr float RevealReasonStep = 0.16f;
-	constexpr float RevealDoneAt = 2.45f;
+	constexpr float RevealDoneAt = 2.60f;
+
+	constexpr float CardWidthCentered = 880.f;
+	constexpr float CardWidthSide = 720.f;
+	constexpr float StarArtSize = 112.f;
+
+	/** 回弹缓动：0 → 1 的过程中会先冲过 1 再落回 */
+	float EaseOutBack(float T)
+	{
+		constexpr float C1 = 1.70158f;
+		constexpr float C3 = C1 + 1.f;
+		const float U = T - 1.f;
+		return 1.f + C3 * U * U * U + C1 * U * U;
+	}
+
+	float EaseOutCubic(float T)
+	{
+		const float U = 1.f - T;
+		return 1.f - U * U * U;
+	}
 
 	const TCHAR* StarTierTablePath = TEXT("/Game/_Demo/Data/DT_StarTiers.DT_StarTiers");
 	const TCHAR* StarReasonTablePath = TEXT("/Game/_Demo/Data/DT_StarReasons.DT_StarReasons");
@@ -154,6 +180,17 @@ namespace
 	{
 		return bOneDecimal ? FString::Printf(TEXT("%.1f"), Value)
 			: FText::AsNumber(FMath::RoundToInt(Value)).ToString();
+	}
+
+	/** 理由行已自带 ✓ / ! 图标，去掉数据表文案里的字符前缀 */
+	FString StripReasonGlyph(const FString& In)
+	{
+		FString Out = In.TrimStartAndEnd();
+		if (Out.StartsWith(TEXT("✓")) || Out.StartsWith(TEXT("○")) || Out.StartsWith(TEXT("✗")))
+		{
+			Out = Out.RightChop(1).TrimStartAndEnd();
+		}
+		return Out;
 	}
 
 	/** 内置兜底档位（数据表缺失 / 缺行时仍能用） */
@@ -402,6 +439,29 @@ USeasonDailyCardWidget::USeasonDailyCardWidget(const FObjectInitializer& ObjectI
 	static ConstructorHelpers::FObjectFinder<USoundBase> WinFinder(TEXT("/Game/Audio/MUSIC/Waves/MUS_Crop_Win_Long_All.MUS_Crop_Win_Long_All"));
 	RowTickSound = TickFinder.Object;
 	WinSound = WinFinder.Object;
+
+	static ConstructorHelpers::FObjectFinder<UTexture2D> GoldStar(TEXT("/Game/_Demo/Textures/UI/T_YellowStar.T_YellowStar"));
+	static ConstructorHelpers::FObjectFinder<UTexture2D> GreyStar(TEXT("/Game/_Demo/Textures/UI/T_GreyStar.T_GreyStar"));
+	static ConstructorHelpers::FObjectFinder<UTexture2D> Coin(TEXT("/Game/_Demo/Textures/ICON/T_UI_Coin.T_UI_Coin"));
+	static ConstructorHelpers::FObjectFinder<UTexture2D> Warning(TEXT("/Game/_Demo/Textures/ICON/T_Event_Warning.T_Event_Warning"));
+	GoldStarTexture = GoldStar.Object;
+	GreyStarTexture = GreyStar.Object;
+	CoinTexture = Coin.Object;
+	WarningTexture = Warning.Object;
+}
+
+const TCHAR* USeasonDailyCardWidget::BlueprintCardPath()
+{
+	return TEXT("/Game/_Demo/UI/WBP_SeasonDailyCard.WBP_SeasonDailyCard_C");
+}
+
+UClass* USeasonDailyCardWidget::ResolveCardClass()
+{
+	if (UClass* BlueprintClass = LoadClass<USeasonDailyCardWidget>(nullptr, BlueprintCardPath()))
+	{
+		return BlueprintClass;
+	}
+	return USeasonDailyCardWidget::StaticClass();
 }
 
 void USeasonDailyCardWidget::ShowForPlayer(APlayerController* PC, const USeasonSystem* Season, bool bAwaitNextDay)
@@ -418,7 +478,7 @@ void USeasonDailyCardWidget::ShowForPlayer(APlayerController* PC, const USeasonS
 	}
 	if (!IsValid(Card))
 	{
-		Card = CreateWidget<USeasonDailyCardWidget>(PC, USeasonDailyCardWidget::StaticClass());
+		Card = CreateWidget<USeasonDailyCardWidget>(PC, ResolveCardClass());
 		if (!Card)
 		{
 			return;
@@ -482,10 +542,14 @@ void USeasonDailyCardWidget::ApplyLayout(bool bCentered)
 		CardSlot->SetAutoSize(true);
 	}
 
-	const float Width = bCentered ? 760.f : 460.f;
+	const float Width = bCentered ? CardWidthCentered : CardWidthSide;
 	if (USizeBox* CardWidth = Cast<USizeBox>(WidgetTree->FindWidget(TEXT("CardWidth"))))
 	{
 		CardWidth->SetWidthOverride(Width);
+	}
+	if (ScoreBadgeBox)
+	{
+		ScoreBadgeBox->SetVisibility(bCentered ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 	}
 	for (UTextBlock* Block : {DayText, PhraseText, GapText, RevenueText, ProfitText})
 	{
@@ -498,14 +562,7 @@ void USeasonDailyCardWidget::ApplyLayout(bool bCentered)
 	{
 		if (Reason)
 		{
-			Reason->SetWrapTextAt(Width - 120.f);
-		}
-	}
-	for (UTextBlock* Star : StarTexts)
-	{
-		if (Star)
-		{
-			Star->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), bCentered ? 54 : 40));
+			Reason->SetWrapTextAt(Width - 140.f);
 		}
 	}
 	if (UWidget* Backdrop = WidgetTree->FindWidget(TEXT("BackdropBlur")))
@@ -680,9 +737,15 @@ TSharedRef<SWidget> USeasonDailyCardWidget::RebuildWidget()
 {
 	if (WidgetTree->RootWidget)
 	{
+		BindDesignerWidgets();
 		return Super::RebuildWidget();
 	}
+	BuildDefaultLayout();
+	return Super::RebuildWidget();
+}
 
+void USeasonDailyCardWidget::BuildDefaultLayout()
+{
 	SetIsFocusable(true);
 	SetVisibility(ESlateVisibility::HitTestInvisible);
 
@@ -711,7 +774,7 @@ TSharedRef<SWidget> USeasonDailyCardWidget::RebuildWidget()
 	CardSlot->SetAutoSize(true);
 
 	USizeBox* CardWidth = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("CardWidth"));
-	CardWidth->SetWidthOverride(760.f);
+	CardWidth->SetWidthOverride(CardWidthCentered);
 	CardBorder->SetContent(CardWidth);
 	UBorder* Inset = Panel(WidgetTree, TEXT("CardInset"), TEXT("FFF6E5"), TEXT("E4C68A"), 22.f);
 	Inset->SetPadding(FMargin(26.f, 20.f));
@@ -719,54 +782,140 @@ TSharedRef<SWidget> USeasonDailyCardWidget::RebuildWidget()
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Column"));
 	Inset->SetContent(Column);
 
-	// 标题
-	UHorizontalBox* TitleRow = WidgetTree->ConstructWidget<UHorizontalBox>();
-	Column->AddChildToVerticalBox(TitleRow)->SetHorizontalAlignment(HAlign_Center);
-	for (int32 Index = 0; Index < 3; ++Index)
+	// 标题 Banner：厚金边 + 金色填充 + 内缘高光，和星星贴纸同一套塑料质感
+	USizeBox* BannerBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("BannerBox"));
+	BannerBox->SetWidthOverride(520.f);
+	BannerBox->SetHeightOverride(112.f);
+	Column->AddChildToVerticalBox(BannerBox)->SetHorizontalAlignment(HAlign_Center);
+	UCanvasPanel* BannerCanvas = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("BannerCanvas"));
+	BannerBox->SetContent(BannerCanvas);
+
+	auto AddLeaf = [this, BannerCanvas](FVector2D Position, float Angle)
 	{
-		if (Index == 1)
-		{
-			UTextBlock* Title = Text(WidgetTree, TEXT("Title"), FText::FromString(TEXT("今日评价")), 40, TEXT("75512C"));
-			FSlateFontInfo Font = Title->GetFont();
-			Font.OutlineSettings.OutlineSize = 2;
-			Font.OutlineSettings.OutlineColor = DailyCardColor(TEXT("FFF9E9"));
-			Title->SetFont(Font);
-			Title->SetShadowOffset(FVector2D(0.f, 2.f));
-			Title->SetShadowColorAndOpacity(DailyCardColor(TEXT("E8C79C")));
-			TitleRow->AddChildToHorizontalBox(Title)->SetPadding(FMargin(12.f, 0.f));
-		}
-		else
-		{
-			UImage* Leaf = WidgetTree->ConstructWidget<UImage>();
-			FSlateRoundedBoxBrush LeafBrush(DailyCardColor(TEXT("A4BD49")), FVector4(2.f, 16.f, 2.f, 16.f));
-			LeafBrush.ImageSize = FVector2D(15.f, 27.f);
-			Leaf->SetBrush(LeafBrush);
-			Leaf->SetRenderTransformAngle(Index == 0 ? -35.f : 35.f);
-			Leaf->SetVisibility(ESlateVisibility::HitTestInvisible);
-			TitleRow->AddChildToHorizontalBox(Leaf)->SetVerticalAlignment(VAlign_Center);
-		}
-	}
+		UImage* Leaf = WidgetTree->ConstructWidget<UImage>();
+		FSlateRoundedBoxBrush LeafBrush(DailyCardColor(TEXT("A4BD49")), FVector4(2.f, 18.f, 2.f, 18.f));
+		LeafBrush.ImageSize = FVector2D(22.f, 46.f);
+		Leaf->SetBrush(LeafBrush);
+		Leaf->SetRenderTransformAngle(Angle);
+		Leaf->SetVisibility(ESlateVisibility::HitTestInvisible);
+		UCanvasPanelSlot* LeafSlot = BannerCanvas->AddChildToCanvas(Leaf);
+		LeafSlot->SetPosition(Position);
+		LeafSlot->SetSize(FVector2D(22.f, 46.f));
+	};
+	AddLeaf(FVector2D(8.f, 22.f), -40.f);
+	AddLeaf(FVector2D(18.f, 42.f), -74.f);
+	AddLeaf(FVector2D(490.f, 22.f), 40.f);
+	AddLeaf(FVector2D(482.f, 42.f), 74.f);
+
+	BannerBorder = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Banner"));
+	BannerBorder->SetBrush(FSlateRoundedBoxBrush(DailyCardColor(TEXT("C6862A")), 27.f));
+	BannerBorder->SetPadding(FMargin(6.f));
+	UCanvasPanelSlot* BannerSlot = BannerCanvas->AddChildToCanvas(BannerBorder);
+	BannerSlot->SetPosition(FVector2D(26.f, 4.f));
+	BannerSlot->SetSize(FVector2D(468.f, 96.f));
+
+	UBorder* BannerFill = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("BannerFill"));
+	BannerFill->SetBrush(FSlateRoundedBoxBrush(DailyCardColor(TEXT("F6C347")), 22.f));
+	BannerFill->SetPadding(FMargin(3.f));
+	BannerBorder->SetContent(BannerFill);
+
+	UBorder* BannerShine = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("BannerShine"));
+	BannerShine->SetBrush(FSlateRoundedBoxBrush(FLinearColor::Transparent, 18.f,
+		DailyCardColor(TEXT("FFFFFF")).CopyWithNewOpacity(0.37f), 3.f));
+	BannerShine->SetPadding(FMargin(0.f));
+	BannerShine->SetHorizontalAlignment(HAlign_Center);
+	BannerShine->SetVerticalAlignment(VAlign_Center);
+	BannerFill->SetContent(BannerShine);
+
+	UTextBlock* Title = Text(WidgetTree, TEXT("Title"), FText::FromString(TEXT("今日评价")), 41, TEXT("7A4A16"));
+	Title->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 41));
+	Title->SetJustification(ETextJustify::Center);
+	BannerShine->SetContent(Title);
 
 	DayText = Text(WidgetTree, TEXT("Day"), FText(), 20, TEXT("966C43"));
 	DayText->SetJustification(ETextJustify::Center);
-	Column->AddChildToVerticalBox(DayText)->SetPadding(FMargin(0.f, 6.f, 0.f, 6.f));
+	Column->AddChildToVerticalBox(DayText)->SetPadding(FMargin(0.f, 10.f, 0.f, 10.f));
 
-	// 五颗星
+	// 星级托盘 + 综合评分徽章
+	UHorizontalBox* MidRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("MidRow"));
+	UVerticalBoxSlot* MidRowSlot = Column->AddChildToVerticalBox(MidRow);
+	MidRowSlot->SetPadding(FMargin(0.f, 2.f, 0.f, 8.f));
+	MidRowSlot->SetHorizontalAlignment(HAlign_Center);
+
+	UBorder* StarPlate = Panel(WidgetTree, TEXT("StarPlate"), TEXT("FFF7E3"), TEXT("F0DAB3"), 20.f);
+	StarPlate->SetPadding(FMargin(14.f, 12.f));
+	StarPlate->SetVerticalAlignment(VAlign_Center);
+	MidRow->AddChildToHorizontalBox(StarPlate);
 	UHorizontalBox* StarRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("StarRow"));
-	UVerticalBoxSlot* StarRowSlot = Column->AddChildToVerticalBox(StarRow);
-	StarRowSlot->SetPadding(FMargin(0.f, 2.f, 0.f, 8.f));
-	StarRowSlot->SetHorizontalAlignment(HAlign_Center);
-	StarTexts.Reset();
+	StarPlate->SetContent(StarRow);
+	StarIcons.Reset();
 	for (int32 Index = 0; Index < 5; ++Index)
 	{
-		UTextBlock* Star = Text(WidgetTree, *FString::Printf(TEXT("Star%d"), Index),
-			FText::FromString(TEXT("☆")), 54, TEXT("D9CDB4"));
-		Star->SetJustification(ETextJustify::Center);
+		USizeBox* StarBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(),
+			*FString::Printf(TEXT("StarBox%d"), Index));
+		StarBox->SetWidthOverride(StarArtSize);
+		StarBox->SetHeightOverride(StarArtSize);
+		UImage* Star = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(),
+			*FString::Printf(TEXT("Star%d"), Index));
+		FSlateBrush StarBrush;
+		StarBrush.SetResourceObject(GreyStarTexture);
+		StarBrush.DrawAs = ESlateBrushDrawType::Image;
+		StarBrush.ImageSize = FVector2D(StarArtSize, StarArtSize);
+		Star->SetBrush(StarBrush);
+		Star->SetVisibility(ESlateVisibility::HitTestInvisible);
 		Star->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
-		UHorizontalBoxSlot* StarSlot = StarRow->AddChildToHorizontalBox(Star);
-		StarSlot->SetPadding(FMargin(Index == 0 ? 0.f : 4.f, 0.f, Index == 4 ? 0.f : 4.f, 0.f));
-		StarTexts.Add(Star);
+		StarBox->SetContent(Star);
+		UHorizontalBoxSlot* StarSlot = StarRow->AddChildToHorizontalBox(StarBox);
+		StarSlot->SetPadding(FMargin(3.f, 0.f));
+		StarIcons.Add(Star);
 	}
+
+	// 综合评分徽章：外环 + 档位色细环 + 奶油内盘
+	ScoreBadgeBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ScoreBadge"));
+	ScoreBadgeBox->SetWidthOverride(156.f);
+	ScoreBadgeBox->SetHeightOverride(156.f);
+	UHorizontalBoxSlot* BadgeSlot = MidRow->AddChildToHorizontalBox(ScoreBadgeBox);
+	BadgeSlot->SetPadding(FMargin(26.f, 0.f, 0.f, 0.f));
+	BadgeSlot->SetVerticalAlignment(VAlign_Center);
+	UOverlay* BadgeLayers = WidgetTree->ConstructWidget<UOverlay>();
+	ScoreBadgeBox->SetContent(BadgeLayers);
+
+	UBorder* Track = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ScoreTrack"));
+	Track->SetBrush(FSlateRoundedBoxBrush(DailyCardColor(TEXT("EBDCBE")), 78.f));
+	Track->SetPadding(FMargin(0.f));
+	Track->SetVisibility(ESlateVisibility::HitTestInvisible);
+	UOverlaySlot* TrackSlot = BadgeLayers->AddChildToOverlay(Track);
+	TrackSlot->SetHorizontalAlignment(HAlign_Fill);
+	TrackSlot->SetVerticalAlignment(VAlign_Fill);
+
+	UBorder* AccentRing = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ScoreRing"));
+	AccentRing->SetBrush(FSlateRoundedBoxBrush(FLinearColor::Transparent, 72.f, DailyCardColor(TEXT("527D32")), 4.f));
+	AccentRing->SetPadding(FMargin(0.f));
+	AccentRing->SetVisibility(ESlateVisibility::HitTestInvisible);
+	UOverlaySlot* RingSlot = BadgeLayers->AddChildToOverlay(AccentRing);
+	RingSlot->SetHorizontalAlignment(HAlign_Fill);
+	RingSlot->SetVerticalAlignment(VAlign_Fill);
+	RingSlot->SetPadding(FMargin(6.f));
+
+	UBorder* Disc = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("ScoreDisc"));
+	Disc->SetBrush(FSlateRoundedBoxBrush(DailyCardColor(TEXT("FFFAEE")), 63.f, DailyCardColor(TEXT("F0E2C7")), 1.f));
+	Disc->SetPadding(FMargin(0.f));
+	Disc->SetHorizontalAlignment(HAlign_Center);
+	Disc->SetVerticalAlignment(VAlign_Center);
+	Disc->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	UOverlaySlot* DiscSlot = BadgeLayers->AddChildToOverlay(Disc);
+	DiscSlot->SetHorizontalAlignment(HAlign_Fill);
+	DiscSlot->SetVerticalAlignment(VAlign_Fill);
+	DiscSlot->SetPadding(FMargin(14.f));
+
+	UVerticalBox* ScoreColumn = WidgetTree->ConstructWidget<UVerticalBox>();
+	Disc->SetContent(ScoreColumn);
+	ScoreText = Text(WidgetTree, TEXT("ScoreText"), FText::FromString(TEXT("0")), 54, TEXT("527D32"));
+	ScoreText->SetJustification(ETextJustify::Center);
+	ScoreColumn->AddChildToVerticalBox(ScoreText)->SetHorizontalAlignment(HAlign_Center);
+	UTextBlock* ScoreLabel = Text(WidgetTree, NAME_None, FText::FromString(TEXT("综合评分")), 15, TEXT("966C43"));
+	ScoreLabel->SetJustification(ETextJustify::Center);
+	ScoreColumn->AddChildToVerticalBox(ScoreLabel)->SetHorizontalAlignment(HAlign_Center);
 
 	// 定性文案 + 差距提示
 	PhraseText = Text(WidgetTree, TEXT("Phrase"), FText(), 34, TEXT("A76513"));
@@ -788,39 +937,120 @@ TSharedRef<SWidget> USeasonDailyCardWidget::RebuildWidget()
 	for (int32 Index = 0; Index < 2; ++Index)
 	{
 		UBorder* Tile = Panel(WidgetTree, *FString::Printf(TEXT("Metric%d"), Index), MetricFills[Index], MetricRims[Index], 18.f);
-		Tile->SetPadding(FMargin(20.f, 12.f));
+		Tile->SetPadding(FMargin(18.f, 10.f));
 		UHorizontalBoxSlot* TileSlot = Metrics->AddChildToHorizontalBox(Tile);
 		TileSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 		TileSlot->SetPadding(FMargin(Index == 0 ? 0.f : 8.f, 0.f, Index == 1 ? 0.f : 8.f, 0.f));
+
+		UHorizontalBox* TileRow = WidgetTree->ConstructWidget<UHorizontalBox>();
+		Tile->SetContent(TileRow);
+		USizeBox* IconBox = WidgetTree->ConstructWidget<USizeBox>();
+		IconBox->SetWidthOverride(46.f);
+		IconBox->SetHeightOverride(46.f);
+		UImage* Icon = WidgetTree->ConstructWidget<UImage>();
+		FSlateBrush IconBrush;
+		IconBrush.SetResourceObject(CoinTexture);
+		IconBrush.DrawAs = ESlateBrushDrawType::Image;
+		IconBrush.ImageSize = FVector2D(46.f, 46.f);
+		Icon->SetBrush(IconBrush);
+		Icon->SetVisibility(ESlateVisibility::HitTestInvisible);
+		IconBox->SetContent(Icon);
+		UHorizontalBoxSlot* IconSlot = TileRow->AddChildToHorizontalBox(IconBox);
+		IconSlot->SetVerticalAlignment(VAlign_Center);
+		IconSlot->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
+
 		UVerticalBox* TileColumn = WidgetTree->ConstructWidget<UVerticalBox>();
-		Tile->SetContent(TileColumn);
-		TileColumn->AddChildToVerticalBox(Text(WidgetTree, NAME_None, FText::FromString(MetricLabels[Index]), 20, TEXT("75512C")))
-			->SetHorizontalAlignment(HAlign_Center);
+		UHorizontalBoxSlot* ColumnSlot = TileRow->AddChildToHorizontalBox(TileColumn);
+		ColumnSlot->SetVerticalAlignment(VAlign_Center);
+		TileColumn->AddChildToVerticalBox(Text(WidgetTree, NAME_None, FText::FromString(MetricLabels[Index]), 19, TEXT("75512C")))
+			->SetHorizontalAlignment(HAlign_Left);
 		*MetricValues[Index] = Text(WidgetTree, *FString::Printf(TEXT("MetricValue%d"), Index == 0 ? 0 : 2),
-			FText(), 38, TEXT("527D32"));
-		(*MetricValues[Index])->SetJustification(ETextJustify::Center);
-		TileColumn->AddChildToVerticalBox(*MetricValues[Index])->SetPadding(FMargin(0.f, 6.f, 0.f, 0.f));
+			FText(), 34, TEXT("527D32"));
+		(*MetricValues[Index])->SetJustification(ETextJustify::Left);
+		TileColumn->AddChildToVerticalBox(*MetricValues[Index])->SetPadding(FMargin(0.f, 2.f, 0.f, 0.f));
 	}
 
-	// 理由列表
+	// 理由列表：圆角行 + 勾徽章 / 感叹号图标
 	UVerticalBox* ReasonBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("ReasonBox"));
 	Column->AddChildToVerticalBox(ReasonBox)->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
 	ReasonTexts.Reset();
+	ReasonRows.Reset();
+	ReasonPassChips.Reset();
+	ReasonFailIcons.Reset();
 	for (int32 Index = 0; Index < 3; ++Index)
 	{
-		UTextBlock* Reason = Text(WidgetTree, *FString::Printf(TEXT("Reason%d"), Index), FText(), 20, TEXT("75512C"));
+		UBorder* Row = Panel(WidgetTree, *FString::Printf(TEXT("ReasonRow%d"), Index),
+			TEXT("FFFAEE"), TEXT("EAD9BA"), 13.f);
+		Row->SetPadding(FMargin(12.f, 7.f));
+		Row->SetRenderTransformPivot(FVector2D(0.f, 0.5f));
+		ReasonBox->AddChildToVerticalBox(Row)->SetPadding(FMargin(0.f, 0.f, 0.f, 10.f));
+
+		UHorizontalBox* RowContent = WidgetTree->ConstructWidget<UHorizontalBox>();
+		Row->SetContent(RowContent);
+
+		USizeBox* ReasonBadgeBox = WidgetTree->ConstructWidget<USizeBox>();
+		ReasonBadgeBox->SetWidthOverride(28.f);
+		ReasonBadgeBox->SetHeightOverride(28.f);
+		UOverlay* ReasonBadgeLayers = WidgetTree->ConstructWidget<UOverlay>();
+		ReasonBadgeBox->SetContent(ReasonBadgeLayers);
+		UHorizontalBoxSlot* ReasonBadgeSlot = RowContent->AddChildToHorizontalBox(ReasonBadgeBox);
+		ReasonBadgeSlot->SetVerticalAlignment(VAlign_Center);
+		ReasonBadgeSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
+
+		UBorder* PassChip = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(),
+			*FString::Printf(TEXT("ReasonPass%d"), Index));
+		PassChip->SetBrush(FSlateRoundedBoxBrush(DailyCardColor(TEXT("E4EFD9")), 14.f,
+			DailyCardColor(TEXT("A9C48C")), 2.f));
+		PassChip->SetPadding(FMargin(0.f));
+		PassChip->SetHorizontalAlignment(HAlign_Center);
+		PassChip->SetVerticalAlignment(VAlign_Center);
+		PassChip->SetVisibility(ESlateVisibility::HitTestInvisible);
+		UTextBlock* Check = Text(WidgetTree, NAME_None, FText::FromString(TEXT("✓")), 15, TEXT("4E7A2E"));
+		Check->SetJustification(ETextJustify::Center);
+		PassChip->SetContent(Check);
+		UOverlaySlot* PassSlot = ReasonBadgeLayers->AddChildToOverlay(PassChip);
+		PassSlot->SetHorizontalAlignment(HAlign_Fill);
+		PassSlot->SetVerticalAlignment(VAlign_Fill);
+
+		UImage* FailIcon = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(),
+			*FString::Printf(TEXT("ReasonFail%d"), Index));
+		FSlateBrush WarnBrush;
+		WarnBrush.SetResourceObject(WarningTexture);
+		WarnBrush.DrawAs = ESlateBrushDrawType::Image;
+		WarnBrush.ImageSize = FVector2D(30.f, 30.f);
+		FailIcon->SetBrush(WarnBrush);
+		FailIcon->SetVisibility(ESlateVisibility::Collapsed);
+		UOverlaySlot* FailSlot = ReasonBadgeLayers->AddChildToOverlay(FailIcon);
+		FailSlot->SetHorizontalAlignment(HAlign_Center);
+		FailSlot->SetVerticalAlignment(VAlign_Center);
+
+		UTextBlock* Reason = Text(WidgetTree, *FString::Printf(TEXT("Reason%d"), Index), FText(), 20, TEXT("6B4A28"));
 		Reason->SetRenderTransformPivot(FVector2D(0.f, 0.5f));
-		ReasonBox->AddChildToVerticalBox(Reason)->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
+		Reason->SetAutoWrapText(true);
+		Reason->SetWrapTextAt(CardWidthCentered - 140.f);
+		UHorizontalBoxSlot* ReasonSlot = RowContent->AddChildToHorizontalBox(Reason);
+		ReasonSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		ReasonSlot->SetVerticalAlignment(VAlign_Center);
+
 		ReasonTexts.Add(Reason);
+		ReasonRows.Add(Row);
+		ReasonPassChips.Add(PassChip);
+		ReasonFailIcons.Add(FailIcon);
 	}
 
-	// 进入下一天
+	// 进入下一天 + 右下角爪印
+	USizeBox* FooterBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("Footer"));
+	FooterBox->SetHeightOverride(92.f);
+	Column->AddChildToVerticalBox(FooterBox)->SetPadding(FMargin(0.f, 12.f, 0.f, 0.f));
+	UCanvasPanel* Footer = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("FooterCanvas"));
+	FooterBox->SetContent(Footer);
+
 	NextDayButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("NextDayButton"));
 	FButtonStyle ButtonStyle;
-	ButtonStyle.SetNormal(FSlateRoundedBoxBrush(DailyCardColor(TEXT("F6C74E")), 24.f, DailyCardColor(TEXT("FFF0AC")), 3.f));
-	ButtonStyle.SetHovered(FSlateRoundedBoxBrush(DailyCardColor(TEXT("FFDD75")), 24.f, DailyCardColor(TEXT("FFF8DC")), 4.f));
-	ButtonStyle.SetPressed(FSlateRoundedBoxBrush(DailyCardColor(TEXT("E5B947")), 24.f, DailyCardColor(TEXT("FFF0AC")), 3.f));
-	ButtonStyle.SetNormalPadding(FMargin(8.f));
+	ButtonStyle.SetNormal(FSlateRoundedBoxBrush(DailyCardColor(TEXT("F6C74E")), 28.f, DailyCardColor(TEXT("FFF0AC")), 3.f));
+	ButtonStyle.SetHovered(FSlateRoundedBoxBrush(DailyCardColor(TEXT("FFDD75")), 28.f, DailyCardColor(TEXT("FFF8DC")), 4.f));
+	ButtonStyle.SetPressed(FSlateRoundedBoxBrush(DailyCardColor(TEXT("E5B947")), 28.f, DailyCardColor(TEXT("FFF0AC")), 3.f));
+	ButtonStyle.SetNormalPadding(FMargin(4.f));
 	ButtonStyle.SetPressedPadding(FMargin(8.f, 10.f, 8.f, 6.f));
 	NextDayButton->SetStyle(ButtonStyle);
 	for (const EUINavigation Direction : {EUINavigation::Left, EUINavigation::Right, EUINavigation::Up,
@@ -829,19 +1059,91 @@ TSharedRef<SWidget> USeasonDailyCardWidget::RebuildWidget()
 		NextDayButton->SetNavigationRuleBase(Direction, EUINavigationRule::Stop);
 	}
 	NextDayButton->SetVisibility(ESlateVisibility::Collapsed);
-	NextDayButton->OnClicked.AddDynamic(this, &USeasonDailyCardWidget::HandleNextDayClicked);
-	UBorder* ButtonInset = Panel(WidgetTree, TEXT("ButtonInset"), TEXT("FFDD75"), TEXT("FFEAA2"), 17.f);
-	ButtonInset->SetPadding(FMargin(14.f, 9.f));
+	UCanvasPanelSlot* ButtonSlot = Footer->AddChildToCanvas(NextDayButton);
+	ButtonSlot->SetAnchors(FAnchors(0.5f, 0.5f));
+	ButtonSlot->SetAlignment(FVector2D(0.5f, 0.5f));
+	ButtonSlot->SetPosition(FVector2D::ZeroVector);
+	ButtonSlot->SetSize(FVector2D(340.f, 78.f));
+
+	UBorder* ButtonInset = Panel(WidgetTree, TEXT("ButtonInset"), TEXT("FFDD75"), TEXT("FFEAA2"), 21.f);
+	ButtonInset->SetPadding(FMargin(14.f, 4.f));
 	ButtonInset->SetHorizontalAlignment(HAlign_Center);
 	ButtonInset->SetVerticalAlignment(VAlign_Center);
-	NextDayButtonText = Text(WidgetTree, TEXT("NextDayLabel"), FText::FromString(TEXT("进入下一天  ·  A / 回车 / 空格")), 23, TEXT("8D5817"));
+	UVerticalBox* ButtonColumn = WidgetTree->ConstructWidget<UVerticalBox>();
+	ButtonInset->SetContent(ButtonColumn);
+	NextDayButtonText = Text(WidgetTree, TEXT("NextDayLabel"), FText::FromString(TEXT("进入下一天")), 28, TEXT("8D5817"));
 	NextDayButtonText->SetJustification(ETextJustify::Center);
-	ButtonInset->SetContent(NextDayButtonText);
+	ButtonColumn->AddChildToVerticalBox(NextDayButtonText)->SetHorizontalAlignment(HAlign_Center);
+	UTextBlock* Hint = Text(WidgetTree, NAME_None, FText::FromString(TEXT("A / 回车 / 空格")), 12, TEXT("A06C2D"));
+	Hint->SetJustification(ETextJustify::Center);
+	ButtonColumn->AddChildToVerticalBox(Hint)->SetHorizontalAlignment(HAlign_Center);
 	NextDayButton->SetContent(ButtonInset);
-	Column->AddChildToVerticalBox(NextDayButton)->SetPadding(FMargin(0.f, 12.f, 0.f, 0.f));
 
+	const FLinearColor PawColor = DailyCardColor(TEXT("EEC998")).CopyWithNewOpacity(0.45f);
+	auto AddPawBlob = [this, Footer, PawColor](FVector2D Position, FVector2D Size, float Radius)
+	{
+		UBorder* Blob = WidgetTree->ConstructWidget<UBorder>();
+		Blob->SetBrush(FSlateRoundedBoxBrush(PawColor, Radius));
+		Blob->SetPadding(FMargin(0.f));
+		Blob->SetVisibility(ESlateVisibility::HitTestInvisible);
+		UCanvasPanelSlot* BlobSlot = Footer->AddChildToCanvas(Blob);
+		BlobSlot->SetAnchors(FAnchors(1.f, 0.5f));
+		BlobSlot->SetAlignment(FVector2D(1.f, 0.5f));
+		BlobSlot->SetPosition(Position);
+		BlobSlot->SetSize(Size);
+		return Blob;
+	};
+	AddPawBlob(FVector2D(-36.f, 10.f), FVector2D(48.f, 42.f), 24.f)->SetRenderTransformAngle(-25.f);
+	AddPawBlob(FVector2D(-84.f, -16.f), FVector2D(19.f, 22.f), 11.f);
+	AddPawBlob(FVector2D(-54.f, -28.f), FVector2D(19.f, 23.f), 11.f);
+	AddPawBlob(FVector2D(-26.f, -16.f), FVector2D(19.f, 22.f), 11.f);
+
+	BindNextDayButton();
 	CardBorder->SetVisibility(ESlateVisibility::Collapsed);
-	return Super::RebuildWidget();
+}
+
+void USeasonDailyCardWidget::BindNextDayButton()
+{
+	if (!NextDayButton)
+	{
+		return;
+	}
+	NextDayButton->OnClicked.RemoveDynamic(this, &USeasonDailyCardWidget::HandleNextDayClicked);
+	NextDayButton->OnClicked.AddDynamic(this, &USeasonDailyCardWidget::HandleNextDayClicked);
+}
+
+void USeasonDailyCardWidget::BindDesignerWidgets()
+{
+	auto FindWidget = [this](const TCHAR* Name) { return WidgetTree->FindWidget(Name); };
+	CardBorder = Cast<UBorder>(FindWidget(TEXT("Card")));
+	BannerBorder = Cast<UBorder>(FindWidget(TEXT("Banner")));
+	DayText = Cast<UTextBlock>(FindWidget(TEXT("Day")));
+	ScoreText = Cast<UTextBlock>(FindWidget(TEXT("ScoreText")));
+	ScoreBadgeBox = Cast<USizeBox>(FindWidget(TEXT("ScoreBadge")));
+	PhraseText = Cast<UTextBlock>(FindWidget(TEXT("Phrase")));
+	GapText = Cast<UTextBlock>(FindWidget(TEXT("Gap")));
+	RevenueText = Cast<UTextBlock>(FindWidget(TEXT("MetricValue0")));
+	ProfitText = Cast<UTextBlock>(FindWidget(TEXT("MetricValue2")));
+	NextDayButton = Cast<UButton>(FindWidget(TEXT("NextDayButton")));
+	NextDayButtonText = Cast<UTextBlock>(FindWidget(TEXT("NextDayLabel")));
+
+	StarIcons.Reset();
+	for (int32 Index = 0; Index < 5; ++Index)
+	{
+		StarIcons.Add(Cast<UImage>(FindWidget(*FString::Printf(TEXT("Star%d"), Index))));
+	}
+	ReasonTexts.Reset();
+	ReasonRows.Reset();
+	ReasonPassChips.Reset();
+	ReasonFailIcons.Reset();
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		ReasonTexts.Add(Cast<UTextBlock>(FindWidget(*FString::Printf(TEXT("Reason%d"), Index))));
+		ReasonRows.Add(Cast<UBorder>(FindWidget(*FString::Printf(TEXT("ReasonRow%d"), Index))));
+		ReasonPassChips.Add(Cast<UBorder>(FindWidget(*FString::Printf(TEXT("ReasonPass%d"), Index))));
+		ReasonFailIcons.Add(Cast<UImage>(FindWidget(*FString::Printf(TEXT("ReasonFail%d"), Index))));
+	}
+	BindNextDayButton();
 }
 
 void USeasonDailyCardWidget::Apply(const USeasonSystem* Season)
@@ -889,6 +1191,15 @@ void USeasonDailyCardWidget::Apply(const USeasonSystem* Season)
 			: (Profit > 0 ? FString(TEXT("+")) + FText::AsNumber(Profit).ToString() : FText::AsNumber(Profit).ToString())));
 		ProfitText->SetColorAndOpacity(FSlateColor(ProfitInk));
 	}
+	if (ScoreText)
+	{
+		ScoreText->SetText(FText::FromString(FString::FromInt(FMath::Clamp(Season->LastGradeScore, 0, 100))));
+		ScoreText->SetColorAndOpacity(FSlateColor(Accent));
+	}
+	if (UBorder* Ring = Cast<UBorder>(WidgetTree->FindWidget(TEXT("ScoreRing"))))
+	{
+		Ring->SetBrush(FSlateRoundedBoxBrush(FLinearColor::Transparent, 72.f, Accent, 4.f));
+	}
 
 	// 理由与星星的最终值先算好，演出时逐条亮出；数字保持静态（测试与阅读都稳定）
 	RevealSeason = const_cast<USeasonSystem*>(Season);
@@ -904,6 +1215,46 @@ void USeasonDailyCardWidget::Apply(const USeasonSystem* Season)
 	}
 }
 
+void USeasonDailyCardWidget::SetStarLit(int32 Index, bool bLit)
+{
+	if (!StarIcons.IsValidIndex(Index) || !StarIcons[Index])
+	{
+		return;
+	}
+	FSlateBrush Brush;
+	Brush.SetResourceObject(bLit ? GoldStarTexture : GreyStarTexture);
+	Brush.DrawAs = ESlateBrushDrawType::Image;
+	Brush.ImageSize = FVector2D(StarArtSize, StarArtSize);
+	StarIcons[Index]->SetBrush(Brush);
+}
+
+void USeasonDailyCardWidget::ApplyStarPose(int32 Index, float Scale, float AngleDegrees)
+{
+	if (!StarIcons.IsValidIndex(Index) || !StarIcons[Index])
+	{
+		return;
+	}
+	StarIcons[Index]->SetRenderScale(FVector2D(Scale));
+	StarIcons[Index]->SetRenderTransformAngle(AngleDegrees);
+}
+
+void USeasonDailyCardWidget::ApplyReasonRow(int32 Index, bool bPassed, const FText& Text)
+{
+	if (UTextBlock* Reason = ReasonTexts.IsValidIndex(Index) ? ReasonTexts[Index].Get() : nullptr)
+	{
+		Reason->SetText(Text);
+		Reason->SetColorAndOpacity(FSlateColor(DailyCardColor(bPassed ? TEXT("6B4A28") : TEXT("8B5E4C"))));
+	}
+	if (UBorder* PassChip = ReasonPassChips.IsValidIndex(Index) ? ReasonPassChips[Index].Get() : nullptr)
+	{
+		PassChip->SetVisibility(bPassed ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	}
+	if (UImage* FailIcon = ReasonFailIcons.IsValidIndex(Index) ? ReasonFailIcons[Index].Get() : nullptr)
+	{
+		FailIcon->SetVisibility(bPassed ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+}
+
 void USeasonDailyCardWidget::ApplyFinalVisual(const USeasonSystem* Season)
 {
 	if (!Season)
@@ -914,24 +1265,31 @@ void USeasonDailyCardWidget::ApplyFinalVisual(const USeasonSystem* Season)
 	FLinearColor Accent;
 	ResolveTier(RevealStarCount, Season->LastGradeScore, TierName, Phrase, Gap, Accent);
 
-	for (int32 Index = 0; Index < StarTexts.Num(); ++Index)
+	for (int32 Index = 0; Index < StarIcons.Num(); ++Index)
 	{
-		if (UTextBlock* Star = StarTexts[Index].Get())
+		SetStarLit(Index, Index < RevealStarCount);
+		ApplyStarPose(Index, 1.f, 0.f);
+		if (StarIcons[Index])
 		{
-			Star->SetText(FText::FromString(Index < RevealStarCount ? TEXT("★") : TEXT("☆")));
-			Star->SetColorAndOpacity(FSlateColor(Index < RevealStarCount ? Accent : DailyCardColor(TEXT("D9CDB4"))));
-			Star->SetRenderScale(FVector2D(1.f));
+			StarIcons[Index]->SetRenderOpacity(1.f);
 		}
+	}
+	if (BannerBorder)
+	{
+		BannerBorder->SetRenderScale(FVector2D(1.f));
+		BannerBorder->SetRenderOpacity(1.f);
 	}
 	if (PhraseText)
 	{
 		PhraseText->SetText(FText::FromString(TierName.IsEmpty() ? Phrase : TierName + TEXT(" · ") + Phrase));
 		PhraseText->SetColorAndOpacity(FSlateColor(Accent));
 		PhraseText->SetRenderScale(FVector2D(1.f));
+		PhraseText->SetRenderTranslation(FVector2D::ZeroVector);
 	}
 	if (GapText)
 	{
 		GapText->SetText(FText::FromString(Gap));
+		GapText->SetRenderTranslation(FVector2D::ZeroVector);
 	}
 
 	const FDailyFinancialRecord* Record = Season->DailyFinancialHistory.IsEmpty() ? nullptr : &Season->DailyFinancialHistory.Last();
@@ -940,19 +1298,26 @@ void USeasonDailyCardWidget::ApplyFinalVisual(const USeasonSystem* Season)
 	const TArray<FReasonLine> Lines = ResolveReasons(Season, Revenue, Profit);
 	for (int32 Index = 0; Index < ReasonTexts.Num(); ++Index)
 	{
+		UBorder* Row = ReasonRows.IsValidIndex(Index) ? ReasonRows[Index].Get() : nullptr;
+		if (Row)
+		{
+			Row->SetRenderOpacity(1.f);
+			Row->SetRenderTranslation(FVector2D::ZeroVector);
+			Row->SetVisibility(Index < Lines.Num() ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		}
 		if (UTextBlock* Reason = ReasonTexts[Index].Get())
 		{
 			if (Index < Lines.Num())
 			{
-				Reason->SetText(FText::FromString(Lines[Index].Text));
-				Reason->SetColorAndOpacity(FSlateColor(DailyCardColor(Lines[Index].bPassed ? TEXT("527D32") : TEXT("A54351"))));
+				ApplyReasonRow(Index, Lines[Index].bPassed,
+					FText::FromString(StripReasonGlyph(Lines[Index].Text)));
 				Reason->SetVisibility(ESlateVisibility::HitTestInvisible);
 				Reason->SetRenderOpacity(1.f);
 				Reason->SetRenderTranslation(FVector2D::ZeroVector);
 			}
 			else
 			{
-				Reason->SetText(FText::GetEmpty());
+				ApplyReasonRow(Index, true, FText::GetEmpty());
 				Reason->SetVisibility(ESlateVisibility::Collapsed);
 			}
 		}
@@ -986,33 +1351,50 @@ void USeasonDailyCardWidget::StartReveal(const USeasonSystem* Season)
 	RevealStarsShown = 0;
 	RevealReasonsShown = 0;
 
-	for (UTextBlock* Star : StarTexts)
+	for (int32 Index = 0; Index < StarIcons.Num(); ++Index)
 	{
-		if (Star)
+		SetStarLit(Index, false);
+		ApplyStarPose(Index, 0.2f, -24.f);
+		if (StarIcons[Index])
 		{
-			Star->SetText(FText::FromString(TEXT("☆")));
-			Star->SetColorAndOpacity(FSlateColor(DailyCardColor(TEXT("D9CDB4"))));
-			Star->SetRenderScale(FVector2D(1.f));
+			StarIcons[Index]->SetRenderOpacity(0.f);
 		}
+	}
+	if (BannerBorder)
+	{
+		BannerBorder->SetRenderScale(FVector2D(0.86f));
+		BannerBorder->SetRenderOpacity(0.f);
 	}
 	if (PhraseText)
 	{
 		PhraseText->SetText(FText::FromString(TEXT("结算中…")));
 		PhraseText->SetRenderOpacity(0.f);
+		PhraseText->SetRenderTranslation(FVector2D(0.f, 10.f));
 	}
 	if (GapText)
 	{
 		GapText->SetText(FText::GetEmpty());
 		GapText->SetRenderOpacity(0.f);
+		GapText->SetRenderTranslation(FVector2D(0.f, 10.f));
 	}
-	for (UTextBlock* Reason : ReasonTexts)
+	const FDailyFinancialRecord* RevealRecord = Season->DailyFinancialHistory.IsEmpty() ? nullptr : &Season->DailyFinancialHistory.Last();
+	const int32 RevealRevenue = RevealRecord ? RevealRecord->Revenue : 0;
+	const int32 RevealProfit = RevealRecord ? RevealRecord->Revenue - RevealRecord->OperatingExpense : Season->LastDailyNet;
+	const int32 RevealLineCount = ResolveReasons(Season, RevealRevenue, RevealProfit).Num();
+	for (int32 Index = 0; Index < ReasonTexts.Num(); ++Index)
 	{
-		if (Reason)
+		if (UTextBlock* Reason = ReasonTexts[Index].Get())
 		{
 			Reason->SetText(FText::GetEmpty());
-			Reason->SetRenderOpacity(0.f);
-			Reason->SetRenderTranslation(FVector2D(18.f, 0.f));
-			Reason->SetVisibility(ESlateVisibility::HitTestInvisible);
+			Reason->SetRenderOpacity(1.f);
+			Reason->SetRenderTranslation(FVector2D::ZeroVector);
+			Reason->SetVisibility(Index < RevealLineCount ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		}
+		if (UBorder* Row = ReasonRows.IsValidIndex(Index) ? ReasonRows[Index].Get() : nullptr)
+		{
+			Row->SetRenderOpacity(0.f);
+			Row->SetRenderTranslation(FVector2D(-26.f, 0.f));
+			Row->SetVisibility(Index < RevealLineCount ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		}
 	}
 }
@@ -1025,30 +1407,12 @@ void USeasonDailyCardWidget::UpdateReveal(float DeltaTime)
 	}
 	RevealTime += DeltaTime;
 
-	// 星星逐颗点亮 + 弹一下
-	for (int32 Index = RevealStarsShown; Index < RevealStarCount; ++Index)
+	// Banner 弹入
+	if (BannerBorder)
 	{
-		const float Start = RevealStarStart + Index * RevealStarStep;
-		if (RevealTime < Start || Index >= StarTexts.Num())
-		{
-			break;
-		}
-		UTextBlock* Star = StarTexts[Index].Get();
-		if (Star)
-		{
-			Star->SetText(FText::FromString(TEXT("★")));
-			Star->SetColorAndOpacity(FSlateColor(DailyCardColor(TEXT("F0B93F"))));
-			PlayRevealCue(RowTickSound, 0.42f, 0.94f + 0.06f * Index);
-		}
-		++RevealStarsShown;
-	}
-	if (RevealStarsShown > 0 && RevealStarsShown <= StarTexts.Num())
-	{
-		const float PopT = FMath::Clamp((RevealTime - RevealStarStart - (RevealStarsShown - 1) * RevealStarStep) / RevealStarPop, 0.f, 1.f);
-		if (UTextBlock* Star = StarTexts[RevealStarsShown - 1].Get())
-		{
-			Star->SetRenderScale(FVector2D(1.f + 0.55f * FMath::Pow(1.f - PopT, 2.f)));
-		}
+		const float T = FMath::Clamp((RevealTime - RevealBannerAt) / RevealBannerDur, 0.f, 1.f);
+		BannerBorder->SetRenderScale(FVector2D(FMath::Lerp(0.86f, 1.f, EaseOutBack(T))));
+		BannerBorder->SetRenderOpacity(FMath::Clamp(T * 2.4f, 0.f, 1.f));
 	}
 
 	const USeasonSystem* Season = RevealSeason.Get();
@@ -1056,6 +1420,42 @@ void USeasonDailyCardWidget::UpdateReveal(float DeltaTime)
 	{
 		FinishReveal();
 		return;
+	}
+
+	// 五星依次弹出；点亮的星再补一次弹跳
+	for (int32 Index = 0; Index < StarIcons.Num() && StarIcons[Index]; ++Index)
+	{
+		const float IntroStart = RevealStarIntroStart + Index * RevealStarIntroStep;
+		const float IntroT = FMath::Clamp((RevealTime - IntroStart) / RevealStarIntroDur, 0.f, 1.f);
+		if (IntroT <= 0.f)
+		{
+			continue;
+		}
+		float Scale = FMath::Lerp(0.2f, 1.f, EaseOutBack(IntroT));
+		float Angle = -24.f * (1.f - EaseOutCubic(IntroT));
+		if (Index < RevealStarsShown)
+		{
+			const float LightStart = RevealStarLightStart + Index * RevealStarLightStep;
+			const float BounceT = FMath::Clamp((RevealTime - LightStart) / RevealStarBounceDur, 0.f, 1.f);
+			const float Kick = FMath::Sin(PI * BounceT) * FMath::Pow(1.f - BounceT, 0.4f);
+			Scale *= 1.f + 0.5f * Kick;
+			Angle += 10.f * Kick;
+		}
+		ApplyStarPose(Index, Scale, Angle);
+		StarIcons[Index]->SetRenderOpacity(FMath::Clamp(IntroT * 2.6f, 0.f, 1.f));
+	}
+
+	// 达标星依次点亮
+	for (int32 Index = RevealStarsShown; Index < RevealStarCount && Index < StarIcons.Num(); ++Index)
+	{
+		const float LightStart = RevealStarLightStart + Index * RevealStarLightStep;
+		if (RevealTime < LightStart)
+		{
+			break;
+		}
+		SetStarLit(Index, true);
+		PlayRevealCue(RowTickSound, 0.42f, 0.94f + 0.07f * Index);
+		++RevealStarsShown;
 	}
 
 	// 定性文案 + 差距提示
@@ -1072,53 +1472,60 @@ void USeasonDailyCardWidget::UpdateReveal(float DeltaTime)
 		}
 		if (PhraseText)
 		{
-			PhraseText->SetRenderOpacity(FMath::Clamp((RevealTime - RevealPhraseAt) / 0.35f, 0.f, 1.f));
+			const float T = FMath::Clamp((RevealTime - RevealPhraseAt) / 0.35f, 0.f, 1.f);
+			PhraseText->SetRenderOpacity(T);
+			PhraseText->SetRenderTranslation(FVector2D(0.f, 10.f * (1.f - EaseOutCubic(T))));
 		}
 		if (GapText)
 		{
 			GapText->SetText(FText::FromString(Gap));
-			GapText->SetRenderOpacity(FMath::Clamp((RevealTime - RevealPhraseAt - 0.1f) / 0.35f, 0.f, 1.f));
+			const float T = FMath::Clamp((RevealTime - RevealPhraseAt - 0.12f) / 0.35f, 0.f, 1.f);
+			GapText->SetRenderOpacity(T);
+			GapText->SetRenderTranslation(FVector2D(0.f, 10.f * (1.f - EaseOutCubic(T))));
 		}
 	}
 
-	// 理由逐条亮出
+	// 理由整行滑入
 	const FDailyFinancialRecord* Record = Season->DailyFinancialHistory.IsEmpty() ? nullptr : &Season->DailyFinancialHistory.Last();
 	const int32 Revenue = Record ? Record->Revenue : 0;
 	const int32 Profit = Record ? Record->Revenue - Record->OperatingExpense : Season->LastDailyNet;
 	const TArray<FReasonLine> Lines = ResolveReasons(Season, Revenue, Profit);
-	for (int32 Index = RevealReasonsShown; Index < Lines.Num() && Index < ReasonTexts.Num(); ++Index)
+	for (int32 Index = 0; Index < ReasonTexts.Num(); ++Index)
 	{
-		const float Start = RevealReasonStart + Index * RevealReasonStep;
-		if (RevealTime < Start)
+		if (Index >= Lines.Num())
 		{
 			break;
 		}
-		if (UTextBlock* Reason = ReasonTexts[Index].Get())
+		const float Start = RevealReasonStart + Index * RevealReasonStep;
+		if (RevealTime < Start)
 		{
-			Reason->SetText(FText::FromString(Lines[Index].Text));
-			Reason->SetColorAndOpacity(FSlateColor(DailyCardColor(Lines[Index].bPassed ? TEXT("527D32") : TEXT("A54351"))));
+			continue;
+		}
+		if (Index >= RevealReasonsShown)
+		{
+			if (UTextBlock* Reason = ReasonTexts[Index].Get())
+			{
+				ApplyReasonRow(Index, Lines[Index].bPassed, FText::FromString(StripReasonGlyph(Lines[Index].Text)));
+				Reason->SetVisibility(ESlateVisibility::HitTestInvisible);
+			}
+			RevealReasonsShown = Index + 1;
 			PlayRevealCue(RowTickSound, 0.3f, 1.05f + 0.05f * Index);
 		}
-		++RevealReasonsShown;
-	}
-	for (int32 Index = 0; Index < ReasonTexts.Num(); ++Index)
-	{
-		if (UTextBlock* Reason = ReasonTexts[Index].Get(); Reason && Index < RevealReasonsShown)
+		const float T = FMath::Clamp((RevealTime - Start) / 0.3f, 0.f, 1.f);
+		if (UBorder* Row = ReasonRows.IsValidIndex(Index) ? ReasonRows[Index].Get() : nullptr)
 		{
-			const float Start = RevealReasonStart + Index * RevealReasonStep;
-			const float T = FMath::Clamp((RevealTime - Start) / 0.3f, 0.f, 1.f);
-			Reason->SetRenderOpacity(T);
-			Reason->SetRenderTranslation(FVector2D(18.f * (1.f - T), 0.f));
+			Row->SetRenderOpacity(T);
+			Row->SetRenderTranslation(FVector2D(-26.f * (1.f - EaseOutCubic(T)), 0.f));
 		}
 	}
 
-	if (RevealStarCount >= 4 && RevealTime >= RevealPhraseAt + 0.25f && RevealStarsShown == RevealStarCount)
+	// 高星在最后点亮的星星落下后给一声庆祝
+	if (RevealStarCount >= 4 && RevealStarsShown == RevealStarCount)
 	{
-		// 高星给一声庆祝（只放一次：下一次 Tick 前 StarsShown 仍相等，用时间窗限制）
-		static constexpr float CelebrateAt = RevealPhraseAt + 0.25f;
-		if (RevealTime - DeltaTime < CelebrateAt)
+		const float CelebrateAt = RevealStarLightStart + (RevealStarCount - 1) * RevealStarLightStep + 0.2f;
+		if (RevealTime - DeltaTime < CelebrateAt && RevealTime >= CelebrateAt)
 		{
-			PlayRevealCue(WinSound, 0.4f);
+			PlayRevealCue(WinSound, 0.45f);
 		}
 	}
 

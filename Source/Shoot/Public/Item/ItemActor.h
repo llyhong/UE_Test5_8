@@ -14,6 +14,7 @@ class ABaseFoodActor;
 class AChairSeat;
 class AShootCharacter;
 class APlateSystem;
+class ACookingMachine;
 class UTexture2D;
 class UWidgetComponent;
 class UPointLightComponent;
@@ -71,6 +72,19 @@ public:
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Item")
 	void EnablePhysicsDrop();
+
+	bool IsLooseIngredient() const;
+	void StartPotToss(ACookingMachine* Pot, float Height);
+	static FVector PotTossPoint(const FVector& From, const FVector& To, float Height, float Alpha);
+private:
+	TWeakObjectPtr<ACookingMachine> TossPot;
+	FVector TossFrom = FVector::ZeroVector;
+	FVector TossTo = FVector::ZeroVector;
+	float TossHeight = 0.f;
+	float TossDuration = 0.f;
+	float TossElapsed = 0.f;
+	void AdvancePotToss(float DeltaTime);
+public:
 
 	/** 兜底：如果蓝图把 ItemMesh 设成模拟物理（BP_Plate / BP_Beef 等确实勾了），
 	 *  就必须补上"能落地"的碰撞，否则有重力无阻挡 → 生成即穿地板。 */
@@ -326,6 +340,24 @@ public:
 	void ShowPremiumDishFeedback();
 	void ClearPremiumDishFeedback();
 
+	// ========== 成品完成瞬间的提示（热气 + ding + 短暂边缘高光） ==========
+	/** 烹饪完成、成品刚落到台面时调用：冒一口热气、播一声"叮"、描边点亮几秒。
+	 *  玩家在俯视远景里不用反复走过去确认"这锅好了没有"。 */
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Item")
+	void PlayCookedReadyFeedback();
+
+	/** 完成瞬间的热气特效（默认工程现成蒸汽 Niagara，可在蓝图中替换） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Item|Ready")
+	TObjectPtr<class UNiagaraSystem> CookedSteamEffect;
+
+	/** 完成提示音（类似 ding，默认工程现成清脆提示音，可在蓝图中替换） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Item|Ready")
+	TObjectPtr<class USoundBase> CookedReadySound;
+
+	/** 完成提示的描边持续时间（秒）；<=0 表示不描边 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Item|Ready")
+	float CookedReadyHighlightSeconds = 3.0f;
+
 	/** 桌上空碟的视觉标记（无文字）：上方绕飞苍蝇（带虚线轨迹）+ 臭味飘线，碟子本身叠加暖色光晕；
 	 *  收走 / 换菜时清除（只清标记，碟面残渣保留在手上） */
 	void ShowDirtyPlateFeedback();
@@ -407,6 +439,9 @@ public:
 private:
 	UPROPERTY(Transient)
 	TObjectPtr<UWidgetComponent> PremiumDishFeedback;
+
+	/** 完成提示描边的收尾计时（到时熄灭描边） */
+	FTimerHandle CookedReadyHighlightTimer;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UWidgetComponent> DirtyPlateMarker = nullptr;

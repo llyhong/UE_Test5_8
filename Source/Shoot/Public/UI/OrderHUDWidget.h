@@ -58,6 +58,12 @@ protected:
 		TArray<TObjectPtr<class UBorder>> IngredientTiles;
 		TObjectPtr<UImage> ClockIcon = nullptr;
 		TObjectPtr<UProgressBar> WaitBar = nullptr;
+		TObjectPtr<UBorder> Frame = nullptr;
+		TObjectPtr<UTextBlock> Status = nullptr;
+		TObjectPtr<UBorder> SeatBadge = nullptr;
+		TObjectPtr<UTextBlock> SeatText = nullptr;
+		FString LastStatus;
+		FString LastSeatText;
 		float SpawnTime = 0.f;
 	};
 
@@ -66,6 +72,7 @@ protected:
 
 	/** 对比 WaitingOrders 与当前卡片；有增删/换序时重建 */
 	void SyncCards();
+	void UpdateServingGuidance(const FGeometry& Geometry, float Now);
 
 	/** 按 WaitingOrders 重建全部卡片（已存在句柄保留出场时间，避免整排重播动画） */
 	void RebuildCards();

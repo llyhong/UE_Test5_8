@@ -17,7 +17,7 @@ namespace
 	const FLinearColor Cream(1.f, 0.93f, 0.72f);
 	const FLinearColor Cocoa(0.18f, 0.08f, 0.025f, 0.94f);
 
-	void PlaceOnCanvas(UCanvasPanel& Canvas, UWidget& Widget, FVector2D Position, FVector2D Size)
+	void PlacePremiumWidgetOnCanvas(UCanvasPanel& Canvas, UWidget& Widget, FVector2D Position, FVector2D Size)
 	{
 		UCanvasPanelSlot* Slot = Canvas.AddChildToCanvas(&Widget);
 		Slot->SetPosition(Position);
@@ -63,7 +63,7 @@ TSharedRef<SWidget> UPremiumDishFeedbackWidget::RebuildWidget()
 	UImage* StarIcon = WidgetTree->ConstructWidget<UImage>();
 	StarIcon->SetBrushFromTexture(StarTexture);
 	Pin->SetContent(StarIcon);
-	PlaceOnCanvas(*Canvas, *Pin, FVector2D(71.f, 40.f), FVector2D(18.f, 18.f));
+	PlacePremiumWidgetOnCanvas(*Canvas, *Pin, FVector2D(71.f, 40.f), FVector2D(18.f, 18.f));
 
 	UBorder* LabelBadge = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("PremiumDishReveal"));
 	LabelBadge->SetBrush(MakeBadgeBrush(10.f));
@@ -74,7 +74,7 @@ TSharedRef<SWidget> UPremiumDishFeedbackWidget::RebuildWidget()
 	Label->SetJustification(ETextJustify::Center);
 	LabelBadge->SetContent(Label);
 	LabelBadge->SetVerticalAlignment(VAlign_Center);
-	PlaceOnCanvas(*Canvas, *LabelBadge, FVector2D(26.f, 24.f), FVector2D(52.f, 23.f));
+	PlacePremiumWidgetOnCanvas(*Canvas, *LabelBadge, FVector2D(26.f, 24.f), FVector2D(52.f, 23.f));
 	RevealLabel = LabelBadge;
 
 	const FVector2D SparkPositions[] = { FVector2D(27.f, 51.f), FVector2D(47.f, 53.f), FVector2D(68.f, 49.f) };
@@ -83,7 +83,7 @@ TSharedRef<SWidget> UPremiumDishFeedbackWidget::RebuildWidget()
 		UImage* Spark = WidgetTree->ConstructWidget<UImage>();
 		Spark->SetBrushFromTexture(StarTexture);
 		const float Size = Index == 1 ? 12.f : 9.f;
-		PlaceOnCanvas(*Canvas, *Spark, SparkPositions[Index], FVector2D(Size));
+		PlacePremiumWidgetOnCanvas(*Canvas, *Spark, SparkPositions[Index], FVector2D(Size));
 		RevealStars.Add(Spark);
 	}
 

@@ -3,6 +3,10 @@
 #include "UI/OrderHUDWidget.h"
 
 #include "Blueprint/WidgetTree.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "NPC/ChairSeat.h"
+#include "NPC/GuestCharacter.h"
+#include "ShootCharacter.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -110,6 +114,7 @@ void UOrderHUDWidget::NativeDestruct()
 			if (Card.Root)
 			{
 				OrderRow->RemoveChild(Card.Root);
+				Card.SeatBadge->RemoveFromParent();
 			}
 		}
 	}
@@ -201,6 +206,8 @@ void UOrderHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	const UWorld* World = GetWorld();
 	const float Now = World ? static_cast<float>(World->GetTimeSeconds()) : 0.f;
 
+	UpdateServingGuidance(MyGeometry, Now);
+
 	for (FCardWidgets& Card : Cards)
 	{
 		if (!Card.Handle || !Card.WaitBar || !Card.Root)
@@ -218,6 +225,80 @@ void UOrderHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		const float T = FMath::Clamp(Age / 0.16f, 0.f, 1.f);
 		Card.Root->SetRenderOpacity(T);
 		Card.Root->SetRenderTranslation(FVector2D(0.f, 8.f * (1.f - T)));
+	}
+}
+
+void UOrderHUDWidget::UpdateServingGuidance(const FGeometry& Geometry, float Now)
+{
+	if (Cards.IsEmpty()) return;
+	auto* Player = Cast<AShootCharacter>(GetOwningPlayerPawn());
+	if (!Player) return;
+	const TArray<int32> DishIDs = Player->GetHeldServingFoodIDs();
+	const AChairSeat* Prompt = Player->GetPromptedServingSeat();
+	auto SeatForOrder = [](UOrderHandle* Order) -> AChairSeat*
+	{
+		AChairSeat* Seat = IsValid(Order) && IsValid(Order->Guest) ? Order->Guest->SeatActor.Get() : nullptr;
+		return IsValid(Seat) && Seat->BoundOrder == Order ? Seat : nullptr;
+	};
+	UOrderHandle* Recommended = nullptr;
+	for (const FCardWidgets& Card : Cards)
+	{
+		AChairSeat* Seat = SeatForOrder(Card.Handle);
+		if (Seat && Seat->MatchesServingDish(Player, DishIDs) && Card.Handle->LeavesBefore(Recommended))
+		{
+			Recommended = Card.Handle;
+		}
+	}
+
+	const auto PlayerGeometry = UWidgetLayoutLibrary::GetPlayerScreenWidgetGeometry(GetOwningPlayer());
+	for (FCardWidgets& Card : Cards)
+	{
+		AChairSeat* Seat = SeatForOrder(Card.Handle);
+		if (!Seat || Card.Handle->IsExpired())
+		{
+			Card.Status->SetVisibility(ESlateVisibility::Collapsed);
+			Card.SeatBadge->SetVisibility(ESlateVisibility::Collapsed);
+			continue;
+		}
+		const bool bFirst = Card.Handle == Recommended;
+		const bool bPrompt = Seat == Prompt;
+		const bool bTimed = Card.Handle->HasDepartureDeadline();
+		const int32 Seconds = bTimed ? FMath::CeilToInt(Card.Handle->RemainingUntilDeparture()) : 0;
+		const bool bLastSeconds = bTimed && Seconds <= 8;
+		const FString Number = FString::Printf(TEXT("%d 号桌"), Seat->TableNumber);
+		const FString Clock = bTimed ? FString::Printf(TEXT("%s%d 秒"), Card.Handle->IsLate() ? TEXT("即将离开 · ") : TEXT("剩 "), Seconds) : FString();
+		FString Status = Number;
+		if (bFirst) Status += TEXT(" · 优先");
+		if (bTimed) Status += TEXT(" · ") + Clock;
+		FString Label = bPrompt ? TEXT("E 上菜给 ") + Number : Number;
+		if (bFirst && !bPrompt) Label += TEXT(" · 优先");
+		if (bFirst && bTimed) Label += FString::Printf(TEXT(" · %d 秒"), Seconds);
+
+		if (Card.LastStatus != Status)
+		{
+			Card.Status->SetText(FText::FromString(Status));
+			Card.LastStatus = Status;
+		}
+		if (Card.LastSeatText != Label)
+		{
+			Card.SeatText->SetText(FText::FromString(Label));
+			Card.LastSeatText = Label;
+		}
+		Card.Status->SetVisibility(ESlateVisibility::HitTestInvisible);
+		const FLinearColor Accent(0.78f, 0.24f, 0.045f);
+		const float Pulse = bLastSeconds ? 0.88f + 0.12f * FMath::Cos(Now * 5.f) : 1.f;
+		Card.Status->SetRenderOpacity(Pulse);
+		Card.Frame->SetBrushColor(bFirst ? Accent : FLinearColor::White);
+		Card.SeatBadge->SetBrushColor(bFirst ? Accent : FLinearColor(0.19f, 0.13f, 0.10f, 0.94f));
+		Card.SeatBadge->SetRenderOpacity(Pulse);
+		FVector2D Screen = FVector2D::ZeroVector;
+		const FVector Anchor = Seat->GetSitTransform().GetLocation() + FVector(0, 0, 70);
+		const bool bProjected = UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(GetOwningPlayer(), Anchor, Screen, true);
+		const FVector2D Local = Geometry.AbsoluteToLocal(PlayerGeometry.LocalToAbsolute(Screen));
+		const bool bVisible = bProjected && Local.X >= 0 && Local.Y >= 0
+			&& Local.X <= Geometry.GetLocalSize().X && Local.Y <= Geometry.GetLocalSize().Y;
+		Card.SeatBadge->SetVisibility(bVisible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (bVisible) CastChecked<UCanvasPanelSlot>(Card.SeatBadge->Slot)->SetPosition(Local);
 	}
 }
 
@@ -268,6 +349,7 @@ void UOrderHUDWidget::RebuildCards()
 		{
 			OldSpawnTimes.Add(Old.Handle, Old.SpawnTime);
 			OrderRow->RemoveChild(Old.Root);
+			Old.SeatBadge->RemoveFromParent();
 		}
 	}
 	Cards.Reset();
@@ -325,6 +407,7 @@ UOrderHUDWidget::FCardWidgets UOrderHUDWidget::CreateCard(UOrderHandle* Handle)
 	RowSlot->SetVerticalAlignment(VAlign_Top);
 
 	UBorder* Outer = Tree->ConstructWidget<UBorder>(UBorder::StaticClass(), NAME_None);
+	Card.Frame = Outer;
 	Outer->SetBrush(RoundedBrush(18.f, ColorGold));
 	Outer->SetBrushColor(FLinearColor::White);
 	Outer->SetPadding(FMargin(3.f));
@@ -445,6 +528,24 @@ UOrderHUDWidget::FCardWidgets UOrderHUDWidget::CreateCard(UOrderHandle* Handle)
 		Card.WaitBar->SetWidgetStyle(Style);
 	}
 	PlaceOnCanvas(Card.WaitBar, FVector2D(BarX, BarY), FVector2D(BarWidth, BarHeight));
+
+	Card.Status = Tree->ConstructWidget<UTextBlock>();
+	Card.Status->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 16));
+	Card.Status->SetColorAndOpacity(FSlateColor(ColorText));
+	PlaceOnCanvas(Card.Status, FVector2D(17, 139), FVector2D(324, 27));
+
+	Card.SeatBadge = Tree->ConstructWidget<UBorder>();
+	Card.SeatBadge->SetBrush(RoundedBrush(9.f, FLinearColor::White));
+	Card.SeatBadge->SetPadding(FMargin(8.f, 2.f));
+	Card.SeatBadge->SetVisibility(ESlateVisibility::Collapsed);
+	Card.SeatText = Tree->ConstructWidget<UTextBlock>();
+	Card.SeatText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 16));
+	Card.SeatText->SetColorAndOpacity(FSlateColor(FLinearColor::White));
+	Card.SeatBadge->SetContent(Card.SeatText);
+	UCanvasPanelSlot* MarkerSlot = RootCanvas->AddChildToCanvas(Card.SeatBadge);
+	MarkerSlot->SetAlignment(FVector2D(0.5f, 0.f));
+	MarkerSlot->SetAutoSize(true);
+	MarkerSlot->SetZOrder(-1);
 
 	FillCard(Card);
 	return Card;

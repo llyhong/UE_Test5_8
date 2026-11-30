@@ -11,13 +11,25 @@
 class UBorder;
 class UTextBlock;
 class UButton;
+class UImage;
+class USizeBox;
 class USoundBase;
+class UTexture2D;
 class APlayerController;
 
 /**
- * 星级日结卡（C++ 构建，无需 WBP）：每天打烊结算时弹出。
- * 版面从财务报表压缩为“评价”：五颗星 + 一句定性文案 + 差距提示 + 营收/利润两个数 + 2~3 条勾圈理由。
+ * 星级日结卡（默认由 C++ 构建，无需 WBP）：每天打烊结算时弹出。
+ * 版面：金色 Banner + 五颗星级贴图 + 综合评分徽章 + 一句定性文案 + 营收/利润 + 2~3 条理由。
  * 星级阈值 / 档位文案 / 理由规则来自 DT_StarTiers 与 DT_StarReasons（可在编辑器里调平衡）。
+ *
+ * 蓝图扩展：可以建一个继承本类的 WBP（默认路径 /Game/_Demo/UI/WBP_SeasonDailyCard）。
+ * - 只要该 WBP 存在，ShowForPlayer 就会用它来创建结算卡；
+ * - WBP 的设计器里留空控件树时，运行时仍用 C++ 建好的默认版面；
+ * - 若在 WBP 里自己搭控件树，请沿用这些控件名，C++ 会按名字绑定：
+ *   Card / CardWidth / Banner / Day / Phrase / Gap / MetricValue0 / MetricValue2 /
+ *   Star0~Star4 / ScoreText / Reason0~Reason2 / ReasonPass0~2 / ReasonFail0~2 /
+ *   NextDayButton / NextDayLabel。
+ *
  * 营业结束触发的卡显示在屏幕正中间，隐藏其它 HUD，并显示“进入下一天”按钮；
  * 其它日结卡仍从右侧滑出、7 秒后淡出。
  */
@@ -39,6 +51,9 @@ public:
 	/** 是否正在等“进入下一天”（此时卡片居中，其它 HUD 全部隐藏） */
 	bool IsAwaitingNextDay() const { return bShowing && bInteractive; }
 
+	/** 默认 WBP 子类路径：存在时优先用蓝图创建，方便在编辑器里改版面 */
+	static const TCHAR* BlueprintCardPath();
+
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual void NativeDestruct() override;
 
@@ -48,16 +63,30 @@ protected:
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;
 
 private:
+	/** C++ 默认版面（WBP 控件树为空时使用） */
+	void BuildDefaultLayout();
+	/** WBP 自己搭了控件树时，按控件名把控件绑回成员变量 */
+	void BindDesignerWidgets();
+	void BindNextDayButton();
+
+	static UClass* ResolveCardClass();
+
 	void Apply(const USeasonSystem* Season);
 	void SetUIInputEnabled(bool bEnabled);
 	void Dismiss();
 
-	// ---- 结算演出：星星逐颗点亮 → 定性文案 → 理由逐条亮出 ----
+	// ---- 结算演出：Banner 弹入 → 五星依次弹出 → 达标星依次点亮 → 文案 → 理由 ----
 	void StartReveal(const USeasonSystem* Season);
 	void UpdateReveal(float DeltaTime);
 	void FinishReveal();
 	void ApplyFinalVisual(const USeasonSystem* Season);
 	void PlayRevealCue(USoundBase* Sound, float Volume, float Pitch = 1.f) const;
+
+	/** 星星贴图与姿态（缩放 / 转角） */
+	void SetStarLit(int32 Index, bool bLit);
+	void ApplyStarPose(int32 Index, float Scale, float AngleDegrees);
+	/** 理由行：✓ 徽章 / 感叹号图标二选一 */
+	void ApplyReasonRow(int32 Index, bool bPassed, const FText& Text);
 
 	bool bRevealActive = false;
 	bool bRevealFinished = false;
@@ -83,12 +112,24 @@ private:
 	UPROPERTY()
 	FSlateBrush CardBrush;
 
+	/** 标题 Banner（蓝图里可用同名控件替换） */
+	UPROPERTY()
+	UBorder* BannerBorder = nullptr;
+
 	UPROPERTY()
 	UTextBlock* DayText = nullptr;
 
-	/** 五颗星（★ 点亮 / ☆ 未点亮） */
+	/** 五颗星（贴图，默认灰色，达标后换金色） */
 	UPROPERTY()
-	TArray<TObjectPtr<UTextBlock>> StarTexts;
+	TArray<TObjectPtr<UImage>> StarIcons;
+
+	/** 综合评分数字（取 LastGradeScore） */
+	UPROPERTY()
+	UTextBlock* ScoreText = nullptr;
+
+	/** 评分徽章整体（仅居中结算卡显示） */
+	UPROPERTY()
+	USizeBox* ScoreBadgeBox = nullptr;
 
 	/** 档位 + 定性文案，如“出色 · 干得漂亮！” */
 	UPROPERTY()
@@ -106,9 +147,33 @@ private:
 	UPROPERTY()
 	UTextBlock* ProfitText = nullptr;
 
-	/** 2~3 条勾圈理由 */
+	/** 2~3 条理由（整行容器，用于滑入动画） */
+	UPROPERTY()
+	TArray<TObjectPtr<UBorder>> ReasonRows;
+
+	/** 2~3 条理由 */
 	UPROPERTY()
 	TArray<TObjectPtr<UTextBlock>> ReasonTexts;
+
+	/** 达标行的绿色勾徽章 */
+	UPROPERTY()
+	TArray<TObjectPtr<UBorder>> ReasonPassChips;
+
+	/** 未达标行的感叹号图标 */
+	UPROPERTY()
+	TArray<TObjectPtr<UImage>> ReasonFailIcons;
+
+	UPROPERTY()
+	UTexture2D* GoldStarTexture = nullptr;
+
+	UPROPERTY()
+	UTexture2D* GreyStarTexture = nullptr;
+
+	UPROPERTY()
+	UTexture2D* CoinTexture = nullptr;
+
+	UPROPERTY()
+	UTexture2D* WarningTexture = nullptr;
 
 	/** 结算演出音效：逐星点亮 / 达标庆祝 */
 	UPROPERTY()

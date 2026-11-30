@@ -590,13 +590,13 @@ namespace
 		return nullptr;
 	}
 
-	bool SaveTestWidget(UUserWidget* Widget, FVector2D Size, const TCHAR* Name)
+	bool SaveTestWidget(UUserWidget* Widget, FVector2D Size, const TCHAR* Name, int32 Frames = 12)
 	{
 		FWidgetRenderer Renderer(false);
 		UTextureRenderTarget2D* Target = FWidgetRenderer::CreateTargetFor(Size, TF_Bilinear, false);
 		if (!Target) return false;
 		Target->AddToRoot();
-		for (int32 Frame = 0; Frame < 12; ++Frame)
+		for (int32 Frame = 0; Frame < Frames; ++Frame)
 		{
 			Renderer.DrawWidget(Target, Widget->TakeWidget(), Size, 0.04f);
 			if (USeasonDailyCardWidget* Card = Cast<USeasonDailyCardWidget>(Widget))
@@ -669,7 +669,7 @@ bool FFinancialUiRenderTest::RunTest(const FString&)
 		if (!TestNotNull(TEXT("Public entry creates a real player-screen financial card"), Card)) return false;
 		TestTrue(TEXT("Financial card waits for confirmation"), Card->IsAwaitingNextDay());
 		const FString Filename = FString::Printf(TEXT("DailyFinancialReport_UIValidation_%dDays.png"), Count);
-		TestTrue(TEXT("Actual UMG renders into a screenshot"), SaveTestWidget(Card, FVector2D(1920, 1080), *Filename));
+		TestTrue(TEXT("Actual UMG renders into a screenshot"), SaveTestWidget(Card, FVector2D(1920, 1080), *Filename, 80));
 		UTextBlock* Revenue = Cast<UTextBlock>(Card->WidgetTree->FindWidget(TEXT("MetricValue0")));
 		if (!TestNotNull(TEXT("Revenue text is an editable UMG control"), Revenue)) return false;
 		TestEqual(TEXT("UI uses actual fixture revenue and leaves missing history unknown"), Revenue->GetText().ToString(),
@@ -682,7 +682,7 @@ bool FFinancialUiRenderTest::RunTest(const FString&)
 			&& End.X <= 1921.0 && End.Y <= 1081.0);
 	}
 	USeasonDailyCardWidget* Card = FindTestWidget<USeasonDailyCardWidget>(Fixture.World, PC);
-	TestTrue(TEXT("Financial card fits a smaller viewport"), SaveTestWidget(Card, FVector2D(1366, 768), TEXT("DailyFinancialReport_UIValidation_1366x768.png")));
+	TestTrue(TEXT("Financial card fits a smaller viewport"), SaveTestWidget(Card, FVector2D(1366, 768), TEXT("DailyFinancialReport_UIValidation_1366x768.png"), 80));
 	Season->SeasonDay = 8;
 	FBusinessReport Loss;
 	Loss.Expense = 75;
@@ -690,9 +690,16 @@ bool FFinancialUiRenderTest::RunTest(const FString&)
 	Season->RecordDailyReport(Loss);
 	Season->LastHint = TEXT("今天的营业支出高于营收。可以调整备料和菜单，减少浪费；设备投资单独列出，不会混入营业亏损。明天再试试更适合客人的菜品。");
 	USeasonDailyCardWidget::ShowForPlayer(PC, Season, true);
-	TestTrue(TEXT("Loss and long Chinese hints render"), SaveTestWidget(Card, FVector2D(1366, 768), TEXT("DailyFinancialReport_UIValidation_Loss.png")));
+	TestTrue(TEXT("Loss and long Chinese hints render"), SaveTestWidget(Card, FVector2D(1366, 768), TEXT("DailyFinancialReport_UIValidation_Loss.png"), 80));
 	UTextBlock* Profit = Cast<UTextBlock>(Card->WidgetTree->FindWidget(TEXT("MetricValue2")));
 	TestEqual(TEXT("Loss is shown rather than clamped to zero"), Profit->GetText().ToString(), FText::AsNumber(-75).ToString());
+
+	UTextBlock* ReasonZero = Cast<UTextBlock>(Card->WidgetTree->FindWidget(TEXT("Reason0")));
+	if (!TestNotNull(TEXT("Reason row exposes its text block"), ReasonZero)) return false;
+	ReasonZero->SetText(FText::FromString(TEXT("服务 13 位客人，招待到位；翻台节奏保持得不错，客人几乎没有催促")));
+	TestTrue(TEXT("Long reason renders"), SaveTestWidget(Card, FVector2D(1366, 768), TEXT("DailyFinancialReport_UIValidation_Wrap.png"), 80));
+	TestTrue(TEXT("Long reason uses the full row width instead of a one-character column"),
+		ReasonZero->GetCachedGeometry().GetLocalSize().X > 400.f);
 
 	Fixture.Instance->businessSimulation = NewObject<UBusinessSimulation>(Fixture.Instance);
 	UTimeSystem* Clock = NewObject<UTimeSystem>(Fixture.Instance);
@@ -756,7 +763,7 @@ bool FFinancialUiRenderTest::RunTest(const FString&)
 	USeasonDailyCardWidget* SecondCard = FindTestWidget<USeasonDailyCardWidget>(Fixture.World, SecondPC);
 	if (!TestNotNull(TEXT("Split-screen has a distinct second-player card"), SecondCard)) return false;
 	TestTrue(TEXT("Second player's local dimensions fit the same actual UI"), SaveTestWidget(SecondCard,
-		FVector2D(1920, 1080) * FVector2D(SecondPC->GetLocalPlayer()->Size), TEXT("DailyFinancialReport_UIValidation_SplitPlayer.png")));
+		FVector2D(1920, 1080) * FVector2D(SecondPC->GetLocalPlayer()->Size), TEXT("DailyFinancialReport_UIValidation_SplitPlayer.png"), 80));
 	TestNull(TEXT("No screenshot or UI operation created a user save"), Fixture.Instance->curSaveGameData);
 	return true;
 }

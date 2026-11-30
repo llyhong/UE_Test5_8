@@ -27,6 +27,23 @@ namespace
 	const FLinearColor DefaultCardColor(0.04f, 0.045f, 0.05f, 0.92f);
 	const FLinearColor DefaultLabelColor(0.95f, 0.9f, 0.78f, 1.f);
 	const FLinearColor DefaultFillColor(0.95f, 0.78f, 0.35f, 1.f);
+	const FLinearColor AttentionCardColor(0.95f, 0.22f, 0.06f, 0.98f);
+	const FLinearColor AttentionLabelColor(1.f, 0.97f, 0.84f, 1.f);
+	const FLinearColor AttentionFillColor(1.f, 0.84f, 0.18f, 1.f);
+}
+
+void UResearchProgressWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	if (!bAttentionAlert || !CardBorder)
+	{
+		return;
+	}
+
+	AttentionPulseTime += InDeltaTime;
+	const float Pulse = 0.92f + 0.08f * (0.5f + 0.5f * FMath::Sin(AttentionPulseTime * 7.5f));
+	CardBorder->SetBrushColor(FLinearColor(AttentionCardColor.R, AttentionCardColor.G, AttentionCardColor.B, Pulse));
+	SetRenderScale(FVector2D(1.03f + 0.025f * FMath::Sin(AttentionPulseTime * 7.5f)));
 }
 
 TSharedRef<SWidget> UResearchProgressWidget::RebuildWidget()
@@ -86,6 +103,28 @@ TSharedRef<SWidget> UResearchProgressWidget::RebuildWidget()
 	BarBox->SetContent(Bar);
 
 	return Super::RebuildWidget();
+}
+
+void UResearchProgressWidget::SetAttentionAlert(bool bEnabled)
+{
+	if (bAttentionAlert == bEnabled && (!bEnabled || CardBorder))
+	{
+		return;
+	}
+
+	bAttentionAlert = bEnabled;
+	AttentionPulseTime = 0.f;
+	if (!Root || !CardBorder || !Label || !Bar)
+	{
+		return;
+	}
+
+	Root->SetWidthOverride(bEnabled ? 300.f : ResearchCardWidth);
+	CardBorder->SetBrushColor(bEnabled ? AttentionCardColor : (bConfirmedStyle ? FLinearColor(0.88f, 0.51f, 0.10f, 0.98f) : DefaultCardColor));
+	Label->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), bEnabled ? 14 : 11));
+	Label->SetColorAndOpacity(FSlateColor(bEnabled ? AttentionLabelColor : (bConfirmedStyle ? FLinearColor(0.11f, 0.05f, 0.02f) : DefaultLabelColor)));
+	Bar->SetFillColorAndOpacity(bEnabled ? AttentionFillColor : (bConfirmedStyle ? FLinearColor(1.f, 0.93f, 0.70f) : DefaultFillColor));
+	SetRenderScale(FVector2D(1.f));
 }
 
 void UResearchProgressWidget::SetConfirmedStyle(bool bConfirmed)
@@ -173,7 +212,7 @@ void UResearchProgressWidget::SetIngredientCounts(const TMap<int32, int32>& Coun
 
 FVector2D UResearchProgressWidget::GetCardDrawSize() const
 {
-	return FVector2D(ResearchCardWidth, bHasIcons ? CardHeightBase + IconRowHeight : CardHeightBase);
+	return FVector2D(bAttentionAlert ? 300.f : ResearchCardWidth, bHasIcons ? CardHeightBase + IconRowHeight : CardHeightBase);
 }
 
 void UResearchProgressWidget::ApplyIngredientEntries(const TArray<TPair<int32, int32>>& Entries)

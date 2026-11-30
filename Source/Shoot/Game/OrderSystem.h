@@ -62,6 +62,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order")
 	float GetOrderTimeout() const;
 
+	bool HasDepartureDeadline() const { return !bUnlimitedPatience && GetOrderTimeout() > 0.f; }
+	float RemainingUntilDeparture() const { return HasDepartureDeadline() ? FMath::Max(0.f, GetOrderTimeout() - waitTime) : MAX_flt; }
+	bool LeavesBefore(const UOrderHandle* Other) const;
+
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order")
 	bool IsLate() const;
 
@@ -93,6 +97,7 @@ public:
 
 private:
 	friend class FPrepDeadlineTest;
+	bool bUnlimitedPatience = false;
 	float NormalWaitTime = 0.f;
 	float LateServeGraceSeconds = 0.f;
 	float LateServePriceMultiplier = 1.f;

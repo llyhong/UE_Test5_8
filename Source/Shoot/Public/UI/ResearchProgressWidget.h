@@ -24,8 +24,13 @@ class SHOOT_API UResearchProgressWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
+
 	/** Remaining/Total 单位为秒；Total<=0 时按 0% 显示。InVerb 为标题动词 */
 	void SetProgress(float Remaining, float Total, const FString& InVerb = TEXT("研究中"), bool bConfirmed = false);
+
+	/** Emphasize the short attention window with a high contrast alert. */
+	void SetAttentionAlert(bool bEnabled);
 
 	/** 备料阶段（还没开始计时）：显示"已投入 N 份 · InHint"，进度条归零 */
 	void SetPending(int32 IngredientCount, const FString& InHint = TEXT("凑齐后开始研究"));
@@ -70,4 +75,6 @@ private:
 
 	bool bHasIcons = false;
 	bool bConfirmedStyle = false;
+	bool bAttentionAlert = false;
+	float AttentionPulseTime = 0.f;
 };

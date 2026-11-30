@@ -12,6 +12,7 @@
 #include "Machine/Dishwasher.h"
 #include "Machine/ResearchStove.h"
 #include "NPC/ChairSeat.h"
+#include "Game/OrderSystem.h"
 #include "NPC/GuestCharacter.h"   // IsValid(Seat->Occupant) 需要完整类型
 #include "Dialogue/DialogueComponent.h"
 #include "Item/Plant.h"
@@ -51,6 +52,9 @@
 #include "Blueprint/UserWidget.h"
 #include "Components/WidgetComponent.h"
 #include "Components/MeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
 #include "GameFramework/PlayerController.h"
 #include "Machine/GateCounter.h"
 #include "Kismet/GameplayStatics.h"
@@ -300,7 +304,7 @@ bool AShootCharacter::IsSpawner()
 				Cast<ADish>(PickingItem) == nullptr;//碟子不能丢进机器
 }
 
- bool AShootCharacter::NeedRepairMachine()
+bool AShootCharacter::NeedRepairMachine()
  {
 	return CharacterState == ECharacterState::ECS_Idle && CookingMachine!= nullptr && CookingMachine->OnFire;
  }
@@ -396,6 +400,28 @@ bool AShootCharacter::IsSpawner()
 
 	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> HarvestEffectFinder(TEXT("/Game/VFX/Pick/NS_Harvest"));
 	HarvestEffect = HarvestEffectFinder.Object;
+
+	TossHint = CreateDefaultSubobject<UWidgetComponent>(TEXT("PotTossHint"));
+	TossHint->SetupAttachment(RootComponent);
+	TossHint->SetWidgetSpace(EWidgetSpace::Screen);
+	TossHint->SetWidgetClass(UInteractionPromptWidget::StaticClass());
+	TossHint->SetDrawAtDesiredSize(true);
+	TossHint->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TossHint->SetGenerateOverlapEvents(false);
+	TossHint->SetVisibility(false);
+
+	TossPreview = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("PotTossPreview"));
+	TossPreview->SetupAttachment(RootComponent);
+	TossPreview->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TossPreview->SetGenerateOverlapEvents(false);
+	TossPreview->SetCanEverAffectNavigation(false);
+	TossPreview->SetCastShadow(false);
+	TossPreview->SetOnlyOwnerSee(true);
+	TossPreview->SetVisibility(false);
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> PreviewSphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> PreviewGlow(TEXT("/Game/_Demo/Material/M_PotTossFresnel.M_PotTossFresnel"));
+	TossPreview->SetStaticMesh(PreviewSphere.Object);
+	TossPreview->SetMaterial(0, PreviewGlow.Object);
 
 	InteractionPrompt = CreateDefaultSubobject<UWidgetComponent>(TEXT("InteractionPrompt"));
 	InteractionPrompt->SetupAttachment(RootComponent);
@@ -902,6 +928,18 @@ void AShootCharacter::RemoveOverlappingChairSeat(AChairSeat* Seat)
 	RefreshBestChairSeat();
 }
 
+TArray<int32> AShootCharacter::GetHeldServingFoodIDs() const
+{
+	return IsValid(PickingItem) && !PickingItem->bIsDirtyPlate && !PickingItem->bIsEmptyPlate
+		? AChairSeat::GetDishFoodIDs(PickingItem) : TArray<int32>();
+}
+
+AChairSeat* AShootCharacter::GetPromptedServingSeat()
+{
+	AChairSeat* Seat = Cast<AChairSeat>(InteractionPromptTarget);
+	return Seat && !IsInteractionAnimPlaying() && Seat->MatchesServingDish(this, GetHeldServingFoodIDs()) ? Seat : nullptr;
+}
+
 void AShootCharacter::RefreshBestChairSeat()
 {
 	// 客人身上的交互已并入餐桌，玩家现在唯一的下单 / 上菜入口就是椅子。
@@ -916,6 +954,11 @@ void AShootCharacter::RefreshBestChairSeat()
 		}
 	}
 
+	const TArray<int32> DishIDs = GetHeldServingFoodIDs();
+	AChairSeat* Urgent = nullptr;
+	AChairSeat* Aimed = nullptr;
+	float BestAim = -1.f;
+	float SecondAim = -1.f;
 	AChairSeat* BestActive = nullptr;
 	float BestActiveScore = FLT_MAX;
 	AChairSeat* BestAny = nullptr;
@@ -928,6 +971,28 @@ void AShootCharacter::RefreshBestChairSeat()
 			continue;
 		}
 
+		if (Seat->MatchesServingDish(this, DishIDs))
+		{
+			if (!Urgent || Seat->BoundOrder->LeavesBefore(Urgent->BoundOrder))
+			{
+				Urgent = Seat;
+			}
+			const FVector Offset = Seat->GetSitTransform().GetLocation() - GetActorLocation();
+			if (Offset.SizeSquared2D() <= FMath::Square(190.f))
+			{
+				const float Aim = FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(), Offset.GetSafeNormal2D());
+				if (Aim > BestAim)
+				{
+					SecondAim = BestAim;
+					BestAim = Aim;
+					Aimed = Seat;
+				}
+				else
+				{
+					SecondAim = FMath::Max(SecondAim, Aim);
+				}
+			}
+		}
 		const float Score = GetFacingWeightedDistance(Seat);
 		if (Score < BestAnyScore)
 		{
@@ -948,6 +1013,11 @@ void AShootCharacter::RefreshBestChairSeat()
 	}
 
 	OverlappingChairSeat = BestActive ? BestActive : BestAny;
+	if (Urgent)
+	{
+		const bool bClearAim = BestAim >= 0.90f && BestAim - SecondAim >= 0.12f;
+		OverlappingChairSeat = bClearAim ? Aimed : Urgent;
+	}
 }
 
 // ============ 研究炉候选集 ============
@@ -1375,6 +1445,7 @@ void AShootCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 
 		//PushFood
 		EnhancedInputComponent->BindAction(PushFoodAction, ETriggerEvent::Started, this, &AShootCharacter::PushFoodStart);
+		EnhancedInputComponent->BindAction(PushFoodAction, ETriggerEvent::Canceled, this, &AShootCharacter::CancelPotAim);
 		EnhancedInputComponent->BindAction(PushFoodAction, ETriggerEvent::Completed, this, &AShootCharacter::PushFoodComplete);
 
 
@@ -1757,9 +1828,10 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 		// 留在 Tier 1 是为了保住原来的手感：端着菜时"上菜"永远压过脚边的植物/垃圾。
 		if (OverlappingChairSeat && OverlappingChairSeat->CanPlayerServeDish(this))
 		{
-			AddOption(TierHandover, DistTo(OverlappingChairSeat), TEXT("上菜"), OverlappingChairSeat, [this]()
+			AChairSeat* Seat = OverlappingChairSeat;
+			AddOption(TierHandover, DistTo(Seat), TEXT("上菜"), Seat, [this, Seat]()
 			{
-				return OverlappingChairSeat->TryInteractByPlayer(this);
+				return Seat->TryInteractByPlayer(this);
 			});
 		}
 
@@ -1803,7 +1875,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	if (!PickingItem && CookingMachine && CookingMachine->IsAttentionAvailable())
 	{
 		ACookingMachine* Pan = CookingMachine;
-		AddOption(TierWorld, DistTo(Pan), TEXT("翻面 · 佳品奖励"), Pan,
+		AddOption(TierWorld, DistTo(Pan), TEXT("翻面！空手按 E"), Pan,
 			[Pan]() { return Pan->PerformAttention(); });
 	}
 
@@ -2475,7 +2547,7 @@ bool AShootCharacter::HasBlockingInteractionTarget() const
 }
 
  void AShootCharacter::PushFoodStart(const FInputActionValue& Value)
- {
+{
 	if (GetEquippedBasket())
 	{
 		if (CanSwitchHarvestBasket())
@@ -2485,45 +2557,33 @@ bool AShootCharacter::HasBlockingInteractionTarget() const
 		}
 		return;
 	}
- 	if (NeedDropDown())
- 	{
- 		//GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("PushFoodStart"));
- 		//GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("P键按下 - 开始绘制抛物线"));
- 		bIsPKeyHeld = true;
- 		CurrentAngle = 0.0f;
- 	}
- }
-
-
-
- void AShootCharacter::PushFoodComplete(const FInputActionValue& Value)
- {
-	if (!bIsPKeyHeld)
+	bIsPKeyHeld = CharacterState == ECharacterState::ECS_Holding && IsValid(PickingItem) && PickingItem->IsLooseIngredient();
+	if (bIsPKeyHeld)
 	{
-		return;
+		TossHeight = 60.f;
+		UpdateTossHint();
 	}
-	if (NeedDropDown() && !GetEquippedBasket())
-	{
- 		//GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("P键松开 - 停止绘制抛物线"));
- 		OnPushFoodComplete();
-	}
-	ClearPrediction();
+}
+
+void AShootCharacter::PushFoodComplete(const FInputActionValue& Value)
+{
+	if (bIsPKeyHeld) OnPushFoodComplete();
+	CancelPotAim();
+}
+
+void AShootCharacter::CancelPotAim()
+{
 	bIsPKeyHeld = false;
-	CurrentAngle = 0.0f;
- }
+	TossHint->SetVisibility(false);
+	TossPreview->SetVisibility(false);
+}
 
- void AShootCharacter::OnMouseWheelAxis(const FInputActionValue& Value)
- {
- 	float WheelFloat = Value.Get<float>();
+void AShootCharacter::OnMouseWheelAxis(const FInputActionValue& Value)
+{
+	if (bIsPKeyHeld) TossHeight = FMath::Clamp(TossHeight + Value.Get<float>() * 12.f, 36.f, 108.f);
+}
 
- 	//CurrentAngle = (WheelFloat/10.0f) + CurrentAngle;
-
- 	CurrentAngle+=WheelFloat*10.0f;
- 	CurrentAngle = FMath::Clamp(CurrentAngle, MinVerticalAngle, MaxVerticalAngle);
- }
-
-
- void AShootCharacter::SetWeaponCollisionEnabled(ECollisionEnabled::Type CollisionEnabled)
+void AShootCharacter::SetWeaponCollisionEnabled(ECollisionEnabled::Type CollisionEnabled)
 {
 	//GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("SetWeaponCollisionEnabled"));
  	//if (EquippedWeapon == nullptr)
@@ -2966,35 +3026,122 @@ void AShootCharacter::DoPick()
  }
 
  void AShootCharacter::OnPushFoodComplete()
- {
-	if (!NeedDropDown())
+{
+	if (CharacterState != ECharacterState::ECS_Holding || !IsValid(PickingItem) || !PickingItem->IsLooseIngredient()) return;
+	FString Hint;
+	ACookingMachine* Pot = nullptr;
+	if (!ResolvePotToss(Pot, Hint))
 	{
+		ShowSimpleToast(TEXT("投料"), Hint, FLinearColor(0.82f, 0.48f, 0.13f));
 		return;
 	}
+	PickingItem->StartPotToss(Pot, TossHeight);
+	ClearHeldItemState();
+	if (ThrowMontage && GetMesh()->GetAnimInstance())
+		GetMesh()->GetAnimInstance()->Montage_Play(ThrowMontage, 1.35f);
+}
 
-	// 抛出去的速度要在脱离挂点之前算：GetLaunchVelocity 依赖当前手部朝向/位置
-	const FVector ForwardDirection = GetLaunchVelocity();
+bool AShootCharacter::ResolvePotToss(ACookingMachine*& Pot, FString& Hint) const
+{
+	Pot = nullptr;
+	if (!IsValid(PickingItem)) return false;
+	const FVector Forward = GetActorForwardVector().GetSafeNormal2D();
+	float Best = MAX_flt;
+	for (TActorIterator<ACookingMachine> It(GetWorld()); It; ++It)
+	{
+		if (!It->IsTossPot() || It->IsHidden()) continue;
+		const FVector Offset = It->GetTossMouth() - GetActorLocation();
+		const float Distance = Offset.Size();
+		const float Aim = FVector::DotProduct(Forward, Offset.GetSafeNormal2D());
+		if (Distance > PotTossRange || Aim < 0.70f) continue;
+		const float Score = Distance + (1.f - Aim) * 650.f;
+		if (Score < Best)
+		{
+			Best = Score;
+			Pot = *It;
+		}
+	}
+	if (!Pot)
+	{
+		Hint = TEXT("靠近并面向煎锅或汤锅");
+		return false;
+	}
+	if (!Pot->CanReceiveToss(PickingItem->GetItemID()))
+	{
+		Hint = Pot->IsFinish || Pot->IsFull || Pot->IsWaitingForPlate() ? TEXT("锅里已满") :
+			(Pot->OnFire || Pot->Repairing ? TEXT("锅具需要维修") : TEXT("这口锅现在不收这种食材"));
+		return false;
+	}
+	const FVector Start = PickingItem->GetActorLocation();
+	const FVector End = Pot->GetTossMouth();
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(PotToss), false, this);
+	Query.AddIgnoredActor(Pot);
+	Query.AddIgnoredActor(PickingItem);
+	FVector Prev = Start;
+	for (int32 Step = 1; Step <= 8; ++Step)
+	{
+		const FVector Next = AItemActor::PotTossPoint(Start, End, TossHeight, Step / 8.f);
+		if (GetWorld()->LineTraceTestByChannel(Prev, Next, ECC_Visibility, Query))
+		{
+			Hint = TEXT("投料路线被挡住了");
+			return false;
+		}
+		Prev = Next;
+	}
+	Hint = Pot->MachineID == 1001 ? TEXT("松开投入煎锅") : TEXT("松开投入汤锅");
+	return true;
+}
 
-	// 先脱离挂点，再打开"物理 + 世界碰撞"。
-	// 顺序不能反：挂在手上时开物理会带着挂点的相对变换被弹飞。
-	PickingItem->DeAttachMeshToSocket();
-	PickingItem->EnablePhysicsDrop();
-	PickingItem->ItemMesh->SetPhysicsLinearVelocity(ForwardDirection);
+void AShootCharacter::UpdateTossPreview(const FVector& Start, const ACookingMachine& Pot)
+{
+	const FVector End = Pot.GetTossMouth();
+	constexpr int32 DashCount = 16;
+	TossPreviewTransforms.Reset(DashCount + 1);
+	for (int32 Index = 0; Index < DashCount; ++Index)
+	{
+		const FVector A = AItemActor::PotTossPoint(Start, End, TossHeight, (Index + 0.16f) / DashCount);
+		const FVector B = AItemActor::PotTossPoint(Start, End, TossHeight, (Index + 0.84f) / DashCount);
+		const FVector Segment = B - A;
+		// The engine sphere is 100 cm wide. Stretch it into a short rounded dash.
+		const FVector Scale(Segment.Size() / 100.f, 0.04f, 0.04f);
+		TossPreviewTransforms.Emplace(Segment.Rotation().Quaternion(), (A + B) * 0.5f, Scale);
+	}
+	const FSphere Highlight = Pot.GetTossHighlightSphere();
+	constexpr double PreviewMeshRadius = 50.0;
+	TossPreviewTransforms.Emplace(FQuat::Identity, Highlight.Center, FVector(Highlight.W / PreviewMeshRadius));
+	if (TossPreview->GetInstanceCount() == 0)
+	{
+		TossPreview->AddInstances(TossPreviewTransforms, false, true, false);
+	}
+	else
+	{
+		TossPreview->BatchUpdateInstancesTransforms(0, TossPreviewTransforms, true, true, true);
+	}
+	TossPreview->SetVisibility(true);
+}
 
- 	OnReleasePickEvent();
- 	PickingItem->SetItemState(EItemState::EIS_Idle);
- 	SetPickingItem(nullptr);
- 	CharacterActionState = ECharacterActionState::EAS_Unoccupied;
- 	CharacterState = ECharacterState::ECS_Idle;
+void AShootCharacter::UpdateTossHint()
+{
+	ACookingMachine* Pot = nullptr;
+	FString Hint;
+	const bool bReady = ResolvePotToss(Pot, Hint);
+	if (bReady && IsLocallyControlled())
+	{
+		UpdateTossPreview(PickingItem->GetActorLocation(), *Pot);
+	}
+	else
+	{
+		TossPreview->SetVisibility(false);
+	}
+	if (auto* PC = Cast<APlayerController>(GetController()))
+		TossHint->SetOwnerPlayer(PC->GetLocalPlayer());
+	TossHint->SetWorldLocation(Pot ? Pot->GetTossMouth() + FVector::UpVector * 65.f : GetActorLocation() + FVector::UpVector * 120.f);
+	TossHint->SetVisibility(true);
+	if (auto* Widget = Cast<UInteractionPromptWidget>(TossHint->GetUserWidgetObject()))
+		Widget->SetTossHint(Hint, bReady);
+}
 
- 	//设置ik
- 	
- 	FBIK_Alpha = 0;
- 	HandIK_LPoint = nullptr;
- 	HandIK_RPoint = nullptr;
- }
-
- void AShootCharacter::SetPickingItemStatus()
+void AShootCharacter::SetPickingItemStatus()
 {
 	// Attaching disables overlap and may clear OverlappingItem synchronously.
 	// Keep the selected item stable throughout the pickup operation.
@@ -3028,6 +3175,7 @@ void AShootCharacter::DoPick()
 
 void AShootCharacter::SetPickingItem(AItemActor* Item)
 {
+	if (bIsPKeyHeld && PickingItem != Item) CancelPotAim();
 	const bool bNewItem = Item && PickingItem != Item;
 	PickingItem = Item;
 	if (bNewItem && !Cast<AOutdoorBasket>(Item) && !Cast<APlateCollectionTray>(Item))
@@ -3773,13 +3921,10 @@ void AShootCharacter::DoRepairEnd()
 	}
 
  	if (bIsPKeyHeld)
- 	{
- 		if (bDrawLines)
- 		{
- 			UpdateCharacterRotation(DeltaTime);
- 		}
- 		PredictAndDrawParabola();
- 	}
+	{
+		if (CharacterState == ECharacterState::ECS_Holding) UpdateTossHint();
+		else CancelPotAim();
+	}
 
 	// 采集/浇水时的平滑转身：插值逼近目标朝向，到位后停止（取代原来的瞬时 SetActorRotation）
 	if (bHasInteractFaceRotation)
@@ -3859,190 +4004,9 @@ void AShootCharacter::DoRepairEnd()
 
  }
 
- void AShootCharacter::PredictAndDrawParabola()
- {
- 	// 清除之前的绘制
- 	ClearPrediction();
- 	// 计算发射参数
- 	FVector StartLocation = GetLaunchLocation();
- 	FVector LaunchVelocity = GetLaunchVelocity();
-    
- 	// 设置预测参数
- 	FPredictProjectilePathParams PredictParams;
- 	PredictParams.StartLocation = StartLocation;
- 	PredictParams.LaunchVelocity = LaunchVelocity;
- 	PredictParams.ProjectileRadius = 20.0f; // 预测碰撞的半径
- 	PredictParams.MaxSimTime = MaxPredictionTime;
- 	PredictParams.bTraceWithCollision = true;
- 	PredictParams.bTraceWithChannel = true;
- 	PredictParams.TraceChannel = ECC_WorldStatic;
- 	PredictParams.SimFrequency = 15.0f; // 模拟频率
- 	PredictParams.OverrideGravityZ = GetWorld()->GetGravityZ() ;
- 	//PredictParams.DrawDebugType = EDrawDebugTrace::None;
- 	PredictParams.DrawDebugType = EDrawDebugTrace::ForDuration; // 我们自定义绘制
- 	PredictParams.DrawDebugTime = 0.0f;
-    
- 	// 执行预测
- 	FPredictProjectilePathResult PredictResult;
- 	bool bSuccess = UGameplayStatics::PredictProjectilePath(
-		 GetWorld(),
-		 PredictParams,
-		 PredictResult
-	 );
-    
- 	if (bSuccess)
- 	{
- 		CurrentPathPoints.Empty();
-        
- 		// 存储路径点
- 		for (const FPredictProjectilePathPointData& PointData : PredictResult.PathData)
- 		{
- 			CurrentPathPoints.Add(PointData.Location);
- 		}
-        
- 		// 绘制抛物线
- 		//DrawPredictCurve(CurrentPathPoints);
- 	}
- 	
- }
+ 
 
- void AShootCharacter::ClearPrediction()
- {
- 	// 清除调试绘制（在下一帧会自动清除）
- 	CurrentPathPoints.Empty();
-    
- }
-
- void AShootCharacter::DrawPredictCurve(const TArray<FVector>& PathPoints)
- {
- 	if (!GetWorld() || PathPoints.Num() < 2) return;
-    
- 	// 绘制点
- 	for (int32 i = 0; i < PathPoints.Num(); i++)
- 	{
- 		DrawDebugPoint(
-			 GetWorld(),
-			 PathPoints[i],
-			 PointSize,
-			 PointColor,
-			 false,
-			 0.0f
-		 );
-        
- 		// 绘制连线
- 		if (bDrawLines && i > 0)
- 		{
- 			DrawDebugLine(
-				 GetWorld(),
-				 PathPoints[i-1],
-				 PathPoints[i],
-				 LineColor,
-				 false,
-				 0.0f,
-				 0,
-				 2.0f
-			 );
- 		}
- 	}
-    
- 	// 绘制起点和终点
- 	if (PathPoints.Num() > 0)
- 	{
- 		// 起点
- 		DrawDebugSphere(
-			 GetWorld(),
-			 PathPoints[0],
-			 15.0f,
-			 12,
-			 FColor::Green,
-			 false,
-			 0.0f
-		 );
-        
- 		// 终点
- 		DrawDebugSphere(
-			 GetWorld(),
-			 PathPoints.Last(),
-			 15.0f,
-			 12,
-			 FColor::Red,
-			 false,
-			 0.0f
-		 );
- 	}
- }
-
- FVector AShootCharacter::GetLaunchVelocity() const
- {
-	if (PickingItem == nullptr)
-		return FVector::ZeroVector;
- 	APlayerController* PC = Cast<APlayerController>(GetController());
-	FRotator ActorRotation = GetActorRotation();
- 	FRotator CameraRotation = PC->PlayerCameraManager->GetCameraRotation();
-
- 	// 计算Pitch差
- 	float PitchDiff = FMath::FindDeltaAngleDegrees(ActorRotation.Pitch, CameraRotation.Pitch); //根据镜头
- 	PitchDiff = 30.0f;//CurrentAngle;//直接拿鼠标控制
- 	
- 	float Length = PickingItem->ImpuseIntensity ;//+ CurrentAngle * 10.0f ;
- 	FRotator PitchRotator(PitchDiff, 0, 0);
- 	// 3. 组合旋转：先应用角色朝向，再叠加俯仰
- 	FRotator FinalRotator = ActorRotation + PitchRotator;
- 	// 使用 RotateAngleAxis 绕特定轴旋转
- 	FVector RotatedVector = FinalRotator.Vector();
- 	
- 	//FString DebugText = FString::Printf(TEXT("TargetVector = %f\n "),PitchDiff);
- 	//GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, DebugText);
- 	//DrawDebugDirectionalArrow(GetWorld(),GetLaunchLocation(),GetLaunchLocation() + RotatedVector* Length,10.0f,FColor::Red,false,-1.0f, 0,2.0f);
- 	//DrawDebugDirectionalArrow(GetWorld(),GetLaunchLocation(),GetLaunchLocation() + GetActorForwardVector() * (Length+100.f),10.0f,FColor::Blue,false,-1.0f, 0,2.0f);
-
- 	return RotatedVector * Length;
- }
-
- FVector AShootCharacter::GetLaunchLocation() const
- {
- 	if (PickingItem)
- 	{
- 		return PickingItem->GetActorLocation() + FVector(0, 0, 50.f);//稍微抬高
- 	}
- 	return FVector::ZeroVector;
- }
-
- void AShootCharacter::UpdateCharacterRotation(float DeltaTime)
- {
- 	APlayerController* PC = Cast<APlayerController>(GetController());
- 	FRotator CameraRotation = PC->PlayerCameraManager->GetCameraRotation();
-
- 	// 获取角色当前旋转（只考虑Yaw）
- 	FRotator CharacterRotation = GetActorRotation();
-    
- 	// 计算角度差,// 标准化角度差到 -180 到 180 之间
- 	float YawDiff = FMath::FindDeltaAngleDegrees(CharacterRotation.Yaw, CameraRotation.Yaw);
-    
- 	// 判断是否超过阈值
- 	if (FMath::Abs(YawDiff) > RotationThreshold)
- 	{
- 		// 设置目标旋转（保持Pitch和Roll不变）
- 		TargetTurnRotation = FRotator(CharacterRotation.Pitch, CameraRotation.Yaw, CharacterRotation.Roll);
- 		bNeedRotation = true;
- 	}
-    
- 	// 执行旋转
- 	if (bNeedRotation)
- 	{
- 		FRotator NewRotation = FMath::RInterpTo(CharacterRotation, TargetTurnRotation, DeltaTime, RotationSpeed);
- 		SetActorRotation(NewRotation);
-        
- 		// 检查是否旋转到位
- 		float RemainingDiff = FMath::FindDeltaAngleDegrees(NewRotation.Yaw, TargetTurnRotation.Yaw);
- 		if (FMath::Abs(RemainingDiff) < 1.0f)
- 		{
- 			bNeedRotation = false;
- 		}
- 	}
- }
-
- void AShootCharacter::UpdateCountdown()
+void AShootCharacter::UpdateCountdown()
  {
  	OnUpdateCountdownEvent();
  	// 倒计时减少

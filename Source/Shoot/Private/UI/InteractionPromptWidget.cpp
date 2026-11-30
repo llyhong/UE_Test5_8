@@ -40,3 +40,15 @@ TSharedRef<SWidget> UInteractionPromptWidget::RebuildWidget()
 	Background->AddChild(Label);
 	return Super::RebuildWidget();
 }
+
+void UInteractionPromptWidget::SetTossHint(const FString& Text, bool bReady)
+{
+	auto* Key = Cast<USizeBox>(WidgetTree->RootWidget);
+	auto* Label = Cast<UTextBlock>(WidgetTree->FindWidget(TEXT("Label")));
+	if (!Key || !Label) return;
+	Key->ClearWidthOverride();
+	auto* Background = CastChecked<UBorder>(Key->GetContent());
+	Background->SetPadding(FMargin(10.f, 1.f));
+	Background->SetBrushColor(bReady ? FLinearColor(0.035f, 0.23f, 0.11f, 0.94f) : FLinearColor(0.25f, 0.12f, 0.045f, 0.94f));
+	if (Label->GetText().ToString() != Text) Label->SetText(FText::FromString(Text));
+}

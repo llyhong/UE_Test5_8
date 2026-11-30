@@ -24,11 +24,17 @@
 #include "Kismet/GameplayStatics.h"
 #include "Interaction/InteractionConfig.h"
 #include "UI/ResearchProgressWidget.h"
+#include "UI/PanEdgeHintWidget.h"
 #include "DrawDebugHelpers.h"
+#include "Sound/SoundBase.h"
+#include "UObject/ConstructorHelpers.h"
 
 // Sets default values
 ACookingMachine::ACookingMachine()
 {
+	static ConstructorHelpers::FObjectFinder<USoundBase> AttentionSoundFinder(
+		TEXT("/Game/Audio/SFX/MS_UI_Select.MS_UI_Select"));
+	AttentionCue = AttentionSoundFinder.Object;
  	// Set this actor to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
 	PrimaryActorTick.bCanEverTick = true;
 	ItemMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CookingMeshComponent"));
@@ -54,7 +60,7 @@ ACookingMachine::ACookingMachine()
 	ProgressWidgetComp->SetupAttachment(GetRootComponent());
 	ProgressWidgetComp->SetWidgetSpace(EWidgetSpace::World);
 	ProgressWidgetComp->SetDrawSize(FVector2D(220.f, 48.f));
-	ProgressWidgetComp->SetRelativeLocation(FVector(0.f, 0.f, 160.f));
+	ProgressWidgetComp->SetRelativeLocation(FVector(0.f, 0.f, 200.f));
 	ProgressWidgetComp->SetTwoSided(true);
 	ProgressWidgetComp->SetVisibility(false);
 
@@ -70,6 +76,13 @@ void ACookingMachine::OnConstruction(const FTransform& Transform)
 
 	// 编辑器视口预览：改 InteractionBoxExtent 立刻反映到盒体上
 	ApplyInteractionScale();
+}
+
+void ACookingMachine::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (EdgeHint) EdgeHint->RemoveFromParent();
+	EdgeHint = nullptr;
+	Super::EndPlay(EndPlayReason);
 }
 
 void ACookingMachine::ApplyInteractionScale()
@@ -134,6 +147,7 @@ void ACookingMachine::ResetFoodData()
 	bNoPlateNotified = false;
 	bWaitingForPlate = false;
 	bAttentionPerformed = false;
+	bAttentionCuePlayed = false;
 	// 状态复位后卡片立即隐藏，不等下一帧 Tick
 	if (ProgressWidgetComp)
 	{
@@ -158,9 +172,11 @@ void ACookingMachine::UpdateProgressWidget()
 	}
 
 	const float ElapsedTime = CurCookingTime + OverCookTime;
-	const FString Verb = IsAttentionAvailable() ? TEXT("按 E 翻面 · 可获佳品")
+	const bool bAttentionAvailable = IsAttentionAvailable();
+	const FString Verb = bAttentionAvailable ? TEXT("翻面时机！空手按 E · 可获佳品")
 		: bAttentionPerformed ? TEXT("✓ 已翻面") : TEXT("烹饪中");
 	ProgressWidget->SetProgress(FMath::Max(0.f, RequiredTime - ElapsedTime), RequiredTime, Verb, bAttentionPerformed);
+	ProgressWidget->SetAttentionAlert(bAttentionAvailable);
 	ProgressWidget->SetIngredientCounts(FoodMaterial);
 	// 带食材图标行时卡片会变高，世界空间控件不会自动跟着长
 	ProgressWidgetComp->SetDrawSize(ProgressWidget->GetCardDrawSize());
@@ -328,6 +344,34 @@ bool ACookingMachine::CheckMenu(int32 FoodMaterialID,FMenuData& matchMenuData)
 	}
 	return canFind;
 }
+FSphere ACookingMachine::GetTossHighlightSphere() const
+{
+	// Keep the pot mouth inside the highlight even on machines with an offset socket.
+	FBoxSphereBounds BodyBounds(FSphere(GetTossMouth(), 1.0));
+	TInlineComponentArray<UStaticMeshComponent*> BodyParts(this);
+	for (const UStaticMeshComponent* Part : BodyParts)
+	{
+		if (Part->GetStaticMesh() && Part->IsVisible() && !Part->bHiddenInGame)
+		{
+			BodyBounds = BodyBounds + Part->Bounds;
+		}
+	}
+	return FSphere(BodyBounds.Origin, BodyBounds.SphereRadius + 3.0);
+}
+
+FVector ACookingMachine::GetTossMouth() const
+{
+	return ItemMesh->DoesSocketExist(TEXT("PointSocket"))
+		? ItemMesh->GetSocketLocation(TEXT("PointSocket"))
+		: ItemMesh->Bounds.Origin + FVector::UpVector * ItemMesh->Bounds.BoxExtent.Z;
+}
+
+bool ACookingMachine::CanReceiveToss(int32 IngredientID)
+{
+	return IsTossPot() && !IsFinish && !bWaitingForPlate && !IsHidden()
+		&& IngredientID >= 0 && CanAddFoodMateral(IngredientID);
+}
+
 bool ACookingMachine::CanAddFoodMateral(int32 FoodMaterialID)
 {
 	if (!IsShopUnlocked())
@@ -447,10 +491,21 @@ bool ACookingMachine::UsesAttention() const
 
 bool ACookingMachine::IsAttentionAvailable() const
 {
-	if (!UsesAttention() || !IsCooking || !IsFull || IsFinish || OnFire || bAttentionPerformed) return false;
-	const float Start = GetRequiredCookTime() * FMath::Clamp(TargetMenuData.AttentionProgress, 0.1f, 0.8f);
+	float Fraction;
+	return GetAttentionTimeLeft(Fraction);
+}
+
+bool ACookingMachine::GetAttentionTimeLeft(float& Fraction) const
+{
+	Fraction = 0.f;
+	if (!IsCooking || !IsFull || IsFinish || OnFire || bAttentionPerformed || !UsesAttention()) return false;
+	const float CookTime = GetRequiredCookTime();
+	const float Start = CookTime * FMath::Clamp(TargetMenuData.AttentionProgress, 0.1f, 0.8f);
+	const float End = FMath::Min(CookTime, Start + FMath::Max(1.f, TargetMenuData.AttentionWindowSeconds));
 	const float Elapsed = CurCookingTime + OverCookTime;
-	return Elapsed >= Start && Elapsed <= Start + FMath::Max(1.f, TargetMenuData.AttentionWindowSeconds);
+	if (Elapsed < Start || Elapsed > End || End <= Start) return false;
+	Fraction = (End - Elapsed) / (End - Start);
+	return true;
 }
 
 bool ACookingMachine::PerformAttention()
@@ -590,6 +645,8 @@ void ACookingMachine::SpawnCookedActor()
 			DishQuality = bAttentionPerformed ? EIngredientQuality::Premium : EIngredientQuality::Normal;
 		Item->SetIngredientQuality(DishQuality);
 		Item->ShowPremiumDishFeedback();
+		// 成品刚落地：冒热气 + ding + 描边几秒，替你确认"这锅好了"
+		Item->PlayCookedReadyFeedback();
 
 		// 启用成品腐烂：未被玩家拾取的成品会自动销毁（放下后重新计时）
 		if (bProductsDecay)
@@ -760,6 +817,32 @@ void ACookingMachine::Tick(float DeltaTime)
 			}
 		}
 	}
+	const bool bAttentionAvailableNow = IsAttentionAvailable();
+	if (bAttentionAvailableNow && !IsHidden() && !EdgeHint)
+	{
+		if (APlayerController* PC = GetWorld()->GetFirstPlayerController(); PC && PC->IsLocalController())
+		{
+			EdgeHint = CreateWidget<UPanEdgeHintWidget>(PC);
+			if (EdgeHint)
+			{
+				EdgeHint->Machine = this;
+				EdgeHint->SetVisibility(ESlateVisibility::HitTestInvisible);
+				EdgeHint->ForceVolatile(true);
+				EdgeHint->AddToPlayerScreen(static_cast<int32>(EWidgetZOrder::Order) + 1);
+			}
+		}
+	}
+	else if ((!bAttentionAvailableNow || IsHidden()) && EdgeHint)
+	{
+		EdgeHint->RemoveFromParent();
+		EdgeHint = nullptr;
+	}
+	if (bAttentionAvailableNow && !bAttentionCuePlayed && AttentionCue)
+	{
+		UGameplayStatics::PlaySound2D(this, AttentionCue, 0.8f);
+		bAttentionCuePlayed = true;
+	}
+
 	UpdateKnifeAnim();
 	UpdateProgressWidget();
 	Super::Tick(DeltaTime);

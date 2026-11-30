@@ -453,7 +453,10 @@ protected:
 	void StartConsumingNeed(EAnimalNeed Need);
 
 	// 下蛋循环
-	void UpdateEggLaying(float DeltaTime);
+	bool UpdateEggLaying(float DeltaTime);
+	float NestApproachTime = 0.f;
+	float NestPoseTime = 0.f;
+	FVector NestMeshStart = FVector::ZeroVector;
 	AActor* LayEggOnGround();
 	int32 CountNearbyEggs() const;
 	TSubclassOf<AActor> PickSpawnClass();

@@ -3,6 +3,10 @@
 #include "Item/ItemActor.h"
 #include "Item/PlateCollectionTray.h"
 #include "Data/ItemActorInfo.h"
+#include "Machine/CookingMachine.h"
+#include "Item/OutdoorBasket.h"
+#include "Item/PlateCollectionTray.h"
+#include "Item/Dish.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -19,6 +23,10 @@
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "DrawDebugHelpers.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraComponent.h"
+#include "NiagaraSystem.h"
+#include "Sound/SoundBase.h"
 #include "UI/PremiumDishFeedbackWidget.h"
 #include "UI/DirtyPlateMarkerWidget.h"
 
@@ -52,6 +60,20 @@ AItemActor::AItemActor()
 	CollectSphere->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	CollectSphere->SetCollisionResponseToAllChannels(ECR_Overlap);
 	CollectSphere->SetGenerateOverlapEvents(false);
+
+	// 成品完成瞬间的提示：工程现成的白色喷口蒸汽 + 清脆提示音（蓝图可覆盖）
+	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> SteamFinder(
+		TEXT("/Game/StackOBot/FX/Environment/NS_Vents.NS_Vents"));
+	if (SteamFinder.Succeeded())
+	{
+		CookedSteamEffect = SteamFinder.Object;
+	}
+	static ConstructorHelpers::FObjectFinder<USoundBase> DingFinder(
+		TEXT("/Game/StackOBot/Audio/SFX/Waves/SFX_Coin_Collect.SFX_Coin_Collect"));
+	if (DingFinder.Succeeded())
+	{
+		CookedReadySound = DingFinder.Object;
+	}
 }
 
 void AItemActor::OnConstruction(const FTransform& Transform)
@@ -141,9 +163,66 @@ bool AItemActor::CanInteract()
 	return state == EItemState::EIS_Equipped || state == EItemState::EIS_Cooking;
 }
 
+bool AItemActor::IsLooseIngredient() const
+{
+	return bPickable && !bIsEmptyPlate && !bIsDirtyPlate && FoodIdArray.IsEmpty() && FoodArray.IsEmpty()
+		&& MenuFoodID < 0 && !HasReservedServingPlate() && !IsA<ADish>()
+		&& !IsA<AOutdoorBasket>() && !IsA<APlateCollectionTray>() && GetItemID() >= 0;
+}
+
+FVector AItemActor::PotTossPoint(const FVector& From, const FVector& To, float Height, float Alpha)
+{
+	return FMath::Lerp(From, To, Alpha) + FVector::UpVector * (4.f * Height * Alpha * (1.f - Alpha));
+}
+
+void AItemActor::StartPotToss(ACookingMachine* Pot, float Height)
+{
+	DeAttachMeshToSocket();
+	TossPot = Pot;
+	TossFrom = GetActorLocation();
+	TossTo = Pot->GetTossMouth();
+	TossHeight = Height;
+	TossDuration = FMath::Clamp(FVector::Dist(TossFrom, TossTo) / 1100.f, 0.18f, 0.42f);
+	TossElapsed = 0.f;
+	bPickable = false;
+	SetItemState(EItemState::EIS_Cooking);
+}
+
+void AItemActor::AdvancePotToss(float DeltaTime)
+{
+	TossElapsed += DeltaTime;
+	const float Alpha = FMath::Min(TossElapsed / TossDuration, 1.f);
+	SetActorLocation(PotTossPoint(TossFrom, TossTo, TossHeight, Alpha));
+	if (Alpha < 1.f) return;
+
+	TossDuration = 0.f;
+	ACookingMachine* Pot = TossPot.Get();
+	TossPot.Reset();
+	if (Pot && Pot->CanReceiveToss(GetItemID()))
+	{
+		// Register before AddFoodMateral: an instant recipe may consume its actors inside the call.
+		Pot->FoodActors.AddUnique(this);
+		AttachMeshToSocket(Pot->ItemMesh, TEXT("PointSocket"));
+		if (Pot->AddFoodMateral(GetItemID())) return;
+		Pot->FoodActors.Remove(this);
+		DeAttachMeshToSocket();
+	}
+	// The other cook may have filled the pot during flight. Return the same ingredient to play.
+	const FVector Edge = TossTo + (TossFrom - TossTo).GetSafeNormal2D() * 55.f + FVector::UpVector * 25.f;
+	SetActorLocation(Edge);
+	bPickable = true;
+	SetItemState(EItemState::EIS_Idle);
+	EnablePhysicsDrop();
+}
+
 void AItemActor::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	if (TossDuration > 0.f)
+	{
+		AdvancePotToss(DeltaTime);
+		return;
+	}
 	RefreshInteractionHighlightRequests();
 
 	// —— 空碟暖色光晕脉动（1.6s 一个呼吸周期）——
@@ -562,6 +641,60 @@ void AItemActor::ClearPremiumDishFeedback()
 	{
 		PremiumDishFeedback->DestroyComponent();
 		PremiumDishFeedback = nullptr;
+	}
+}
+
+void AItemActor::PlayCookedReadyFeedback()
+{
+	if (GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	// 热气：从成品顶部往上冒一口，1.2 秒后关掉（喷口蒸汽是循环型，不会自己结束）
+	if (CookedSteamEffect)
+	{
+		FVector Origin, Extent;
+		GetActorBounds(false, Origin, Extent);
+		UNiagaraComponent* SteamComp = UNiagaraFunctionLibrary::SpawnSystemAtLocation(
+			this, CookedSteamEffect,
+			FVector(Origin.X, Origin.Y, Origin.Z + Extent.Z + 2.f),
+			FRotator::ZeroRotator, FVector(0.5f), true);
+		if (SteamComp)
+		{
+			TWeakObjectPtr<UNiagaraComponent> WeakSteam(SteamComp);
+			FTimerHandle StopHandle;
+			World->GetTimerManager().SetTimer(StopHandle,
+				FTimerDelegate::CreateWeakLambda(this, [WeakSteam]()
+				{
+					if (UNiagaraComponent* Comp = WeakSteam.Get())
+					{
+						Comp->Deactivate();
+					}
+				}), 1.2f, false);
+		}
+	}
+
+	// ding：2D 播放，镜头在餐厅另一头/分屏时也能立刻听见，不用跑回来挨个确认
+	if (CookedReadySound)
+	{
+		UGameplayStatics::PlaySound2D(this, CookedReadySound, 0.55f, 1.08f);
+	}
+
+	// 边缘高光：借用交互描边通道常亮几秒后自动熄灭
+	if (CookedReadyHighlightSeconds > 0.f)
+	{
+		SetInteractionHighlight(true);
+		World->GetTimerManager().SetTimer(CookedReadyHighlightTimer,
+			FTimerDelegate::CreateWeakLambda(this, [this]()
+			{
+				SetInteractionHighlight(false);
+			}), CookedReadyHighlightSeconds, false);
 	}
 }
 

@@ -11,6 +11,7 @@
 class UStaticMeshComponent;
 class USphereComponent;
 class UWidgetComponent;
+class UTextRenderComponent;
 class UChairTipsWidget;
 class AGuestCharacter;
 class AItemActor;
@@ -43,6 +44,11 @@ class SHOOT_API AChairSeat : public AActor
 
 public:
 	AChairSeat();
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Shoot|Chair")
+	int32 TableNumber = 0;
+
+	bool MatchesServingDish(AShootCharacter* Player, const TArray<int32>& DishIDs) const;
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaTime) override;
@@ -230,6 +236,24 @@ public:
 	 *  座位 / 订单 / 碟子状态变化时本类会自动调用，蓝图也可手动调用 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Chair|Tips")
 	void RefreshTipsWidget();
+
+	// ==================== 桌号（贴在桌面上的号码） ====================
+
+	/** 桌号贴纸描边：比贴纸大一圈的深色薄板，垫在贴纸下面露出深色边框 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Chair|Sign")
+	TObjectPtr<UStaticMeshComponent> TableNumberBorder;
+
+	/** 桌号贴纸：平铺在桌面一角的奶油色薄板（占位，正式美术可换贴图 / 贴花） */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Chair|Sign")
+	TObjectPtr<UStaticMeshComponent> TableNumberPlate;
+
+	/** 桌号数字：平躺在贴纸上方朝上，高位俯视镜头下直接可读 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Chair|Sign")
+	TObjectPtr<UTextRenderComponent> TableNumberText;
+
+	/** 按当前 TableNumber 刷新桌面号码文本与贴纸材质（BeginPlay 自动调用，也可手动） */
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Chair|Sign")
+	void RefreshTableNumber();
 
 	// ==================== 玩家交互（E 键） ====================
 

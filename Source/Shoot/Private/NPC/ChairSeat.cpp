@@ -1,10 +1,15 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "NPC/ChairSeat.h"
+#include "EngineUtils.h"
 #include "Item/PlateCollectionTray.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/WidgetComponent.h"
+#include "Components/TextRenderComponent.h"
+#include "Engine/Font.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "GameFramework/Pawn.h"
 #include "UI/ChairTipsWidget.h"
 #include "NPC/GuestCharacter.h"
 #include "Item/ItemActor.h"
@@ -18,6 +23,17 @@
 
 namespace
 {
+	// 桌面号码贴纸：46x32cm 的奶油色薄板配 34cm 高的大数字，外面再垫一圈 5cm 的近黑描边。
+	// 构造函数与 BeginPlay（RefreshTableNumber）共用同一组常量，Live Coding 热更不重建 CDO，
+	// 所以运行时也要再应用一遍。
+	const FVector TableNumberPlateLocation(33.f, -22.f, 77.2f);
+	const FVector TableNumberPlateScale(0.46f, 0.32f, 0.005f);
+	const FVector TableNumberBorderLocation(33.f, -22.f, 77.10f);
+	const FVector TableNumberBorderScale(0.56f, 0.42f, 0.006f);
+	const FVector TableNumberTextLocation(33.f, -22.f, 77.9f);
+	constexpr float TableNumberTextHeight = 34.f;
+	const FColor TableNumberTextColor(26, 58, 36);
+
 	/** 餐桌交互统一提示：屏幕消息 + Output Log（失败原因默认可见，便于排查） */
 	void SeatMessage(const FString& Msg, const FColor& Color, float Duration = 3.f)
 	{
@@ -91,6 +107,64 @@ AChairSeat::AChairSeat()
 	TipsWidgetComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	TipsWidgetComp->SetGenerateOverlapEvents(false);
 	TipsWidgetComp->SetVisibility(false);
+
+	// ==================== 桌号（贴在桌面上） ====================
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> SignCubeMesh(
+		TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> SignBasicMaterial(
+		TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	static ConstructorHelpers::FObjectFinder<UFont> SignFont(
+		TEXT("/Engine/EngineFonts/RobotoDistanceField.RobotoDistanceField"));
+
+	// 深色描边：比贴纸大一圈的薄板，垫在贴纸下露出一圈深色边
+	TableNumberBorder = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TableNumberBorder"));
+	TableNumberBorder->SetupAttachment(RootComponent);
+	TableNumberBorder->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TableNumberBorder->SetGenerateOverlapEvents(false);
+	TableNumberBorder->SetRelativeLocation(TableNumberBorderLocation);
+	TableNumberBorder->SetRelativeScale3D(TableNumberBorderScale);
+	if (SignCubeMesh.Succeeded())
+	{
+		TableNumberBorder->SetStaticMesh(SignCubeMesh.Object);
+	}
+	if (SignBasicMaterial.Succeeded())
+	{
+		TableNumberBorder->SetMaterial(0, SignBasicMaterial.Object);
+	}
+
+	// 号码贴纸：0.4cm 厚的薄板平铺在桌面一角（本地 Z=77 是桌面高度），
+	// 像印在桌上的桌号贴纸，俯视镜头下贴着桌面就能看清
+	TableNumberPlate = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TableNumberPlate"));
+	TableNumberPlate->SetupAttachment(RootComponent);
+	TableNumberPlate->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TableNumberPlate->SetGenerateOverlapEvents(false);
+	TableNumberPlate->SetRelativeLocation(TableNumberPlateLocation);
+	TableNumberPlate->SetRelativeScale3D(TableNumberPlateScale);
+	if (SignCubeMesh.Succeeded())
+	{
+		TableNumberPlate->SetStaticMesh(SignCubeMesh.Object);
+	}
+	if (SignBasicMaterial.Succeeded())
+	{
+		TableNumberPlate->SetMaterial(0, SignBasicMaterial.Object);
+	}
+
+	// 桌号数字：TextRender 默认面朝 +X，俯仰 +90° 后正朝上（从俯视镜头直接读到）；
+	// BeginPlay 里再按世界朝向统一转正，保证不同朝向的餐桌号码都读得正。
+	// 字体必须用离线缓存的 RobotoDistanceField：运行时字体（Roboto）在 TextRender 里不生成字形。
+	TableNumberText = CreateDefaultSubobject<UTextRenderComponent>(TEXT("TableNumberText"));
+	TableNumberText->SetupAttachment(RootComponent);
+	TableNumberText->SetRelativeLocation(TableNumberTextLocation);
+	TableNumberText->SetRelativeRotation(FRotator(90.f, 180.f, 0.f));
+	TableNumberText->SetWorldSize(TableNumberTextHeight);
+	TableNumberText->SetHorizontalAlignment(EHTA_Center);
+	TableNumberText->SetVerticalAlignment(EVRTA_TextCenter);
+	TableNumberText->SetTextRenderColor(TableNumberTextColor);
+	TableNumberText->SetText(FText::FromString(TEXT("1")));
+	if (SignFont.Succeeded())
+	{
+		TableNumberText->SetFont(SignFont.Object);
+	}
 }
 
 void AChairSeat::OnConstruction(const FTransform& Transform)
@@ -113,6 +187,19 @@ void AChairSeat::BeginPlay()
 {
 	Super::BeginPlay();
 
+	// Kitchen seats are placed actors. Number by row, then column, independently of occupancy.
+	TableNumber = 1;
+	const FVector Here = GetActorLocation();
+	for (TActorIterator<AChairSeat> It(GetWorld()); It; ++It)
+	{
+		const FVector There = It->GetActorLocation();
+		if (There.Y < Here.Y || (There.Y == Here.Y && (There.X < Here.X ||
+			(There.X == Here.X && It->GetFName().LexicalLess(GetFName())))))
+		{
+			++TableNumber;
+		}
+	}
+
 	if (InteractionSphere)
 	{
 		ApplyInteractionScale();
@@ -122,6 +209,9 @@ void AChairSeat::BeginPlay()
 
 	// 先把控件建出来（供蓝图 OnOwnerSeatSet 做初始化），再按当前桌况决定显隐
 	RefreshTipsWidget();
+
+	// 桌号在 BeginPlay 才算出，桌面号码此时刷新
+	RefreshTableNumber();
 }
 
 // ==================== 座位 ====================
@@ -700,6 +790,12 @@ bool AChairSeat::CanPlayerServeDish(AShootCharacter* Player) const
 		&& !HasPlateOnSeat();                                        // 桌上还没有碟子
 }
 
+bool AChairSeat::MatchesServingDish(AShootCharacter* Player, const TArray<int32>& DishIDs) const
+{
+	return !DishIDs.IsEmpty() && CanPlayerServeDish(Player) && !BoundOrder->IsExpired()
+		&& Occupant->CurrentOrder == BoundOrder && AreFoodIDsMatching(DishIDs, BoundFoodIDs);
+}
+
 bool AChairSeat::TryServeDishByPlayer(AShootCharacter* Player, AItemActor* Dish)
 {
 	if (!Player || !Dish)
@@ -888,5 +984,44 @@ void AChairSeat::Tick(float DeltaTime)
 	{
 		// 被标记占用但客人已失效：用红色标记座位，提示“幽灵占用”
 		DrawDebugSphere(GetWorld(), SeatLoc, 16.f, 8, FColor::Red, false, -1.f, 0, 3.f);
+	}
+}
+
+// ==================== 桌号（贴在桌面上） ====================
+
+void AChairSeat::RefreshTableNumber()
+{
+	// Live Coding 热更不重建 CDO，尺寸/朝向在这里再应用一遍，保证新开的 PIE 立即生效
+	if (TableNumberBorder)
+	{
+		TableNumberBorder->SetRelativeLocation(TableNumberBorderLocation);
+		TableNumberBorder->SetRelativeScale3D(TableNumberBorderScale);
+		if (UMaterialInstanceDynamic* BorderMaterial = TableNumberBorder->CreateAndSetMaterialInstanceDynamic(0))
+		{
+			BorderMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.02f, 0.02f, 0.02f));
+			BorderMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.9f);
+		}
+	}
+
+	if (TableNumberPlate)
+	{
+		TableNumberPlate->SetRelativeLocation(TableNumberPlateLocation);
+		TableNumberPlate->SetRelativeScale3D(TableNumberPlateScale);
+		if (UMaterialInstanceDynamic* PlateMaterial = TableNumberPlate->CreateAndSetMaterialInstanceDynamic(0))
+		{
+			PlateMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.96f, 0.94f, 0.88f));
+			PlateMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.35f);
+		}
+	}
+
+	if (TableNumberText)
+	{
+		TableNumberText->SetRelativeLocation(TableNumberTextLocation);
+		TableNumberText->SetWorldSize(TableNumberTextHeight);
+		TableNumberText->SetTextRenderColor(TableNumberTextColor);
+		TableNumberText->SetText(FText::FromString(FString::FromInt(FMath::Max(TableNumber, 1))));
+		// 号码统一按世界朝向摆正（牌面上方指向世界 +X）：默认俯视镜头看桌面时数字是正的，
+		// 不受餐桌自身旋转影响
+		TableNumberText->SetWorldRotation(FRotator(90.f, 180.f, 0.f));
 	}
 }

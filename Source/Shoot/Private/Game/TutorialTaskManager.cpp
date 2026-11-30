@@ -173,6 +173,8 @@ void ATutorialTaskManager::DebugStartFromDay3()
 
 	if (GI)
 	{
+		// Skipping day two also grants its research reward.
+		if (!GI->IsRecipeUnlocked(1003)) GI->UnlockRecipes({1003});
 		if (GI->businessSimulation) GI->businessSimulation->Save();
 		else GI->SaveGameData();
 	}
@@ -801,7 +803,7 @@ void ATutorialTaskManager::UpdateProgress()
 			if (LevelBP)
 			{
 				const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
-				Task.Progress = AppliedDay == 3 && GI && GI->businessSimulation
+				Task.Progress = (AppliedDay == 3 || AppliedDay == 4) && GI && GI->businessSimulation
 					? GI->businessSimulation->TodaySales : FMath::Max(0, LevelBP->MoneyEarnedThisLevel - MoneyBaseline);
 			}
 			break;

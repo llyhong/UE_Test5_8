@@ -609,6 +609,10 @@ public:
 	void SetOverlappingChairSeat(AChairSeat* Seat);
 
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Character")
+	AChairSeat* GetPromptedServingSeat();
+	TArray<int32> GetHeldServingFoodIDs() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Character")
 	FORCEINLINE AChairSeat* GetOverlappingChairSeat() const { return OverlappingChairSeat; }
 
 	// 洗碗机交互：靠近时由洗碗机的重叠球注册/反注册（用于 E 键交还脏碟）
@@ -1145,52 +1149,19 @@ private:
 	bool bRotationPicth = true;
 
 	// 控制变量
-	bool bNeedRotation = false;
 	bool bIsPKeyHeld = false;
-	
-	float CurrentAngle = 0.0f;
-
-	float RotationThreshold = 10;
-	float RotationSpeed = 10;
-	// 当前目标旋转
-	FRotator TargetTurnRotation;
-    
-	UPROPERTY(EditAnywhere, Category = "Shoot|Projectile")
-	float MaxVerticalAngle = 60.0f;   // 最大仰角
-    
-	UPROPERTY(EditAnywhere, Category = "Shoot|Projectile")
-	float MinVerticalAngle = -30.0f;   // 最小仰角
-	
-	UPROPERTY(EditAnywhere, Category = "Shoot|Projectile")
-	float MaxPredictionTime = 5.0f;
-	// 绘制参数
-	UPROPERTY(EditAnywhere, Category = "Shoot|Debug")
-	float PointSize = 10.0f;
-    
-	UPROPERTY(EditAnywhere, Category = "Shoot|Debug")
-	FColor PointColor = FColor::Green;
-    
-	UPROPERTY(EditAnywhere, Category = "Shoot|Debug")
-	bool bDrawLines = true;
-    
-	UPROPERTY(EditAnywhere, Category = "Shoot|Debug")
-	FColor LineColor = FColor::Red;
-    
-	// 存储的路径点
-	TArray<FVector> CurrentPathPoints;
-
-	// 抛物线预测
-	void PredictAndDrawParabola();
-	void ClearPrediction();
-    
-	// 绘制抛物线点
-	void DrawPredictCurve(const TArray<FVector>& PathPoints);
-    
-	// 计算发射参数
-	FVector GetLaunchVelocity() const;
-	FVector GetLaunchLocation() const;
-
-	void UpdateCharacterRotation(float DeltaTime);
+	float TossHeight = 60.f;
+	UPROPERTY(EditDefaultsOnly, Category="Shoot|Kitchen", meta=(ClampMin="100"))
+	float PotTossRange = 450.f;
+	UPROPERTY()
+	TObjectPtr<UWidgetComponent> TossHint;
+	UPROPERTY()
+	TObjectPtr<class UInstancedStaticMeshComponent> TossPreview;
+	TArray<FTransform> TossPreviewTransforms;
+	void UpdateTossPreview(const FVector& Start, const ACookingMachine& Pot);
+	bool ResolvePotToss(ACookingMachine*& Pot, FString& Hint) const;
+	void UpdateTossHint();
+	void CancelPotAim();
 
 
 	// 计时器句柄

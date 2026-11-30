@@ -205,6 +205,7 @@ void AOrderSystem::InitCfg(ULevelOrderCfg* cfg)
 	// 关卡（重新）开始：配置订单的顺序游标从第一单重新开始
 	CurConfigOrderIndex = 0;
 	OrderID = 0;
+	LastDailyMenuDish = INDEX_NONE;
 	// 新的一天：野味订单计数归零（下一次点餐会再按 UTimeSystem::Day 校准）
 	WildOrderDay = INDEX_NONE;
 	WildOrdersIssuedToday = 0;
@@ -220,7 +221,9 @@ void AOrderSystem::RebuildOrderPool()
 	ON_SCOPE_EXIT { UpdateKitchenShiftMenu(); };
 	OrderPool.Reset();
 	OrderWeights.Reset();
-	PoolBuiltDay = GetCurrentBusinessDay();
+	const int32 Today = GetCurrentBusinessDay();
+	if (PoolBuiltDay != Today) LastDailyMenuDish = INDEX_NONE;
+	PoolBuiltDay = Today;
 
 	UBaseGameInstance* GI = GetWorld() ? Cast<UBaseGameInstance>(GetWorld()->GetGameInstance()) : nullptr;
 	UFoodSystem* FS = GI ? GI->foodSystem : nullptr;
@@ -537,6 +540,7 @@ bool AOrderSystem::TryBuildTastingOrder(FOrderData& OutOrder)
 	for (int32 ID : Candidates)
 	{
 		if (!DailyMenuIDs.Contains(ID) || GI->curSaveGameData->TastedFoodIDs.Contains(ID)) continue;
+		if (ID == LastDailyMenuDish && OrderPool.Num() > 1) continue;
 		FString Reason;
 		if (!IsMenuServable(ID, CachedSuppliedItemIDs, Reason)
 			|| !IsMenuMachinePresent(ID, CachedAvailableMachineIDs, Reason)) continue;
@@ -827,7 +831,7 @@ void AOrderSystem::FailAllPendingOrders()
 
 FOrderData* AOrderSystem::GetRandomOrder()
 {
-	// 池为空时兜底重建一次（例如菜单表比订单系统晚初始化）
+	// Rebuild the pool on demand so callers can use this before the order system starts.
 	if (OrderPool.Num() == 0)
 	{
 		RebuildOrderPool();
@@ -837,28 +841,56 @@ FOrderData* AOrderSystem::GetRandomOrder()
 		}
 	}
 
-	// 优先按菜品表里的 Probabilitys 加权随机；全为 0（或负）时退化为均匀随机
-	float TotalWeight = 0.f;
-	for (const float W : OrderWeights)
+	// Avoid repeating the previous single-dish order whenever another dish is available.
+	TArray<int32> CandidateIndices;
+	CandidateIndices.Reserve(OrderPool.Num());
+	for (int32 Index = 0; Index < OrderPool.Num(); ++Index)
 	{
-		TotalWeight += FMath::Max(W, 0.f);
-	}
-
-	if (TotalWeight <= 0.f)
-	{
-		return &OrderPool[FMath::RandRange(0, OrderPool.Num() - 1)];
-	}
-
-	float R = FMath::FRandRange(0.f, TotalWeight);
-	for (int32 i = 0; i < OrderPool.Num(); ++i)
-	{
-		R -= FMath::Max(OrderWeights.IsValidIndex(i) ? OrderWeights[i] : 0.f, 0.f);
-		if (R <= 0.f)
+		const FOrderData& Candidate = OrderPool[Index];
+		const bool bRepeatsLastDish = LastDailyMenuDish != INDEX_NONE
+			&& Candidate.FoodIDs.Num() == 1
+			&& Candidate.FoodIDs[0] == LastDailyMenuDish;
+		if (!bRepeatsLastDish)
 		{
-			return &OrderPool[i];
+			CandidateIndices.Add(Index);
 		}
 	}
-	return &OrderPool.Last();
+	if (CandidateIndices.IsEmpty())
+	{
+		for (int32 Index = 0; Index < OrderPool.Num(); ++Index)
+		{
+			CandidateIndices.Add(Index);
+		}
+	}
+
+	float TotalWeight = 0.f;
+	for (const int32 Index : CandidateIndices)
+	{
+		TotalWeight += FMath::Max(OrderWeights.IsValidIndex(Index) ? OrderWeights[Index] : 0.f, 0.f);
+	}
+
+	int32 SelectedIndex = CandidateIndices.Last();
+	if (TotalWeight <= 0.f)
+	{
+		SelectedIndex = CandidateIndices[FMath::RandRange(0, CandidateIndices.Num() - 1)];
+	}
+	else
+	{
+		float R = FMath::FRandRange(0.f, TotalWeight);
+		for (const int32 Index : CandidateIndices)
+		{
+			R -= FMath::Max(OrderWeights.IsValidIndex(Index) ? OrderWeights[Index] : 0.f, 0.f);
+			if (R <= 0.f)
+			{
+				SelectedIndex = Index;
+				break;
+			}
+		}
+	}
+
+	const FOrderData& SelectedOrder = OrderPool[SelectedIndex];
+	LastDailyMenuDish = SelectedOrder.FoodIDs.Num() == 1 ? SelectedOrder.FoodIDs[0] : INDEX_NONE;
+	return &OrderPool[SelectedIndex];
 }
 
 bool AOrderSystem::GetNextConfigOrder(FOrderData& OutOrder, bool* bOutNoneServable)
@@ -1159,10 +1191,17 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 			Candidate.FoodIDs = { DaySeq->FoodIDs[TutorialSeqCursor] };
 
 			FString Reason;
+			// In regular service this sequence suggests opening dishes from the player's menu.
+			const bool bMenuOpener = orderCfg->bEnableDailyMenu && Today > orderCfg->FixedTutorialThroughDay;
+			if (bMenuOpener && !DailyMenuIDs.Contains(Candidate.FoodIDs[0]))
+			{
+				++TutorialSeqCursor;
+				continue;
+			}
 			if (!IsOrderServableToday(Candidate, Reason, !bFirstDayEggLesson))
 			{
 				// Keep the promised teaching dish at the front until it is available.
-				if (bFirstDayEggLesson || Today == 2 || Today == 3)
+				if (!bMenuOpener && (bFirstDayEggLesson || Today == 2 || Today == 3))
 				{
 					UE_LOG(LogTemp, Warning, TEXT("[OrderSystem] 第 %d 天教学单 %d 暂不可接：%s"),
 						Today, TutorialSeqCursor + 1, *Reason);
@@ -1245,6 +1284,7 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 	orderHandle->SetCoopWaitTimeScale(GetCoopWaitTimeScale());
 	orderHandle->InitializePatience(orderCfg, Today);
 
+	LastDailyMenuDish = OrderData.FoodIDs.Num() == 1 ? OrderData.FoodIDs[0] : INDEX_NONE;
 	waitList.Add(orderHandle);
 	ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::AcceptOrder, -1, Guest);
 	OnStartOrder.Broadcast(orderHandle, orderHandle->OrderData);
@@ -1581,8 +1621,8 @@ void UOrderHandle::SetWildOrder(float InPriceMultiplier)
 void UOrderHandle::InitializePatience(const ULevelOrderCfg* Config, int32 BusinessDay)
 {
 	// 新手引导：配置的天数里客人耐心值视为无限（等待时间放大到实际不可能超时）
-	const bool bInfinitePatience = Config && Config->InfinitePatienceDays.Contains(BusinessDay);
-	if (bInfinitePatience)
+	bUnlimitedPatience = Config && Config->InfinitePatienceDays.Contains(BusinessDay);
+	if (bUnlimitedPatience)
 	{
 		constexpr float HugeWait = 1e9f;
 		NormalWaitTime = HugeWait;
@@ -1632,6 +1672,14 @@ float UOrderHandle::GetOrderTimeout() const
 	// 备料窗口宽限叠加在原有的迟到宽限之上；窗口结束由订单系统清零，不改 InitializePatience 的结果
 	const float TotalGrace = LateServeGraceSeconds + PrepWindowGraceSeconds;
 	return NormalWaitTime > 0.f ? NormalWaitTime + TotalGrace : 0.f;
+}
+
+bool UOrderHandle::LeavesBefore(const UOrderHandle* Other) const
+{
+	if (!Other) return true;
+	const float Mine = RemainingUntilDeparture();
+	const float Theirs = Other->RemainingUntilDeparture();
+	return Mine == Theirs ? orderId < Other->orderId : Mine < Theirs;
 }
 
 bool UOrderHandle::IsLate() const
