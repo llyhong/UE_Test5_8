@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "UI/TutorialGuideWidget.h"
+#include "UI/ShopGrowthWidget.h"
 
 #include "Game/TutorialTaskManager.h"
 #include "Blueprint/WidgetTree.h"
@@ -342,6 +343,10 @@ void UTutorialGuideWidget::RebuildChecklist(float Width)
 void UTutorialGuideWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
+
+	// Keep the active tutorial intact under the book and restore it when the player closes it.
+	const float GuideOpacity = UShopGrowthWidget::IsOpenForPlayer(OwnerController.Get()) ? 0.f : 1.f;
+	if (GetRenderOpacity() != GuideOpacity) SetRenderOpacity(GuideOpacity);
 
 	ATutorialTaskManager* M = Manager.Get();
 	if (!IsValid(M) || !M->bEnable || !TaskColumn || !TitleText || !HintText || !ChecklistSize || !ScrollSize)

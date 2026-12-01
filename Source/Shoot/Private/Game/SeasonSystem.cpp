@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "Game/SeasonSystem.h"
+#include "Game/ShopGrowth.h"
 #include "Game/EconomySystem.h"
 #include "Game/BusinessSimulation.h"
 #include "Game/BaseGameInstance.h"
@@ -192,7 +193,7 @@ void USeasonSystem::RecordDailyReport(const FBusinessReport& Report)
 	}
 }
 
-void USeasonSystem::EvaluateDay(int32 DailyNet, int32 Cash, int32 Reputation, int32 Stars, int32 Investment)
+void USeasonSystem::EvaluateDay(int32 DailyNet, int32 Cash, int32 Reputation, int32 Stars, int32 Investment, bool bBusinessClosed)
 {
 	if (bSeasonEnded)
 	{
@@ -267,6 +268,11 @@ void USeasonSystem::EvaluateDay(int32 DailyNet, int32 Cash, int32 Reputation, in
 		}
 	}
 
+	if (bBusinessClosed)
+	{
+		if (UBaseGameInstance* GI = GetTypedOuter<UBaseGameInstance>())
+			ShopGrowth::RecordClosing(*GI, ShopGrowth::DailyStars(LastGradeScore), TodayServed);
+	}
 	OnDailyGrade.Broadcast(LastGrade, LastGradeScore, TodayServed, TodayFailed);
 	UE_LOG(LogTemp, Log, TEXT("[Season] 第 %d 天结算：评级 %s（%d 分，完成 %d / 失败 %d，平均等待 %.1fs，净收入 %d）"),
 		SeasonDay, *GetGradeName(LastGrade), LastGradeScore, TodayServed, TodayFailed, AvgWait, DailyNet);

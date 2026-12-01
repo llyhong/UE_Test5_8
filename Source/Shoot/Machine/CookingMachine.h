@@ -124,6 +124,8 @@ public:
 	bool GetAttentionTimeLeft(float& Fraction) const;
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Food")
 	bool PerformAttention();
+	bool PerformAttentionFor(class APlayerController* Player);
+	TWeakObjectPtr<class APlayerController> AttentionPlayer;
 
 	UFUNCTION(BlueprintImplementableEvent, Category = "Shoot|Food Events")
 	void OnAddFoodMateiral();

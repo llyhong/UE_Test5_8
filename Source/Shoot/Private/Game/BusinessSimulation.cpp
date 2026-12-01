@@ -218,7 +218,7 @@ void UBusinessSimulation::HandleBusinessDayEnded()
 
 	if (SeasonSystem)
 	{
-		SeasonSystem->EvaluateDay(R.OperatingNet, R.Money, R.Reputation, RestaurantStars, R.Investment);
+		SeasonSystem->EvaluateDay(R.OperatingNet, R.Money, R.Reputation, RestaurantStars, R.Investment, true);
 	}
 
 	ResetDailyLedger();

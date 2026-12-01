@@ -849,6 +849,7 @@ void AItemActor::ClearDirtyPlateFeedback()
 void AItemActor::OnClear()
 {
 	ClearPremiumDishFeedback();
+	ShopGrowthFlipper.Reset();
 	FoodIdArray.Empty();
 	for (int32 i = 0; i < FoodArray.Num(); i++)
 	{

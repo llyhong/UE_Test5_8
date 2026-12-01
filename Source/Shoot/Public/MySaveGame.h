@@ -7,6 +7,7 @@
 #include "Game/StaffSystem.h"
 #include "Game/SeasonSystem.h"
 #include "Data/TutorialSaveData.h"
+#include "Game/ShopGrowth.h"
 #include "MySaveGame.generated.h"
 
 /**
@@ -135,6 +136,9 @@ class SHOOT_API UMySaveGame : public USaveGame
 
 	UPROPERTY()
 	TMap<int32, int32> KitchenShiftBestStars;
+
+	UPROPERTY(SaveGame)
+	FShopGrowth ShopGrowth;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Checkpoint")
 	bool bSeasonCheckpointValid = false;

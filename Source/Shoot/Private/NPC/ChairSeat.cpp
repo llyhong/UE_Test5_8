@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "NPC/ChairSeat.h"
+#include "Game/ShopGrowth.h"
 #include "EngineUtils.h"
 #include "Item/PlateCollectionTray.h"
 #include "Components/StaticMeshComponent.h"
@@ -867,6 +868,7 @@ bool AChairSeat::TryServeDishByPlayer(AShootCharacter* Player, AItemActor* Dish)
 	// 上菜成功：成品摆到本座位的挂点上（位置由蓝图里的 PlateSocket 调整），
 	// 并交给客人记录，进食结束后由客人把它变成空碟继续留在挂点上。
 	PlacePlateOnSocket(Dish);
+	ShopGrowth::RecordHandoff(Player, Dish);
 	Occupant->PlateOnTable = Dish;
 
 	// 订单已结算：清掉座位上的菜单绑定，等待下一位客人

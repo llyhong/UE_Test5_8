@@ -1,6 +1,8 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "UI/RecipeBookWidget.h"
+#include "Game/ShopGrowth.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
 
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Blueprint/WidgetTree.h"
@@ -375,6 +377,14 @@ UWidget* URecipeBookWidget::CreateCard(const FMenuData& Menu, int32 FoodID, bool
 		? Menu.FoodName
 		: (bUnlocked ? FString::Printf(TEXT("菜品 %d"), FoodID) : FString(TEXT("？？？")));
 	UTextBlock* NameText = MakeText(WidgetTree, DisplayName, 20, bUnlocked ? TextPrimary : FLinearColor(0.55f, 0.57f, 0.62f, 1.f), true);
+	if (const FShopGrowth* Growth = ShopGrowth::Read(this); bUnlocked && Growth && Growth->IsSignature(FoodID))
+	{
+		auto* Seal = WidgetTree->ConstructWidget<UBorder>();
+		Seal->SetBrush(FSlateRoundedBoxBrush(FLinearColor(0.52f, 0.18f, 0.11f), 6.f));
+		Seal->SetPadding(FMargin(7.f, 2.f));
+		Seal->SetContent(MakeText(WidgetTree, TEXT("本店招牌"), 11, FLinearColor(1.f, 0.87f, 0.63f), true));
+		Info->AddChildToVerticalBox(Seal)->SetHorizontalAlignment(HAlign_Left);
+	}
 	if (UVerticalBoxSlot* PanelSlot = Info->AddChildToVerticalBox(NameText))
 	{
 		PanelSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));

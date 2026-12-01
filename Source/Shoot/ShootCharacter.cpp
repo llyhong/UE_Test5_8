@@ -49,6 +49,7 @@
 #include "UI/InteractionPromptWidget.h"
 #include "UI/DiscoveryToastWidget.h"
 #include "UI/RecipeBookWidget.h"
+#include "UI/ShopGrowthWidget.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/WidgetComponent.h"
 #include "Components/MeshComponent.h"
@@ -1415,8 +1416,15 @@ void AShootCharacter::InteractWithPlant()
 	}
 }
 
+void AShootCharacter::ToggleShopGrowth()
+{
+	UShopGrowthWidget::Toggle(Cast<APlayerController>(GetController()));
+}
+
 void AShootCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
+	PlayerInputComponent->BindKey(EKeys::J, IE_Pressed, this, &AShootCharacter::ToggleShopGrowth);
+	PlayerInputComponent->BindKey(EKeys::Gamepad_DPad_Up, IE_Pressed, this, &AShootCharacter::ToggleShopGrowth);
 	// Set up action bindings
 	if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent)) {
 		
@@ -1876,7 +1884,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	{
 		ACookingMachine* Pan = CookingMachine;
 		AddOption(TierWorld, DistTo(Pan), TEXT("翻面！空手按 E"), Pan,
-			[Pan]() { return Pan->PerformAttention(); });
+			[this, Pan]() { return Pan->PerformAttentionFor(Cast<APlayerController>(GetController())); });
 	}
 
 	if (!PickingItem && OverlappingCounter && OverlappingCounter->bStageFinishedDish
@@ -3749,6 +3757,7 @@ void AShootCharacter::DoRepairEnd()
 	{
 		return;
 	}
+	const auto Flipper = CookingMachine->AttentionPlayer;
 	const int32 FoodId = CookingMachine->GetMenuFood();
 	if (FoodId < 0)
 	{
@@ -3763,6 +3772,7 @@ void AShootCharacter::DoRepairEnd()
  	{
  		FoodActor->AttachMeshToSocket(PickingItem->ItemMesh, FName("PointSocket"));
  		PickingItem->FoodIdArray.Add(FoodId) ;
+		PickingItem->ShopGrowthFlipper = Flipper;
  		PickingItem->FoodArray.Add(FoodActor);
  		for (int32 i = 0; i < CookingMachine->FoodActors.Num(); i++)
  		{

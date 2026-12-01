@@ -16,6 +16,8 @@
 
 class UOrderWidget;
 class UHUDWidget;
+class UShopGrowthWidget;
+class UWidgetComponent;
 
 /** UI 层级（z-order）：HUD 在最底层，订单 UI 在其上，避免手动散写魔法数字 */
 enum class EWidgetZOrder : int32
@@ -48,6 +50,15 @@ public:
 	ABaseLevelBP();
 
 protected:
+	void RefreshShopGrowth();
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UShopGrowthWidget>> GrowthBooks;
+	bool bGrowthBookFullViewport = false;
+	UPROPERTY(Transient)
+	TObjectPtr<UWidgetComponent> GrowthSign;
+	UPROPERTY(Transient)
+	TObjectPtr<UWidgetComponent> GrowthMenuSign;
+	FTimerHandle GrowthRefreshTimer;
 	// Called when the game starts or when spawned
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

@@ -147,6 +147,7 @@ void ACookingMachine::ResetFoodData()
 	bNoPlateNotified = false;
 	bWaitingForPlate = false;
 	bAttentionPerformed = false;
+	AttentionPlayer.Reset();
 	bAttentionCuePlayed = false;
 	// 状态复位后卡片立即隐藏，不等下一帧 Tick
 	if (ProgressWidgetComp)
@@ -510,8 +511,14 @@ bool ACookingMachine::GetAttentionTimeLeft(float& Fraction) const
 
 bool ACookingMachine::PerformAttention()
 {
+	return PerformAttentionFor(nullptr);
+}
+
+bool ACookingMachine::PerformAttentionFor(APlayerController* Player)
+{
 	if (!IsAttentionAvailable()) return false;
 	bAttentionPerformed = true;
+	AttentionPlayer = Player;
 	UpdateProgressWidget();
 	return true;
 }
@@ -631,6 +638,7 @@ void ACookingMachine::SpawnCookedActor()
 			}
 		}
 		Item->SetMenuFoodID(TargetMenuData.FoodID);
+		Item->ShopGrowthFlipper = AttentionPlayer;
 
 		// 成品品质 = 所有入锅食材中的最差品质（任一食材为次品则成品为次品；全为佳品才为佳品）
 		EIngredientQuality DishQuality = EIngredientQuality::Premium;

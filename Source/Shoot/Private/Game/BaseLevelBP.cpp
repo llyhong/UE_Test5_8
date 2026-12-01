@@ -2,6 +2,13 @@
 
 
 #include "Game/BaseLevelBP.h"
+#include "Game/ShopGrowth.h"
+#include "UI/ShopGrowthWidget.h"
+#include "UI/ShopGrowthSign.h"
+#include "Components/WidgetComponent.h"
+#include "Machine/GateCounter.h"
+#include "Machine/ResearchStove.h"
+#include "MySaveGame.h"
 #include "Game/TutorialTaskManager.h"
 
 #include "Game/BaseGameInstance.h"
@@ -45,6 +52,8 @@ void ABaseLevelBP::BeginPlay()
 {
     Cast<UBaseGameInstance>(GetGameInstance())->curLevelBP = this;
 	Super::BeginPlay();
+	if (ShopGrowth::IsKitchen(this))
+		GetWorldTimerManager().SetTimer(GrowthRefreshTimer, this, &ABaseLevelBP::RefreshShopGrowth, 0.25f, true);
 
 	// 自动创建订单系统：若关卡蓝图尚未调用 InitOrderSystem（orderSystem 仍为空），
 	// 则按本关卡的 LevelID 选择订单配置自动创建并启动，避免客人/上菜时因订单系统未就绪而失败。
@@ -267,6 +276,9 @@ else
 
 void ABaseLevelBP::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	GetWorldTimerManager().ClearTimer(GrowthRefreshTimer);
+	for (UShopGrowthWidget* Book : GrowthBooks) if (Book) Book->RemoveFromParent();
+	GrowthBooks.Reset();
 	// 关卡结束时先取消延迟弹卡，避免结算卡跨关卡弹出
 	if (UWorld* World = GetWorld())
 	{
@@ -587,6 +599,93 @@ void ABaseLevelBP::Tick(float DeltaTime)
 	}
 	Super::Tick(DeltaTime);
 
+}
+
+void ABaseLevelBP::RefreshShopGrowth()
+{
+	const FShopGrowth* Growth = ShopGrowth::Read(this);
+	auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
+	if (!Growth || !GI) return;
+	ShopGrowth::InitializeLegacy(*GI);
+	GrowthBooks.RemoveAll([](UShopGrowthWidget* Book)
+	{
+		if (!IsValid(Book)) return true;
+		if (IsValid(Book->GetOwningPlayer()) && Book->GetOwningLocalPlayer()) return false;
+		Book->RemoveFromParent();
+		return true;
+	});
+	const bool bFullViewport = GI->GetNumLocalPlayers() == 1;
+	if (bGrowthBookFullViewport != bFullViewport)
+	{
+		for (UShopGrowthWidget* Book : GrowthBooks)
+		{
+			UShopGrowthWidget::CloseForPlayer(Book->GetOwningPlayer());
+			Book->RemoveFromParent();
+		}
+		GrowthBooks.Reset();
+		bGrowthBookFullViewport = bFullViewport;
+	}
+	for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		APlayerController* Player = It->Get();
+		if (!Player || !Player->IsLocalController() || !Player->GetPawn() || !Player->GetLocalPlayer()) continue;
+		if (GrowthBooks.ContainsByPredicate([Player](const UShopGrowthWidget* Book) { return Book->GetOwningPlayer() == Player; })) continue;
+		if (auto* Book = CreateWidget<UShopGrowthWidget>(Player))
+		{
+			if (bFullViewport)
+			{
+				Book->AddToViewport(100);
+				GrowthBooks.Add(Book);
+			}
+			else if (Book->AddToPlayerScreen(70))
+			{
+				GrowthBooks.Add(Book);
+			}
+		}
+	}
+	if (Growth->ChapterDays.IsEmpty()) return;
+
+	auto Mount = [this](const TCHAR* ComponentName, FVector Location, FRotator Rotation, FVector2D DrawSize, float Scale)
+	{
+		auto* Component = NewObject<UWidgetComponent>(this, FName(ComponentName));
+		Component->SetWidgetClass(UShopGrowthSign::StaticClass());
+		Component->SetDrawSize(DrawSize);
+		Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Component->SetGenerateOverlapEvents(false);
+		Component->SetCanEverAffectNavigation(false);
+		Component->SetCastShadow(false);
+		Component->SetWorldTransform(FTransform(Rotation, Location, FVector(Scale)));
+		Component->RegisterComponent();
+		return Component;
+	};
+	const int32 Rank = Growth->ChapterDays.Num() - 1;
+	if (!GrowthSign)
+	{
+		for (TActorIterator<AGateCounter> Gate(GetWorld()); Gate; ++Gate)
+		{
+			GrowthSign = Mount(TEXT("ShopGrowthDoorSign"), Gate->GetActorLocation() + FVector(-12, 0, 163),
+				FRotator(28, 180, 0), FVector2D(440, 166), 0.33f);
+			break;
+		}
+	}
+	if (GrowthSign)
+	{
+		const bool bOpen = GI->businessSimulation && GI->businessSimulation->TimeSystem && GI->businessSimulation->TimeSystem->IsBusinessOpen();
+		if (auto* Sign = Cast<UShopGrowthSign>(GrowthSign->GetWidget()))
+			Sign->SetDoor(Rank, Growth->ShopName, bOpen);
+	}
+	if (Rank < 1 || Growth->FirstResearchSale == INDEX_NONE) return;
+	if (!GrowthMenuSign)
+	{
+		for (TActorIterator<AResearchStove> Stove(GetWorld()); Stove; ++Stove)
+		{
+			GrowthMenuSign = Mount(TEXT("ShopGrowthWallMenu"), Stove->GetActorLocation() + FVector(-75, -160, 120),
+				FRotator(35, 180, 0), FVector2D(370, 238), 0.34f);
+			break;
+		}
+	}
+	if (GrowthMenuSign)
+		if (auto* Sign = Cast<UShopGrowthSign>(GrowthMenuSign->GetWidget())) Sign->SetMenu(*GI, Growth->FirstResearchSale);
 }
 
 void ABaseLevelBP::InitOrderSystem(UDataAsset* MenuDataTable)
@@ -975,7 +1074,9 @@ void ABaseLevelBP::HandleOrderFinished(const UOrderHandle* Handle, const FOrderD
 
 		if (GI->economySystem)
 		{
+			const int32 SalesBefore = GI->businessSimulation ? GI->businessSimulation->TodaySales : 0;
 			GI->economySystem->OnOrderCompleted(Price, bWild);
+			ShopGrowth::RecordSale(*GI, Order, GI->businessSimulation && GI->businessSimulation->TodaySales > SalesBefore);
 		}
 		if (GI->seasonSystem)
 		{
@@ -1047,6 +1148,7 @@ void ABaseLevelBP::ShowDailyCardToLocalPlayers()
 		{
 			if (PC->IsLocalController())
 			{
+				if (bAwaitNextDay) UShopGrowthWidget::CloseForPlayer(PC);
 				USeasonDailyCardWidget::ShowForPlayer(PC, GI->seasonSystem, bAwaitNextDay);
 			}
 		}

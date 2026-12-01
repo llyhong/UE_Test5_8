@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "Machine/ResearchStove.h"
+#include "Game/ShopGrowth.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
@@ -490,6 +491,10 @@ void AResearchStove::UnlockRecipe(int32 FoodID)
 
 	TArray<int32> IDs;
 	IDs.Add(FoodID);
+	if (!GI->IsRecipeUnlocked(FoodID))
+	{
+		ShopGrowth::RecordResearch(*GI, FoodID);
+	}
 	GI->UnlockRecipes(IDs);
 
 	UE_LOG(LogTemp, Log, TEXT("[ResearchStove] 已解锁菜谱 FoodID=%d"), FoodID);

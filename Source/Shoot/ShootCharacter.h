@@ -1175,6 +1175,7 @@ private:
 	// —— 食物箱剩余数量 HUD 提示 ——
 	/** 懒获取本关卡常驻 HUD（从 ABaseLevelBP 取，缓存以避免每帧查找） */
 	UHUDWidget* GetHUDWidget();
+	void ToggleShopGrowth();
 
 	/** 缓存的 HUD 指针 */
 	UHUDWidget* CachedHUD = nullptr;

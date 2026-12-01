@@ -25,6 +25,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Styling/CoreStyle.h"
 #include "Game/BaseGameInstance.h"
+#include "Game/ShopGrowth.h"
 #include "Game/BaseLevelBP.h"
 #include "Game/OrderSystem.h"
 #include "Game/BusinessSimulation.h"
@@ -214,37 +215,16 @@ namespace
 	/** 按评级分找星级：优先数据表，缺表则用内置阈值 */
 	int32 ResolveStarCount(const USeasonSystem* Season)
 	{
-		const int32 Score = Season ? Season->LastGradeScore : 0;
-		if (UDataTable* Table = LoadObject<UDataTable>(nullptr, StarTierTablePath))
-		{
-			int32 BestStars = 0;
-			int32 BestMin = MIN_int32;
-			for (const FName& RowName : Table->GetRowNames())
-			{
-				const FStarTierRow* Row = Table->FindRow<FStarTierRow>(RowName, TEXT("StarTier"));
-				if (!Row || Row->Stars < 1 || Row->Stars > 5 || Row->MinScore > Score)
-				{
-					continue;
-				}
-				if (Row->MinScore > BestMin)
-				{
-					BestMin = Row->MinScore;
-					BestStars = Row->Stars;
-				}
-			}
-			if (BestStars >= 1)
-			{
-				return BestStars;
-			}
-		}
-		for (const FBuiltinTier& Tier : BuiltinTiers)
-		{
-			if (Score >= Tier.MinScore)
-			{
-				return Tier.Stars;
-			}
-		}
-		return 1;
+		return ShopGrowth::DailyStars(Season ? Season->LastGradeScore : 0);
+	}
+
+	FString GrowthGoal(const USeasonSystem* Season, const FString& Fallback)
+	{
+		const auto* GI = Season ? Season->GetTypedOuter<UBaseGameInstance>() : nullptr;
+		const FShopGrowth* Growth = ShopGrowth::Read(GI);
+		if (Growth && Growth->LastRatedDay == ShopGrowth::CurrentDay(*GI))
+			return ShopGrowth::NextGoal(*GI, true);
+		return Fallback;
 	}
 
 	/** 取某档星的配置：数据表优先，缺行回退内置 */
@@ -543,9 +523,9 @@ void USeasonDailyCardWidget::ApplyLayout(bool bCentered)
 	}
 
 	const float Width = bCentered ? CardWidthCentered : CardWidthSide;
-	if (USizeBox* CardWidth = Cast<USizeBox>(WidgetTree->FindWidget(TEXT("CardWidth"))))
+	if (USizeBox* CardWidthBox = Cast<USizeBox>(WidgetTree->FindWidget(TEXT("CardWidth"))))
 	{
-		CardWidth->SetWidthOverride(Width);
+		CardWidthBox->SetWidthOverride(Width);
 	}
 	if (ScoreBadgeBox)
 	{
@@ -773,12 +753,12 @@ void USeasonDailyCardWidget::BuildDefaultLayout()
 	CardSlot->SetPosition(FVector2D::ZeroVector);
 	CardSlot->SetAutoSize(true);
 
-	USizeBox* CardWidth = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("CardWidth"));
-	CardWidth->SetWidthOverride(CardWidthCentered);
-	CardBorder->SetContent(CardWidth);
+	USizeBox* CardWidthBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("CardWidth"));
+	CardWidthBox->SetWidthOverride(CardWidthCentered);
+	CardBorder->SetContent(CardWidthBox);
 	UBorder* Inset = Panel(WidgetTree, TEXT("CardInset"), TEXT("FFF6E5"), TEXT("E4C68A"), 22.f);
 	Inset->SetPadding(FMargin(26.f, 20.f));
-	CardWidth->SetContent(Inset);
+	CardWidthBox->SetContent(Inset);
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Column"));
 	Inset->SetContent(Column);
 
@@ -925,6 +905,7 @@ void USeasonDailyCardWidget::BuildDefaultLayout()
 
 	GapText = Text(WidgetTree, TEXT("Gap"), FText(), 18, TEXT("966C43"));
 	GapText->SetJustification(ETextJustify::Center);
+	GapText->SetAutoWrapText(true);
 	Column->AddChildToVerticalBox(GapText)->SetPadding(FMargin(0.f, 0.f, 0.f, 14.f));
 
 	// 只保留营收 / 利润两个数（Widget 名保持兼容）
@@ -1177,7 +1158,7 @@ void USeasonDailyCardWidget::Apply(const USeasonSystem* Season)
 	}
 	if (GapText)
 	{
-		GapText->SetText(FText::FromString(Gap));
+		GapText->SetText(FText::FromString(GrowthGoal(Season, Gap)));
 	}
 	if (RevenueText)
 	{
@@ -1288,7 +1269,7 @@ void USeasonDailyCardWidget::ApplyFinalVisual(const USeasonSystem* Season)
 	}
 	if (GapText)
 	{
-		GapText->SetText(FText::FromString(Gap));
+		GapText->SetText(FText::FromString(GrowthGoal(Season, Gap)));
 		GapText->SetRenderTranslation(FVector2D::ZeroVector);
 	}
 
@@ -1478,7 +1459,7 @@ void USeasonDailyCardWidget::UpdateReveal(float DeltaTime)
 		}
 		if (GapText)
 		{
-			GapText->SetText(FText::FromString(Gap));
+			GapText->SetText(FText::FromString(GrowthGoal(Season, Gap)));
 			const float T = FMath::Clamp((RevealTime - RevealPhraseAt - 0.12f) / 0.35f, 0.f, 1.f);
 			GapText->SetRenderOpacity(T);
 			GapText->SetRenderTranslation(FVector2D(0.f, 10.f * (1.f - EaseOutCubic(T))));

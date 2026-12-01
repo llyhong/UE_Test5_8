@@ -263,7 +263,7 @@ public:
 	 * @param Stars       当前经营星级
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Season")
-	void EvaluateDay(int32 DailyNet, int32 Cash, int32 Reputation, int32 Stars, int32 Investment = 0);
+	void EvaluateDay(int32 DailyNet, int32 Cash, int32 Reputation, int32 Stars, int32 Investment = 0, bool bBusinessClosed = false);
 
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season")
 	int32 LastDailyInvestment = 0;

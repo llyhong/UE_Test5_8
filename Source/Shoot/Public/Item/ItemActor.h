@@ -173,6 +173,7 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Item")
 	FORCEINLINE void SetMenuFoodID(int32 InID) { MenuFoodID = InID; }
+	TWeakObjectPtr<class APlayerController> ShopGrowthFlipper;
 
 	bool ReserveServingPlate(APlateSystem& PlateSystem);
 	bool TryPrepareServingPlate();

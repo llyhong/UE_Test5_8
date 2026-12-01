@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "NPC/GuestCharacter.h"
+#include "Game/ShopGrowth.h"
 #include "Game/TutorialTaskManager.h"
 #include "EngineUtils.h"
 #include "NPC/ChairSeat.h"
@@ -818,6 +819,7 @@ bool AGuestCharacter::TryServeDish(AShootCharacter* Player, AItemActor* Dish)
 
 	// 把手上的菜从手部插槽取下，摆到餐桌的碟子挂点上（挂点位置由 ChairSeat 蓝图里的 PlateSocket 调整）
 	Dish->DeAttachMeshToSocket();
+	ShopGrowth::RecordHandoff(Player, Dish);
 	if (SeatActor && SeatActor->PlacePlateOnSocket(Dish))
 	{
 		// 已吸附到挂点（内部已停用拾取/腐烂/碰撞）
