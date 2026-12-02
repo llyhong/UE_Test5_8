@@ -112,6 +112,7 @@ enum class EMoneySource : uint8
 	IngredientCost	UMETA(DisplayName = "食材成本"),
 	SeasonReset		UMETA(DisplayName = "赛季回退"),
 	Debug			UMETA(DisplayName = "调试"),
+	Tip				UMETA(DisplayName = "小费"),
 };
 
 /** 金钱变化广播（NewValue, Delta, Source）。声誉仍用 FEconomyChanged（无来源） */
@@ -165,9 +166,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Economy")
 	int32 GetMoney() const { return Money; }
 
-	/** 订单完成：增加声誉 + 获得金钱（Money 由 OrderPrice 换算），并扣除食材成本 */
+	/** 订单完成：增加声誉 + 获得金钱（Money 由 OrderPrice 换算），并扣除食材成本。
+	 *  返回本次实际入账的金钱（不含食材成本扣除），供结算飘字等反馈直接用真实收益。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Economy")
-	void OnOrderCompleted(int32 OrderPrice, bool bWildOrder = false);
+	int32 OnOrderCompleted(int32 OrderPrice, bool bWildOrder = false);
 
 	/** 订单失败：扣除声誉 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Economy")

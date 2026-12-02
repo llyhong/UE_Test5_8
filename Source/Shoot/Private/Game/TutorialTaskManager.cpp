@@ -475,6 +475,11 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 			}
 			FActiveTask Task;
 			Task.Row = *Row;
+			if (Task.Row.TaskType == ETutorialTaskType::AcceptOrder)
+			{
+				Task.Row.Description = FText::FromString(TEXT("迎客带位，再到桌边接单"));
+				Task.Row.HintText = FText::FromString(TEXT("门铃响后，到门口按 E 招呼客人。"));
+			}
 			if (bAutoBasket && Day == 2)
 			{
 				if (Row->TaskType == ETutorialTaskType::EquipBasket)
@@ -1183,6 +1188,31 @@ void ATutorialTaskManager::UpdateFocusTarget()
 		}
 
 		FocusHint = Task.Row.HintText.IsEmpty() ? Task.Row.Description : Task.Row.HintText;
+		if (Task.Row.TaskType == ETutorialTaskType::AcceptOrder)
+		{
+			const auto* Player = Cast<AShootCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));
+			AGuestCharacter* AtDoor = nullptr;
+			bool bGoingToSeat = false;
+			for (TActorIterator<AGuestCharacter> It(GetWorld()); It; ++It)
+			{
+				if (It->Follows(Player))
+				{
+					FocusHint = FText::FromString(TEXT("带客人到你选的干净空椅旁，按 E 请客人入座。"));
+					return;
+				}
+				if (It->GuestState == EGuestState::AwaitingHost) AtDoor = *It;
+				if (It->GuestState == EGuestState::ReadingMenu || It->GuestState == EGuestState::PullingChair || (It->GuestState == EGuestState::WalkingIn && It->SeatActor))
+					bGoingToSeat = true;
+			}
+			if (AActor* ReadySeat = FindTargetActor(Task))
+			{
+				FocusHint = FText::FromString(TEXT("客人选好菜了，到这桌旁按 E 接单。"));
+				if (Task.Row.bShowNavigation) { FocusLocation = ReadySeat->GetActorLocation(); bHasFocusTarget = true; }
+			}
+			else if (bGoingToSeat) FocusHint = FText::FromString(TEXT("让客人先看菜单。桌上出现点单图标后，靠近按 E 接单。"));
+			else if (AtDoor && Task.Row.bShowNavigation) { FocusLocation = AtDoor->GetActorLocation(); bHasFocusTarget = true; }
+			return;
+		}
 		if (Task.Row.TaskType == ETutorialTaskType::EquipBasket || Task.Row.TaskType == ETutorialTaskType::StoreToWarehouse)
 		{
 			const AHarvestBasketArea* Area = Cast<AHarvestBasketArea>(UGameplayStatics::GetActorOfClass(this, AHarvestBasketArea::StaticClass()));

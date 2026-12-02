@@ -331,6 +331,22 @@ int32 UHUDWidget::GetMoney() const
 	return Economy ? Economy->GetMoney() : 0;
 }
 
+bool UHUDWidget::GetNamedWidgetCenter(FName WidgetName, FVector2D& OutAbsolute) const
+{
+	UWidget* Widget = const_cast<UHUDWidget*>(this)->GetWidgetFromName(WidgetName);
+	if (!Widget || !Widget->IsVisible())
+	{
+		return false;
+	}
+	const FGeometry& Geo = Widget->GetCachedGeometry();
+	if (Geo.GetLocalSize().IsNearlyZero())
+	{
+		return false;
+	}
+	OutAbsolute = Geo.LocalToAbsolute(Geo.GetLocalSize() * 0.5f);
+	return true;
+}
+
 void UHUDWidget::SetSpawnerRemaining(int32 Remaining)
 {
 	if (Remaining < 0)

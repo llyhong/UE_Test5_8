@@ -47,6 +47,14 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|HUD")
 	int32 GetMoney() const;
 
+	/** 取 HUD 上指定名字控件的屏幕中心（绝对坐标），供金币飞行等特效对齐；控件不存在或未布局时返回 false */
+	UFUNCTION(BlueprintCallable, Category = "Shoot|HUD")
+	bool GetNamedWidgetCenter(FName WidgetName, FVector2D& OutAbsolute) const;
+
+	/** 蓝图实现：订单结算时的金钱反馈脉冲（如金币数字弹跳）。C++ 飘字/金币飞行独立工作，蓝图可实现也可以不实现 */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Shoot|HUD")
+	void OnOrderSettlementPulse(int32 Gain, int32 Tip, int32 Streak, bool bOnTime);
+
 	/** 显示/更新当前对准食物箱的剩余数量（Remaining<0 表示无限，会自动隐藏） */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|HUD")
 	void SetSpawnerRemaining(int32 Remaining);

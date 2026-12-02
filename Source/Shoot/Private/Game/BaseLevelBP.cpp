@@ -19,6 +19,11 @@
 #include "Blueprint/UserWidget.h"
 #include "UI/OrderWidget.h"
 #include "UI/HUDWidget.h"
+#include "UI/OrderFeedbackWidget.h"
+#include "Camera/OrderKickCameraModifier.h"
+#include "Camera/PlayerCameraManager.h"
+#include "GameFramework/PlayerController.h"
+#include "NPC/GuestCharacter.h"
 #include "UI/DiscoveryToastWidget.h"
 #include "UI/SeasonDailyCardWidget.h"
 #include "UI/SeasonWarningWidget.h"
@@ -188,6 +193,32 @@ else
 		UE_LOG(LogTemp, Error,
 			TEXT("[BaseLevelBP] HUDWidgetClass 为空，HUD 未创建。请在关卡 BaseLevelBP 实例的 \"UI|HUD\" 分类下指定 HUD 类（如 WBP_HUD）。"));
 }
+
+	// 订单结算即时反馈层（飘字 / 金币飞行 / 音效 / 相机轻推）：按本地玩家各一份，分屏不串屏
+	OrderFeedbackWidgets.Reset();
+	if (UWorld* World = GetWorld())
+	{
+		const int32 NumLocalPlayers = UGameplayStatics::GetNumLocalPlayerControllers(World);
+		for (int32 Index = 0; Index < NumLocalPlayers; ++Index)
+		{
+			APlayerController* PC = UGameplayStatics::GetPlayerController(World, Index);
+			if (!PC)
+			{
+				continue;
+			}
+			UOrderFeedbackWidget* Feedback = CreateWidget<UOrderFeedbackWidget>(PC, UOrderFeedbackWidget::StaticClass());
+			if (!Feedback)
+			{
+				continue;
+			}
+			if (Index == 0 && HUDWidget)
+			{
+				Feedback->SetTargetHud(HUDWidget);
+			}
+			Feedback->AddToPlayerScreen(35);
+			OrderFeedbackWidgets.Add(Feedback);
+		}
+	}
 
 	// 赛季 UI：把日结 / 警告 / 结局事件转给各本地玩家，控件按本地玩家实例化
 	if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
@@ -502,8 +533,8 @@ void ABaseLevelBP::AchieveLevelGoal()
 
 void ABaseLevelBP::OnEconomyMoneyChanged(int32 NewValue, int32 Delta, EMoneySource Source)
 {
-	// 仅“订单完成”来源的金钱才计入本关目标（每日被动收入、年末奖金、商店消费、维护/工资支出等均不计入）
-	if (Source == EMoneySource::OrderComplete && Delta > 0)
+	// 仅“订单完成 / 小费”来源的金钱才计入本关目标（每日被动收入、年末奖金、商店消费、维护/工资支出等均不计入）
+	if ((Source == EMoneySource::OrderComplete || Source == EMoneySource::Tip) && Delta > 0)
 	{
 		MoneyEarnedThisLevel += Delta;
 		UE_LOG(LogTemp, Log, TEXT("[BaseLevelBP] 订单收入 +%d，本关累计 %d"), Delta, MoneyEarnedThisLevel);
@@ -1060,27 +1091,92 @@ int ABaseLevelBP::GetHistoryMaxScore()
 
 void ABaseLevelBP::HandleOrderFinished(const UOrderHandle* Handle, const FOrderData& Order)
 {
+	const int32 Streak = orderSystem ? orderSystem->OnTimeStreak : 0;
+	const bool bPayAtRegister = Handle && Handle->Guest && ShopGrowth::IsKitchen(this)
+		&& Handle->Guest->OpenTableBill(Handle, Streak);
+	if (auto* GI = Cast<UBaseGameInstance>(GetGameInstance()))
+	{
+		ShopGrowth::RecordKitchenService(*GI);
+		if (GI->seasonSystem)
+			GI->seasonSystem->NotifyOrderServed(Handle ? Handle->waitTime : 0.f,
+				Handle && Handle->IsWildOrder(), Handle ? Handle->GetOrderSettlementPrice() : 0);
+	}
 	// 每完成一单视为服务了一位客人，累计用于关卡目标判定
 	GuestsServedThisLevel++;
 	if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
 		if (GI->businessSimulation && GI->businessSimulation->TimeSystem && GI->businessSimulation->TimeSystem->Day > 1)
 			ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::ServeGuests, -1);
 	CheckLevelGoal();
+	if (!bPayAtRegister) SettleTableOrder(Handle, Order, Streak);
+}
+
+void ABaseLevelBP::SettleTableOrder(const UOrderHandle* Handle, const FOrderData& Order, int32 Streak)
+{
+	const bool bOnTime = Handle && !Handle->IsLate();
 
 	if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
 	{
 		const bool bWild = Handle ? Handle->IsWildOrder() : false;
 		const int32 Price = Handle ? Handle->GetOrderSettlementPrice() : 0;
 
+		int32 Gain = Price;
+		int32 Tip = 0;
 		if (GI->economySystem)
 		{
 			const int32 SalesBefore = GI->businessSimulation ? GI->businessSimulation->TodaySales : 0;
-			GI->economySystem->OnOrderCompleted(Price, bWild);
+			Gain = GI->economySystem->OnOrderCompleted(Price, bWild);
 			ShopGrowth::RecordSale(*GI, Order, GI->businessSimulation && GI->businessSimulation->TodaySales > SalesBefore);
+
+			// 准时完成给小费：单独入账，让“手快”直接变成可见收益
+			if (bOnTime && TipRateOnTime > 0.f && Price > 0)
+			{
+				Tip = FMath::RoundToInt(Price * FMath::Clamp(TipRateOnTime, 0.f, 1.f));
+				if (Tip > 0)
+				{
+					GI->economySystem->AddMoney(Tip, EMoneySource::Tip);
+				}
+			}
 		}
-		if (GI->seasonSystem)
+		if (Handle && Handle->Guest)
 		{
-			GI->seasonSystem->NotifyOrderServed(Handle ? Handle->waitTime : 0.f, bWild, Price);
+			Handle->Guest->QueueSettlementFeedback(Gain, Tip, Streak, bOnTime);
+		}
+	}
+}
+
+void ABaseLevelBP::PlayOrderSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, const FVector& WorldLocation)
+{
+	for (UOrderFeedbackWidget* Feedback : OrderFeedbackWidgets)
+	{
+		if (Feedback && Feedback->IsInViewport())
+		{
+			Feedback->PlaySettlement(Gain, Tip, Streak, bOnTime, WorldLocation, true);
+		}
+	}
+
+	if (HUDWidget)
+	{
+		HUDWidget->OnOrderSettlementPulse(Gain, Tip, Streak, bOnTime);
+	}
+
+	// 相机轻推：连击越高越有分量，但仍只是手感提示（幅度极小、快速衰减）
+	if (UWorld* World = GetWorld())
+	{
+		const float Strength = 1.f + FMath::Min(Streak, 6) * 0.08f;
+		const int32 NumLocalPlayers = UGameplayStatics::GetNumLocalPlayerControllers(World);
+		for (int32 Index = 0; Index < NumLocalPlayers; ++Index)
+		{
+			if (APlayerController* PC = UGameplayStatics::GetPlayerController(World, Index))
+			{
+				if (PC->PlayerCameraManager)
+				{
+					if (UOrderKickCameraModifier* Mod = Cast<UOrderKickCameraModifier>(
+						PC->PlayerCameraManager->AddNewCameraModifier(UOrderKickCameraModifier::StaticClass())))
+					{
+						Mod->Trigger(Strength);
+					}
+				}
+			}
 		}
 	}
 }

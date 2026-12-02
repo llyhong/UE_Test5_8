@@ -75,7 +75,7 @@ public:
 
 	/** 进食持续时间（秒） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Guest")
-	float EatDuration = 5.0f;
+	float EatDuration = 8.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Guest|Happy")
 	TObjectPtr<UNiagaraSystem> HappyEffectSystem;
@@ -88,6 +88,14 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Guest|Happy", meta = (ClampMin = "0.0"))
 	float HappyEffectTableOffset = 110.0f;
+
+	/** 订单结算价达到该值时庆祝特效按 1 倍播放；更贵的订单按比例放大（有上限） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Guest|Happy", meta = (ClampMin = "1.0"))
+	float HappyEffectPriceRef = 40.0f;
+
+	/** 庆祝特效按价格放大的最大倍率 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Guest|Happy", meta = (ClampMin = "1.0", ClampMax = "2.0"))
+	float HappyEffectMaxPriceScale = 1.6f;
 
 	/** 等待上菜超时（秒），超时直接离开 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Guest")
@@ -185,6 +193,19 @@ public:
 	FRotator PanicBaseMeshRotation = FRotator::ZeroRotator;
 	bool bPanicBaseMeshCaptured = false;
 
+	/** 本次上菜庆祝特效的价格倍率（OnOrderServed 按订单价算出，StartEating 使用） */
+	float PendingHappyEffectScale = 1.f;
+
+	/** 待播放的结算反馈（上菜时记录，吃完离场时播放） */
+	int32 PendingSettlementGain = 0;
+	int32 PendingSettlementTip = 0;
+	int32 PendingSettlementStreak = 0;
+	bool bPendingSettlementOnTime = false;
+	bool bHasPendingSettlement = false;
+
+	/** 客人吃完起身时播放本单结算反馈（飘字 / 金币飞行 / 成功音效 / 相机轻推） */
+	void PlayPendingSettlementFeedback();
+
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Guest|Happy")
 	TObjectPtr<UNiagaraComponent> HappyNiagaraComponent;
 
@@ -200,6 +221,13 @@ public:
 	FGuestStatusUpdatedSignature OnGuestStatusUpdated;
 
 	/** 由 AI 控制器在 Possess 后调用：开始走向座位 */
+	void AwaitReception();
+	bool CanGreet(const AShootCharacter* Player) const;
+	UFUNCTION(BlueprintCallable, Category="Shoot|Guest|Reception")
+	bool Greet(AShootCharacter* Player);
+	UFUNCTION(BlueprintCallable, Category="Shoot|Guest|Reception")
+	bool OfferSeat(AShootCharacter* Player, AChairSeat* Seat);
+	bool Follows(const AShootCharacter* Player) const;
 	void StartWalkingToSeat();
 
 	/** 没有空位时进入排队等待（由 StartWalkingToSeat 或 AI 放弃入座时调用） */
@@ -233,6 +261,11 @@ public:
 	/** 进食结束：把桌上菜品转为空碟占据座位，随后离座（方案B） */
 	void FinishEating();
 
+	bool OpenTableBill(const UOrderHandle* Order, int32 Streak);
+	bool HasUnpaidBill() const { return TableBill != nullptr; }
+	AActor* GetCashierForPlayer(const AShootCharacter* Player) const;
+	bool CollectTableBill(AShootCharacter* Player);
+
 	/** 客人点餐：向订单系统请求一个绑定自身的订单，成功返回 true */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Guest")
 	bool PlaceOrder();
@@ -240,14 +273,21 @@ public:
 	/** 是否允许玩家接单：需要玩家接单模式 + 正在等餐 + 尚未点单 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Guest|Order")
 	bool CanAcceptOrderByPlayer() const;
+	bool TakeOrderAtTable(AShootCharacter* Player);
+	bool IsTakingTableOrder() const { return bTakingTableOrder; }
 
 	/** 玩家按 E 接单：为该客人生成订单，成功返回 true */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Guest|Order")
 	bool AcceptOrderByPlayer();
 
-	/** 订单被完成（上菜成功）时的回调：开始进食（由订单系统调用） */
+	/** 订单被完成（上菜成功）时的回调：开始进食（由订单系统调用）。
+	 *  OrderPrice 为结算价，用于按菜品价位分级庆祝特效（默认 0 = 不放大）。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Guest|Order")
-	void OnOrderServed();
+	void OnOrderServed(int32 OrderPrice = 0);
+
+	/** 关卡在上菜结算时记下本单收益：客人吃完起身离场时再播放飘字 / 金币等即时反馈
+	 *  （金钱与声誉仍在上菜时入账，这里只推迟表现时机）。 */
+	void QueueSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime);
 
 	/** 订单超时失败时的回调：离场（由订单系统调用） */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Guest|Order")
@@ -290,6 +330,33 @@ public:
 	void OnReachLeavePoint();
 
 protected:
+	UPROPERTY(Transient)
+	TObjectPtr<const UOrderHandle> TableBill;
+	TWeakObjectPtr<AActor> CashRegister;
+	double CheckoutArrivalTime = 0.0;
+	int32 BillStreak = 0;
+	void UpdateCheckoutQueue();
+	void UpdateReception(float DeltaSeconds);
+	void FinishReadingMenu();
+	bool bTakingTableOrder = false;
+	void SetMenuOpening(float Fraction);
+	UPROPERTY()
+	TObjectPtr<class USoundBase> EntranceBell;
+	UPROPERTY()
+	TArray<TObjectPtr<class UStaticMeshComponent>> MenuPages;
+	TWeakObjectPtr<AShootCharacter> Host;
+	FVector ReceptionSpot = FVector::ZeroVector;
+	float ReceptionYaw = 0.f;
+	float StateTime = 0.f;
+	float MovementCheck = 0.f;
+	float ReadingDuration = 0.f;
+	static constexpr float ClosedMenuTime = 0.3f;
+	TWeakObjectPtr<UStaticMeshComponent> PulledChair;
+	FVector ChairRestLocation;
+	void RestorePulledChair();
+	bool bArrivedAtDoor = false;
+	bool bRangBell = false;
+	FRotator GreetingMeshRotation;
 	virtual void BeginPlay() override;
 
 	/** 组件 BeginPlay 会自动 InitWidget 建出气泡控件；这里在它之前清掉蓝图模板配置的控件类，

@@ -85,7 +85,7 @@ namespace
 	}
 
 	UTextBlock* ShopText(UWidgetTree* Tree, FName Name, FText Value, int32 FontSize,
-		FLinearColor Ink, int32 OutlineSize = 0)
+		FLinearColor InkColor, int32 OutlineSize = 0)
 	{
 		UTextBlock* Block = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), Name);
 		FSlateFontInfo Font = FCoreStyle::GetDefaultFontStyle("Bold", FontSize);
@@ -93,7 +93,7 @@ namespace
 		Font.OutlineSettings.OutlineColor = ShopColor(TEXT("FFF9E9"));
 		Block->SetFont(Font);
 		Block->SetText(Value);
-		Block->SetColorAndOpacity(FSlateColor(Ink));
+		Block->SetColorAndOpacity(FSlateColor(InkColor));
 		Block->SetVisibility(ESlateVisibility::HitTestInvisible);
 		return Block;
 	}

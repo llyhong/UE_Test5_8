@@ -3,6 +3,7 @@
 
 #include "Game/BaseGameInstance.h"
 #include "Game/TutorialTaskManager.h"
+#include "Audio/KitchenBGMusicSubsystem.h"
 
 #include "MySaveGame.h"
 #include "Kismet/GameplayStatics.h"
@@ -182,6 +183,12 @@ void UBaseGameInstance::OnWorldChanged(UWorld* OldWorld, UWorld* NewWorld)
 		|| NewWorld->GetGameInstance() != this)
 	{
 		return;
+	}
+
+	// PIE 复制世界不会触发 PostLoadMapWithWorld，这里补一次 BGM 启动；子系统内部会判重，不会重复播放。
+	if (UKitchenBGMusicSubsystem* BGM = GetSubsystem<UKitchenBGMusicSubsystem>())
+	{
+		BGM->StartBackgroundMusic();
 	}
 
 	const FString MapName = UWorld::RemovePIEPrefix(NewWorld->GetMapName());

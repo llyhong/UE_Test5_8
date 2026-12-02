@@ -191,6 +191,14 @@ void ShopGrowth::RecordSale(UBaseGameInstance& GI, const FOrderData& Order, bool
 			if (Days.Num() == RequiredSignatureDays) Award(GI, Growth->AchievementDays, 1, AchievementName(1));
 		}
 	}
+	AdvanceChapters(GI, *Growth, true);
+	GI.SaveGameData();
+}
+
+void ShopGrowth::RecordKitchenService(UBaseGameInstance& GI)
+{
+	FShopGrowth* Growth = Write(GI);
+	if (!Growth) return;
 	if (!Growth->AchievementDays.IsValidIndex(0) || Growth->AchievementDays[0] == 0)
 	{
 		for (TActorIterator<ACookingMachine> Machine(GI.GetWorld()); Machine; ++Machine)
@@ -198,12 +206,11 @@ void ShopGrowth::RecordSale(UBaseGameInstance& GI, const FOrderData& Order, bool
 			if (Machine->MachineID == 1002 && Machine->IsCooking && Machine->IsFull && !Machine->IsFinish && !Machine->IsHidden())
 			{
 				Award(GI, Growth->AchievementDays, 0, AchievementName(0));
+				GI.SaveGameData();
 				break;
 			}
 		}
 	}
-	AdvanceChapters(GI, *Growth, true);
-	GI.SaveGameData();
 }
 
 void ShopGrowth::RecordHandoff(AShootCharacter* Server, const AItemActor* Dish)

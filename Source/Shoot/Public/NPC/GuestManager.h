@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "NPC/GuestCharacter.h"
+#include "NPC/GuestArrivalSchedule.h"
 #include "GuestManager.generated.h"
 
 class AGuestCharacter;
@@ -95,6 +96,18 @@ public:
 	/** 前期节奏中相邻两次来客事件的间隔（秒）；表走完后恢复 SpawnInterval / 波峰节奏 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager|Pacing|EarlyGame", meta = (ClampMin = "1.0", Units = "s"))
 	float EarlyArrivalInterval = 12.f;
+
+	// ========== 每日来客排程表（按天精确安排每位客人的出现时机） ==========
+	/** 是否启用每日来客排程表。开启且当天配了行时，按表到点生成客人，
+	 *  不再使用上面的前期节奏 / 波峰 / 固定间隔；当天表走完后当天不再自动来客。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager|Schedule")
+	bool bUseArrivalSchedule = true;
+
+	/** 每日来客排程表（RowStruct = FGuestArrivalRow）：
+	 *  Day = 第几天（SeasonSystem.SeasonDay），ArrivalHour = 营业时钟小时（8.5 = 8:30）。
+	 *  当天没有配置行时自动回退到间隔 / 波峰节奏。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager|Schedule")
+	TObjectPtr<UDataTable> ArrivalScheduleTable;
 
 	// ========== 未点单积压闸门（玩家一直不接单时停止进客） ==========
 	/** 未点单客人积压上限：在场（含排队）尚未被玩家接单的客人达到该数量时暂停生成新客，
@@ -386,7 +399,35 @@ private:
 	bool bCustomerPacingStarted = false;
 	double NextRushStartTime = 0.0;
 
+	// ---- 每日来客排程（运行时） ----
+	struct FGuestArrivalRuntime
+	{
+		float Hour = 0.f;
+		int32 Remaining = 0;
+	};
+
+	/** 当天排程（已按时刻升序）；Remaining 用于容量不足时分批补上 */
+	TArray<FGuestArrivalRuntime> TodayArrivals;
+	int32 TodayArrivalIndex = 0;
+	/** 已准备的排程属于哪一天（SeasonDay / 营业日号），当天内重复开门不重置进度 */
+	int32 ScheduleDayStamp = -1;
+	/** 当天是否配置了排程（配置了但已走完时仍为 true：当天不再自动来客） */
+	bool bScheduleConfiguredToday = false;
+	/** 本帧是否由排程驱动来客（为 false 时走原有间隔 / 波峰逻辑） */
+	bool bUseScheduleToday = false;
+
+	/** 读取当天排程（同一天重复调用不会重置已消费进度） */
+	void PrepareArrivalSchedule();
+	/** 排程驱动的一次来客检查：未到点则安排下一次检查，到点则生成客人 */
+	void TickArrivalSchedule(UTimeSystem* TS);
+
 	/** 最近一次客人离场的世界时间（秒）；用于 SpawnDelayAfterGuestLeave 的来客间隔 */
+	static constexpr float MinArrivalGap = 4.f;
+	double NextGuestSpawnTime = 0.0;
+	int32 EarlyGroupRemaining = 0;
+	int32 PendingBurstGuests = 0;
+	FTimerHandle BurstTimer;
+	void AdmitBurstGuest();
 	double LastGuestLeaveWorldTime = -1.0;
 
 	/** 前期来客节奏表已消费到的位置（每次开门营业从头开始） */

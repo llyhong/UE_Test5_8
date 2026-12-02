@@ -81,7 +81,7 @@ void UBusinessSimulation::HandleMoneyChanged(int32 NewValue, int32 Delta, EMoney
 	if (Delta > 0)
 	{
 		TodayIncome += Delta;
-		if (Source == EMoneySource::OrderComplete) TodaySales += Delta;
+		if (Source == EMoneySource::OrderComplete || Source == EMoneySource::Tip) TodaySales += Delta;
 		MonthIncome += Delta;
 		YearIncome  += Delta;
 	}

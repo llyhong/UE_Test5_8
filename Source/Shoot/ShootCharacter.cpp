@@ -3,6 +3,7 @@
 #include "ShootCharacter.h"
 #include "Game/TutorialTaskManager.h"
 #include "Engine/LocalPlayer.h"
+#include "UI/CheckoutHintWidget.h"
 #include "InventoryWidget.h"
 #include "UI/ShopScreenWidget.h"
 #include "UI/ShopWidget.h"
@@ -1695,7 +1696,7 @@ float AShootCharacter::GetFacingWeightedDistance(const AActor* Target) const
 	return Dist * (1.f + Weight * OffFront);
 }
 
-void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAllocator<12>>& OutOptions)
+void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAllocator<12>>& OutOptions, AGuestCharacter** WaitingCustomer)
 {
 	constexpr int32 TierForce = 0;
 	constexpr int32 TierHandover = 1;
@@ -1723,6 +1724,40 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 		Option.Run = MoveTemp(Run);
 		OutOptions.Add(MoveTemp(Option));
 	};
+
+	bool bCanCollectPayment = false;
+	AGuestCharacter* Following = nullptr;
+	TArray<AGuestCharacter*, TInlineAllocator<4>> Arrivals;
+	for (TActorIterator<AGuestCharacter> It(GetWorld()); It; ++It)
+	{
+		if (WaitingCustomer && It->GuestState == EGuestState::WaitingToPay && It->HasUnpaidBill())
+			*WaitingCustomer = *It;
+		if (AActor* Register = It->GetCashierForPlayer(this))
+		{
+			bCanCollectPayment = true;
+			AGuestCharacter* Customer = *It;
+			AddOption(TierForce, DistTo(Register), TEXT("收钱"), Register,
+				[this, Customer]() { return Customer->CollectTableBill(this); });
+		}
+		if (It->Follows(this)) Following = *It;
+		if (It->CanGreet(this)) Arrivals.Add(*It);
+	}
+	if (Following)
+	{
+		for (AChairSeat* Seat : OverlappingChairSeats)
+		{
+			if (!IsValid(Seat) || !Seat->CanOccupy()) continue;
+			AddOption(TierForce, DistTo(Seat), TEXT("请客人入座"), Seat,
+				[this, Following, Seat]() { return Following->OfferSeat(this, Seat); });
+			// Two chairs can share the same table bounds. Rank their actual sit sockets instead.
+			OutOptions.Last().Score = FVector::Dist2D(GetActorLocation(), Seat->GetSitTransform().GetLocation());
+		}
+	}
+	else for (AGuestCharacter* Arrival : Arrivals)
+	{
+		AddOption(TierForce, DistTo(Arrival), TEXT("这边请"), Arrival,
+			[this, Arrival]() { return Arrival->Greet(this); });
+	}
 
 	if (APlateCollectionTray* Tray = Cast<APlateCollectionTray>(PickingItem))
 	{
@@ -1787,7 +1822,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	// 手上拿着脏碟：唯一出路是走到洗碗机按 E 交还（可用碟子数 +1）。
 	// 禁止放下/丢弃/拿去做菜，否则碟子会丢失导致可用碟子数永远无法恢复，
 	// 所以这一层无论距离多远都优先，且一定消费按键。
-	if (PickingItem && PickingItem->bIsDirtyPlate)
+	if (PickingItem && PickingItem->bIsDirtyPlate && (!bCanCollectPayment || OverlappingDishwasher))
 	{
 		AddOption(TierForce, 0.f, TEXT("交还脏碟"), OverlappingDishwasher, [this]()
 		{
@@ -1964,7 +1999,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	if (bSeatCanTakeOrder || bSeatCanCollectPlate)
 	{
 		// 提示文字按此刻能做的事实时变化：空手站过去看到的就是"点单"，而不是笼统的"餐桌"
-		const TCHAR* SeatAction = bSeatCanTakeOrder ? TEXT("点单") : TEXT("收走空碟");
+		const TCHAR* SeatAction = bSeatCanTakeOrder ? TEXT("接单") : TEXT("收走空碟");
 
 		AddOption(TierWorld, DistTo(OverlappingChairSeat), SeatAction, OverlappingChairSeat, [this]()
 		{
@@ -2208,6 +2243,7 @@ void AShootCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		Item->SetInteractionHighlightForPlayer(this, false);
 	}
 	HighlightedInteractionItem.Reset();
+	if (CheckoutHint) CheckoutHint->RemoveFromParent();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -2237,22 +2273,41 @@ void AShootCharacter::UpdateItemInteractionHighlight()
 void AShootCharacter::RefreshInteractionPromptTarget()
 {
 	InteractionPromptTarget = nullptr;
+	ReceptionPrompt.Reset();
+	AGuestCharacter* WaitingCustomer = nullptr;
+	bool bCheckoutSelected = false;
 	if (bEnableInteractionPrompt && IsLocallyControlled() && CharacterState != ECharacterState::ECS_Dead)
 	{
+		TArray<FInteractOption, TInlineAllocator<12>> Options;
+		BuildInteractionOptions(Options, &WaitingCustomer);
 		if (IsValid(OverlappingPest))
 		{
 			InteractionPromptTarget = OverlappingPest;
 		}
 		else
 		{
-			TArray<FInteractOption, TInlineAllocator<12>> Options;
-			BuildInteractionOptions(Options);
 			Options.StableSort(InteractionOptionLess);
 			if (!Options.IsEmpty())
 			{
 				InteractionPromptTarget = Options[0].Target;
+				bCheckoutSelected = Options[0].Name == TEXT("收钱");
+				if (Options[0].Name == TEXT("请客人入座") || Options[0].Name == TEXT("这边请") || Options[0].Name == TEXT("接单") || Options[0].Name == TEXT("收钱"))
+					ReceptionPrompt = TEXT("E  ") + Options[0].Name;
 			}
 		}
+	}
+	if (WaitingCustomer && !CheckoutHint)
+	{
+		if (auto* PC = Cast<APlayerController>(GetController()); PC && PC->GetLocalPlayer())
+		{
+			CheckoutHint = CreateWidget<UCheckoutHintWidget>(PC);
+			if (CheckoutHint) CheckoutHint->AddToPlayerScreen(14);
+		}
+	}
+	if (CheckoutHint)
+	{
+		CheckoutHint->ShowCustomer(WaitingCustomer, bCheckoutSelected && !IsInteractionAnimPlaying());
+		if (WaitingCustomer && bCheckoutSelected && CheckoutHint->IsInViewport()) InteractionPromptTarget = nullptr;
 	}
 	UpdateItemInteractionHighlight();
 }
@@ -2295,6 +2350,22 @@ void AShootCharacter::UpdateInteractionPrompt()
 	{
 		return;
 	}
+
+	if (auto* PC = Cast<APlayerController>(GetController())) InteractionPrompt->SetOwnerPlayer(PC->GetLocalPlayer());
+	if (!ReceptionPrompt.IsEmpty())
+	{
+		if (InteractionPrompt->GetWidgetClass() != UInteractionPromptWidget::StaticClass())
+			InteractionPrompt->SetWidgetClass(UInteractionPromptWidget::StaticClass());
+		InteractionPrompt->InitWidget();
+		if (auto* Label = Cast<UInteractionPromptWidget>(InteractionPrompt->GetUserWidgetObject()))
+			Label->SetTossHint(ReceptionPrompt, true);
+		const AChairSeat* Seat = Cast<AChairSeat>(Target);
+		const FVector Position = Seat ? Seat->GetSitTransform().GetLocation() : Target->GetActorLocation();
+		InteractionPrompt->SetWorldLocation(Position + FVector(0, 0, Seat ? 85 : 110));
+		return;
+	}
+	if (InteractionPrompt->GetWidgetClass() != UnifiedPromptWidgetClass)
+		InteractionPrompt->SetWidgetClass(UnifiedPromptWidgetClass);
 
 	if (const APlant* Plant = Cast<APlant>(Target))
 	{

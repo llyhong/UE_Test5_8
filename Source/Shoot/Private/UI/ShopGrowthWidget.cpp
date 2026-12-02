@@ -12,6 +12,7 @@
 #include "Components/EditableTextBox.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/Image.h"
 #include "Components/ProgressBar.h"
 #include "Components/ScaleBox.h"
 #include "Components/ScaleBoxSlot.h"
@@ -23,22 +24,32 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Brushes/SlateNoResource.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
+#include "Engine/Texture2D.h"
 #include "GameFramework/PlayerController.h"
 #include "Styling/CoreStyle.h"
 
 namespace
 {
-	const FLinearColor Paper = FLinearColor(FColor::FromHex(TEXT("FFF5E4")));
-	const FLinearColor CardPaper = FLinearColor(FColor::FromHex(TEXT("FFFAED")));
-	const FLinearColor Ink = FLinearColor(FColor::FromHex(TEXT("4B3022")));
-	const FLinearColor Green = FLinearColor(FColor::FromHex(TEXT("3E6649")));
-	const FLinearColor Clay = FLinearColor(FColor::FromHex(TEXT("8C4A32")));
-	const FLinearColor Gold = FLinearColor(FColor::FromHex(TEXT("D9AC62")));
-	const FLinearColor Amber = FLinearColor(FColor::FromHex(TEXT("FFCB5C")));
-	const FLinearColor Muted = FLinearColor(FColor::FromHex(TEXT("8A7C6C")));
-	const FLinearColor FadedGold = FLinearColor(FColor::FromHex(TEXT("DDD0B8")));
+	const FLinearColor Paper = FLinearColor(FColor::FromHex(TEXT("FFF9E7")));
+	const FLinearColor InnerPaper = FLinearColor(FColor::FromHex(TEXT("FFF6E5")));
+	const FLinearColor CardPaper = FLinearColor(FColor::FromHex(TEXT("FFFAEE")));
+	const FLinearColor Ink = FLinearColor(FColor::FromHex(TEXT("6B4A28")));
+	const FLinearColor TitleInk = FLinearColor(FColor::FromHex(TEXT("75512C")));
+	const FLinearColor SubInk = FLinearColor(FColor::FromHex(TEXT("966C43")));
+	const FLinearColor Green = FLinearColor(FColor::FromHex(TEXT("527C32")));
+	const FLinearColor Clay = FLinearColor(FColor::FromHex(TEXT("AF6B1B")));
+	const FLinearColor Gold = FLinearColor(FColor::FromHex(TEXT("D4AA60")));
+	const FLinearColor GoldDeep = FLinearColor(FColor::FromHex(TEXT("C6862A")));
+	const FLinearColor Amber = FLinearColor(FColor::FromHex(TEXT("F6C74E")));
+	const FLinearColor GoldLight = FLinearColor(FColor::FromHex(TEXT("FFE7A6")));
+	const FLinearColor GoldSoft = FLinearColor(FColor::FromHex(TEXT("FFF0CE")));
+	const FLinearColor Muted = FLinearColor(FColor::FromHex(TEXT("988D7C")));
+	const FLinearColor FadedGold = FLinearColor(FColor::FromHex(TEXT("E3DACB")));
+	const FLinearColor LockedFill = FLinearColor(FColor::FromHex(TEXT("F7F3EA")));
+	const FLinearColor LockedRim = FLinearColor(FColor::FromHex(TEXT("E6DFD2")));
+	const FLinearColor InnerRim = FLinearColor(FColor::FromHex(TEXT("E4C68A")));
 	constexpr float ChapterWidth = 402.f;
-	constexpr float NodeSize = 108.f;
+	constexpr float NodeSize = 132.f;
 
 	UCanvasPanelSlot* Place(UCanvasPanel* Canvas, UWidget* Widget, FAnchors Anchors,
 		FVector2D Position, FVector2D Size, FVector2D Alignment = FVector2D::ZeroVector)
@@ -64,11 +75,19 @@ namespace
 	{
 		FButtonStyle Style = Button->GetStyle();
 		Style.SetNormal(FSlateRoundedBoxBrush(Face, 9, Gold, 1));
-		Style.SetHovered(FSlateRoundedBoxBrush(Amber, 9, Gold, 1));
-		Style.SetPressed(FSlateRoundedBoxBrush(Gold, 9));
+		Style.SetHovered(FSlateRoundedBoxBrush(GoldSoft, 9, GoldDeep, 1));
+		Style.SetPressed(FSlateRoundedBoxBrush(Amber, 9));
 		Style.SetNormalPadding(Padding);
 		Style.SetPressedPadding(Padding);
 		Button->SetStyle(Style);
+	}
+
+	FSlateBrush TextureBrush(UTexture2D* Texture, float Size)
+	{
+		FSlateBrush Brush;
+		Brush.SetResourceObject(Texture);
+		Brush.ImageSize = FVector2D(Size, Size);
+		return Brush;
 	}
 
 	TMap<TWeakObjectPtr<const APlayerController>, TWeakObjectPtr<UShopGrowthWidget>> PlayerBooks;
@@ -123,6 +142,15 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	if (WidgetTree->RootWidget) return Super::RebuildWidget();
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	SetIsFocusable(true);
+	StarTexture = LoadObject<UTexture2D>(nullptr, TEXT("/Game/_Demo/Textures/UI/T_YellowStar.T_YellowStar"));
+	const TCHAR* RewardPaths[] = {
+		TEXT("/Game/_Demo/Textures/ICON/T_UI_Badge_Pot.T_UI_Badge_Pot"),
+		TEXT("/Game/_Demo/Textures/ICON/T_UI_Notebook.T_UI_Notebook"),
+		TEXT("/Game/_Demo/Textures/ICON/T_UI_ChefHat.T_UI_ChefHat"),
+		TEXT("/Game/_Demo/Textures/UI/T_YellowStar.T_YellowStar")
+	};
+	for (const TCHAR* Path : RewardPaths) RewardIcons.Add(LoadObject<UTexture2D>(nullptr, Path));
+
 	auto* Root = WidgetTree->ConstructWidget<UCanvasPanel>();
 	WidgetTree->RootWidget = Root;
 
@@ -156,64 +184,90 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	BackdropSlot->SetOffsets(FMargin(0));
 
 	Panel = WidgetTree->ConstructWidget<UBorder>();
-	Panel->SetBrush(FSlateRoundedBoxBrush(Paper, 26.f, Gold, 3.f));
+	Panel->SetBrush(FSlateRoundedBoxBrush(Paper, 28.f, Gold, 3));
 	Panel->SetPadding(FMargin(8));
 	auto* PanelSlot = Root->AddChildToCanvas(Panel);
-	PanelSlot->SetAnchors(FAnchors(0.055f, 0.075f, 0.945f, 0.925f));
+	PanelSlot->SetAnchors(FAnchors(0.055f, 0.06f, 0.945f, 0.94f));
 	PanelSlot->SetOffsets(FMargin(0));
 	auto* Inset = WidgetTree->ConstructWidget<UBorder>();
-	Inset->SetBrush(FSlateRoundedBoxBrush(Paper, 20, Gold.CopyWithNewOpacity(0.65f), 1));
-	Inset->SetPadding(FMargin(26, 16));
+	Inset->SetBrush(FSlateRoundedBoxBrush(InnerPaper, 22, InnerRim, 1.5f));
+	Inset->SetPadding(FMargin(24, 12));
 	Panel->SetContent(Inset);
+	// Design the page at one size and scale it down uniformly so small screens keep the mockup proportions.
+	auto* Fit = WidgetTree->ConstructWidget<UScaleBox>();
+	Fit->SetStretch(EStretch::ScaleToFit);
+	Fit->SetStretchDirection(EStretchDirection::DownOnly);
+	auto* Design = WidgetTree->ConstructWidget<USizeBox>();
+	Design->SetWidthOverride(1620);
+	Design->SetHeightOverride(880);
+	Fit->SetContent(Design);
+	Inset->SetContent(Fit);
 	auto* Column = WidgetTree->ConstructWidget<UVerticalBox>();
-	Inset->SetContent(Column);
+	Design->SetContent(Column);
+
 	auto* HeaderSize = WidgetTree->ConstructWidget<USizeBox>();
-	HeaderSize->SetHeightOverride(66);
+	HeaderSize->SetHeightOverride(88);
 	Column->AddChildToVerticalBox(HeaderSize);
 	auto* Header = WidgetTree->ConstructWidget<UCanvasPanel>();
 	HeaderSize->SetContent(Header);
 	auto* Title = WidgetTree->ConstructWidget<UBorder>();
-	Title->SetBrush(FSlateRoundedBoxBrush(Amber, 17, Gold, 3));
-	Title->SetPadding(FMargin(34, 8));
-	Title->SetContent(Line(WidgetTree, TEXT("小店成长簿"), 34, Ink, true));
+	Title->SetBrush(FSlateRoundedBoxBrush(Amber, 24, GoldDeep, 4));
+	Title->SetPadding(FMargin(34, 6));
+	Title->SetContent(Line(WidgetTree, TEXT("小店成长路线"), 36, TitleInk));
 	Place(Header, Title, FAnchors(0.5f, 0.5f), FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D(0.5f))->SetAutoSize(true);
+
 	auto* CountBadge = WidgetTree->ConstructWidget<UBorder>();
-	CountBadge->SetBrush(FSlateRoundedBoxBrush(CardPaper, 15, Gold, 1));
-	CountBadge->SetPadding(FMargin(12, 4));
-	ChapterCount = Line(WidgetTree, TEXT(""), 16, Clay, true);
-	CountBadge->SetContent(ChapterCount);
-	Place(Header, CountBadge, FAnchors(0, 0.5f), FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D(0, 0.5f))->SetAutoSize(true);
+	CountBadge->SetBrush(FSlateRoundedBoxBrush(CardPaper, 20, InnerRim, 1.5f));
+	CountBadge->SetPadding(FMargin(12, 5));
+	auto* ChipRow = WidgetTree->ConstructWidget<UHorizontalBox>();
+	if (StarTexture)
+	{
+		auto* ChipStar = WidgetTree->ConstructWidget<UImage>();
+		ChipStar->SetBrush(TextureBrush(StarTexture, 18));
+		auto* StarSize = WidgetTree->ConstructWidget<USizeBox>();
+		StarSize->SetWidthOverride(18);
+		StarSize->SetHeightOverride(18);
+		StarSize->SetContent(ChipStar);
+		ChipRow->AddChildToHorizontalBox(StarSize)->SetVerticalAlignment(VAlign_Center);
+	}
+	ChapterCount = Line(WidgetTree, TEXT(""), 16, TitleInk, true);
+	auto* CountSlot = ChipRow->AddChildToHorizontalBox(ChapterCount);
+	CountSlot->SetPadding(FMargin(6, 0, 0, 0));
+	CountSlot->SetVerticalAlignment(VAlign_Center);
+	CountBadge->SetContent(ChipRow);
+	Place(Header, CountBadge, FAnchors(1, 0.5f), FVector2D(-118, 0), FVector2D::ZeroVector, FVector2D(1, 0.5f))->SetAutoSize(true);
+
 	auto* Close = WidgetTree->ConstructWidget<UButton>();
 	StyleButton(Close, CardPaper, FMargin(12, 5));
 	Close->SetContent(Line(WidgetTree, TEXT("关闭  ×"), 16, Ink, true));
 	Close->OnClicked.AddDynamic(this, &UShopGrowthWidget::ToggleBook);
 	Place(Header, Close, FAnchors(1, 0.5f), FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D(1, 0.5f))->SetAutoSize(true);
 
-	Summary = Line(WidgetTree, TEXT(""), 18, Green, true);
-	Summary->SetAutoWrapText(true);
+	Summary = Line(WidgetTree, TEXT("每一颗星，都是小店走过的脚印"), 18, SubInk);
 	Summary->SetJustification(ETextJustify::Center);
-	Column->AddChildToVerticalBox(Summary)->SetPadding(FMargin(0, 6, 0, 10));
+	Column->AddChildToVerticalBox(Summary)->SetPadding(FMargin(0, 2, 0, 10));
 
 	Route = WidgetTree->ConstructWidget<UScrollBox>();
 	Route->SetOrientation(Orient_Horizontal);
 	Route->SetClipping(EWidgetClipping::ClipToBounds);
 	Route->SetAllowOverscroll(false);
-	Route->SetAlwaysShowScrollbar(true);
-	Route->SetAlwaysShowScrollbarTrack(true);
-	Route->SetScrollbarThickness(FVector2D(12, 12));
+	Route->SetAlwaysShowScrollbar(false);
+	Route->SetAlwaysShowScrollbarTrack(false);
+	Route->SetScrollBarVisibility(ESlateVisibility::Collapsed);
+	Route->SetScrollbarThickness(FVector2D(10, 10));
 	Route->OnUserScrolled.AddDynamic(this, &UShopGrowthWidget::OnRouteScrolled);
 	FScrollBoxStyle ScrollStyle = Route->GetWidgetStyle();
 	ScrollStyle.SetLeftShadowBrush(FSlateNoResource()).SetRightShadowBrush(FSlateNoResource());
 	Route->SetWidgetStyle(ScrollStyle);
 	FScrollBarStyle BarStyle = Route->GetWidgetBarStyle();
-	BarStyle.SetHorizontalBackgroundImage(FSlateRoundedBoxBrush(FLinearColor(FColor::FromHex(TEXT("E8D9C0"))), 5));
+	BarStyle.SetHorizontalBackgroundImage(FSlateRoundedBoxBrush(FadedGold, 5));
 	BarStyle.SetNormalThumbImage(FSlateRoundedBoxBrush(Gold, 5));
 	BarStyle.SetHoveredThumbImage(FSlateRoundedBoxBrush(Amber, 5));
 	BarStyle.SetDraggedThumbImage(FSlateRoundedBoxBrush(Amber, 5));
 	Route->SetWidgetBarStyle(BarStyle);
 	Column->AddChildToVerticalBox(Route)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	auto* Track = WidgetTree->ConstructWidget<UHorizontalBox>();
-	CastChecked<UScrollBoxSlot>(Route->AddChild(Track))->SetPadding(FMargin(16, 0));
+	CastChecked<UScrollBoxSlot>(Route->AddChild(Track))->SetPadding(FMargin(20, 0));
 
 	for (int32 Index = 0; Index < 4; ++Index)
 	{
@@ -236,21 +290,27 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 			Place(Trail, Dot, FAnchors(Location.X / ChapterWidth, 0.5f), FVector2D(0, Location.Y), Size);
 		};
 		for (int32 Dash = 0; Dash < 25; ++Dash)
-			AddDot(FVector2D(Dash * 16, 0), FVector2D(10, 2.5f), Gold);
+			AddDot(FVector2D(Dash * 16, 0), FVector2D(9, 2.5f), Gold);
 		for (const int32 X : {25, 73, 121, 267, 315, 363})
 		{
-			const int32 Y = (X / 24) % 4 == 1 ? -17 : -7;
+			const int32 Y = (X / 24) % 4 == 1 ? -19 : -9;
 			for (const FVector2D Toe : {FVector2D(-10, -4), FVector2D(-1, -9), FVector2D(8, -4)})
 				AddDot(FVector2D(X, Y) + Toe, FVector2D(6.5f, 8), Gold);
 			AddDot(FVector2D(X - 6, Y + 3), FVector2D(16, 12), Gold);
 		}
 
+		auto* Halo = WidgetTree->ConstructWidget<UBorder>();
+		Halo->SetBrush(FSlateRoundedBoxBrush(FLinearColor(0.965f, 0.78f, 0.30f, 0.30f), 88));
+		Halo->SetVisibility(ESlateVisibility::Collapsed);
+		Place(Canvas, Halo, FAnchors(0.5f, 0.5f), FVector2D::ZeroVector, FVector2D(NodeSize + 56), FVector2D(0.5f));
+		ChapterHalos.Add(Halo);
+
 		auto* Marker = WidgetTree->ConstructWidget<UBorder>();
-		Marker->SetBrush(FSlateRoundedBoxBrush(Amber, 12, Gold, 1));
-		Marker->SetPadding(FMargin(10, 3));
-		Marker->SetContent(Line(WidgetTree, TEXT("当前章节"), 15, Ink, true));
+		Marker->SetBrush(FSlateRoundedBoxBrush(Amber, 14, FLinearColor(FColor::FromHex(TEXT("E0AA40"))), 1.5f));
+		Marker->SetPadding(FMargin(12, 4));
+		Marker->SetContent(Line(WidgetTree, TEXT("当前阶段"), 14, TitleInk, true));
 		Marker->SetVisibility(ESlateVisibility::Collapsed);
-		Place(Canvas, Marker, FAnchors(0.5f, 0.5f), FVector2D(0, Index % 2 ? -66 : 66),
+		Place(Canvas, Marker, FAnchors(0.5f, 0.5f), FVector2D(0, Index % 2 ? -84 : 84),
 			FVector2D::ZeroVector, FVector2D(0.5f, Index % 2 ? 1 : 0))->SetAutoSize(true);
 		ChapterMarkers.Add(Marker);
 
@@ -259,64 +319,110 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 		Node->SetVerticalAlignment(VAlign_Center);
 		auto* SymbolBox = WidgetTree->ConstructWidget<UCanvasPanel>();
 		Node->SetContent(SymbolBox);
-		auto* Symbol = Line(WidgetTree, TEXT(""), 49, Ink, true);
+		auto* Symbol = Line(WidgetTree, TEXT(""), 46, Green, true);
 		Place(SymbolBox, Symbol, FAnchors(0.5f, 0.5f), FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D(0.5f))->SetAutoSize(true);
+		ChapterSymbols.Add(Symbol);
+		auto* Star = WidgetTree->ConstructWidget<UImage>();
+		if (StarTexture) Star->SetBrush(TextureBrush(StarTexture, 78));
+		Star->SetVisibility(ESlateVisibility::Collapsed);
+		Place(SymbolBox, Star, FAnchors(0.5f, 0.5f), FVector2D(0, -1), FVector2D(78), FVector2D(0.5f));
+		ChapterStars.Add(Star);
 		auto* Lock = WidgetTree->ConstructWidget<UCanvasPanel>();
-		Place(SymbolBox, Lock, FAnchors(0.5f, 0.5f), FVector2D::ZeroVector, FVector2D(32, 34), FVector2D(0.5f));
+		Place(SymbolBox, Lock, FAnchors(0.5f, 0.5f), FVector2D::ZeroVector, FVector2D(36, 40), FVector2D(0.5f));
 		auto AddLockPart = [this, Lock](FVector2D Location, FVector2D Size, const FSlateRoundedBoxBrush& Brush)
 		{
 			auto* Piece = WidgetTree->ConstructWidget<UBorder>();
 			Piece->SetBrush(Brush);
 			Place(Lock, Piece, FAnchors(0, 0), Location, Size);
 		};
-		AddLockPart(FVector2D(6, 1), FVector2D(20, 24), FSlateRoundedBoxBrush(FLinearColor::Transparent, 10, Muted, 3));
-		AddLockPart(FVector2D(2, 13), FVector2D(28, 19), FSlateRoundedBoxBrush(Muted, 5));
-		AddLockPart(FVector2D(14, 20), FVector2D(4, 6), FSlateRoundedBoxBrush(Paper, 2));
+		AddLockPart(FVector2D(7, 1), FVector2D(22, 27), FSlateRoundedBoxBrush(FLinearColor::Transparent, 11, Muted, 3.5f));
+		AddLockPart(FVector2D(2, 15), FVector2D(32, 22), FSlateRoundedBoxBrush(Muted, 6));
+		AddLockPart(FVector2D(16, 23), FVector2D(4, 7), FSlateRoundedBoxBrush(CardPaper, 2));
+		ChapterLocks.Add(Lock);
 		Place(Canvas, Node, FAnchors(0.5f, 0.5f), FVector2D::ZeroVector, FVector2D(NodeSize), FVector2D(0.5f));
 		ChapterNodes.Add(Node);
-		ChapterSymbols.Add(Symbol);
-		ChapterLocks.Add(Lock);
 
 		auto* Scale = WidgetTree->ConstructWidget<UScaleBox>();
 		Scale->SetStretch(EStretch::ScaleToFit);
 		Scale->SetStretchDirection(EStretchDirection::DownOnly);
 		auto* CardSlot = Canvas->AddChildToCanvas(Scale);
 		CardSlot->SetAnchors(Index % 2 ? FAnchors(0, 0.5f, 1, 1) : FAnchors(0, 0, 1, 0.5f));
-		CardSlot->SetOffsets(Index % 2 ? FMargin(14, 70, 14, 1) : FMargin(14, 1, 14, 70));
+		CardSlot->SetOffsets(Index % 2 ? FMargin(10, 86, 10, 1) : FMargin(10, 1, 10, 86));
 		auto* CardSize = WidgetTree->ConstructWidget<USizeBox>();
 		CardSize->SetWidthOverride(368);
-		CardSize->SetMinDesiredHeight(152);
+		CardSize->SetMinDesiredHeight(176);
 		RouteCardSizes.Add(CardSize);
 		Scale->SetContent(CardSize);
 		auto* ScaleSlot = CastChecked<UScaleBoxSlot>(CardSize->Slot);
 		ScaleSlot->SetHorizontalAlignment(HAlign_Center);
 		ScaleSlot->SetVerticalAlignment(Index % 2 ? VAlign_Top : VAlign_Bottom);
 		auto* Card = WidgetTree->ConstructWidget<UBorder>();
-		Card->SetPadding(FMargin(17, 12));
+		Card->SetPadding(FMargin(16, 11));
 		CardSize->SetContent(Card);
 		auto* CardColumn = WidgetTree->ConstructWidget<UVerticalBox>();
 		Card->SetContent(CardColumn);
-		auto* Heading = Line(WidgetTree, ShopGrowth::ChapterName(Index), 28, Ink, true);
-		CardColumn->AddChildToVerticalBox(Heading)->SetPadding(FMargin(0, 0, 0, 5));
-		auto* Description = Line(WidgetTree, TEXT(""), 19, Ink);
-		Description->SetWrapTextAt(334);
+
+		auto* Heading = WidgetTree->ConstructWidget<UHorizontalBox>();
+		auto* NumPill = WidgetTree->ConstructWidget<UBorder>();
+		NumPill->SetBrush(FSlateRoundedBoxBrush(GoldSoft, 12, InnerRim, 1));
+		NumPill->SetPadding(FMargin(10, 2));
+		auto* NumText = Line(WidgetTree, FString::Printf(TEXT("0%d"), Index + 1), 14, Clay, true);
+		NumPill->SetContent(NumText);
+		Heading->AddChildToHorizontalBox(NumPill)->SetVerticalAlignment(VAlign_Center);
+		auto* Name = Line(WidgetTree, ShopGrowth::ChapterName(Index), 26, TitleInk, true);
+		Heading->AddChildToHorizontalBox(Name)->SetPadding(FMargin(10, 0, 0, 0));
+		CastChecked<UHorizontalBoxSlot>(Name->Slot)->SetVerticalAlignment(VAlign_Center);
+		CardColumn->AddChildToVerticalBox(Heading)->SetPadding(FMargin(0, 0, 0, 4));
+
+		auto* Description = Line(WidgetTree, TEXT(""), 16, Ink);
+		Description->SetWrapTextAt(327);
 		auto* DescriptionSlot = CardColumn->AddChildToVerticalBox(Description);
-		DescriptionSlot->SetPadding(FMargin(0, 0, 0, 7));
-		DescriptionSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		DescriptionSlot->SetPadding(FMargin(0, 0, 0, 4));
 		DescriptionSlot->SetVerticalAlignment(VAlign_Top);
-		auto* Status = Line(WidgetTree, TEXT(""), 17, Clay, true);
-		CardColumn->AddChildToVerticalBox(Status);
+
 		auto* Meter = WidgetTree->ConstructWidget<UProgressBar>();
 		FProgressBarStyle MeterStyle = Meter->GetWidgetStyle();
 		MeterStyle.SetBackgroundImage(FSlateRoundedBoxBrush(FadedGold, 4));
 		MeterStyle.SetFillImage(FSlateRoundedBoxBrush(Amber, 4));
 		Meter->SetWidgetStyle(MeterStyle);
 		auto* MeterSize = WidgetTree->ConstructWidget<USizeBox>();
-		MeterSize->SetHeightOverride(8);
+		MeterSize->SetHeightOverride(9);
 		MeterSize->SetContent(Meter);
-		CardColumn->AddChildToVerticalBox(MeterSize)->SetPadding(FMargin(0, 4, 0, 0));
+		CardColumn->AddChildToVerticalBox(MeterSize)->SetPadding(FMargin(0, 2, 0, 0));
+
+		auto* ChipRowCard = WidgetTree->ConstructWidget<UHorizontalBox>();
+		auto* RewardChip = WidgetTree->ConstructWidget<UBorder>();
+		RewardChip->SetBrush(FSlateRoundedBoxBrush(GoldSoft, 14, InnerRim, 1));
+		RewardChip->SetPadding(FMargin(9, 3));
+		RewardChip->SetHorizontalAlignment(HAlign_Left);
+		auto* ChipContent = WidgetTree->ConstructWidget<UHorizontalBox>();
+		auto* RewardIcon = WidgetTree->ConstructWidget<UImage>();
+		if (RewardIcons.IsValidIndex(Index) && RewardIcons[Index])
+			RewardIcon->SetBrush(TextureBrush(RewardIcons[Index], 20));
+		auto* RewardIconSize = WidgetTree->ConstructWidget<USizeBox>();
+		RewardIconSize->SetWidthOverride(20);
+		RewardIconSize->SetHeightOverride(20);
+		RewardIconSize->SetContent(RewardIcon);
+		ChipContent->AddChildToHorizontalBox(RewardIconSize)->SetVerticalAlignment(VAlign_Center);
+		auto* RewardText = Line(WidgetTree, TEXT(""), 15, Ink);
+		ChipContent->AddChildToHorizontalBox(RewardText)->SetPadding(FMargin(6, 0, 0, 0));
+		CastChecked<UHorizontalBoxSlot>(RewardText->Slot)->SetVerticalAlignment(VAlign_Center);
+		RewardChip->SetContent(ChipContent);
+		ChipRowCard->AddChildToHorizontalBox(RewardChip)->SetVerticalAlignment(VAlign_Center);
+		ChipRowCard->AddChildToHorizontalBox(Line(WidgetTree, TEXT(""), 2, Ink));
+		CardColumn->AddChildToVerticalBox(ChipRowCard)->SetPadding(FMargin(0, 5, 0, 0));
+
+		auto* Status = Line(WidgetTree, TEXT(""), 15, Clay, true);
+		CardColumn->AddChildToVerticalBox(Status)->SetPadding(FMargin(0, 5, 0, 0));
+
 		ChapterCards.Add(Card);
+		ChapterNumPills.Add(NumPill);
+		ChapterNums.Add(NumText);
+		ChapterNameTexts.Add(Name);
 		Chapters.Add(Description);
+		ChapterRewardChips.Add(RewardChip);
+		ChapterRewardIcons.Add(RewardIcon);
+		ChapterRewardTexts.Add(RewardText);
 		ChapterStatus.Add(Status);
 		ChapterBars.Add(Meter);
 	}
@@ -325,29 +431,43 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	RouteControls = Controls;
 	auto* ControlsSlot = Column->AddChildToVerticalBox(Controls);
 	ControlsSlot->SetHorizontalAlignment(HAlign_Center);
-	ControlsSlot->SetPadding(FMargin(0, 5, 0, 8));
-	auto AddButton = [this](UHorizontalBox* Row, const TCHAR* Label, void (UShopGrowthWidget::*Handler)(), FName Method)
+	ControlsSlot->SetPadding(FMargin(0, 6, 0, 4));
+	auto AddNavButton = [this](UHorizontalBox* Row, const TCHAR* Label, void (UShopGrowthWidget::*Handler)(), FName Method)
 	{
 		auto* Button = WidgetTree->ConstructWidget<UButton>();
-		StyleButton(Button, CardPaper, FMargin(12, 4));
-		Button->SetContent(Line(WidgetTree, Label, 16, Ink, true));
+		StyleButton(Button, CardPaper, FMargin(13, 1));
+		Button->SetContent(Line(WidgetTree, Label, 19, TitleInk, true));
 		Button->OnClicked.__Internal_AddDynamic(this, Handler, Method);
-		Row->AddChildToHorizontalBox(Button)->SetPadding(FMargin(3, 0));
+		Row->AddChildToHorizontalBox(Button)->SetVerticalAlignment(VAlign_Center);
 	};
-	AddButton(Controls, TEXT("‹"), &UShopGrowthWidget::PreviousChapter, TEXT("PreviousChapter"));
-	Controls->AddChildToHorizontalBox(Line(WidgetTree, TEXT("拖动、滚轮或 ← → 浏览"), 15, Clay))->SetVerticalAlignment(VAlign_Center);
-	AddButton(Controls, TEXT("›"), &UShopGrowthWidget::NextChapter, TEXT("NextChapter"));
+	AddNavButton(Controls, TEXT("‹"), &UShopGrowthWidget::PreviousChapter, TEXT("PreviousChapter"));
+	auto* HintSlot = Controls->AddChildToHorizontalBox(Line(WidgetTree, TEXT("按住拖动浏览 · 滚轮 / ← → 切换阶段"), 15, SubInk));
+	HintSlot->SetPadding(FMargin(14, 0));
+	HintSlot->SetVerticalAlignment(VAlign_Center);
+	AddNavButton(Controls, TEXT("›"), &UShopGrowthWidget::NextChapter, TEXT("NextChapter"));
+
 	auto* Tabs = WidgetTree->ConstructWidget<UHorizontalBox>();
 	Column->AddChildToVerticalBox(Tabs)->SetHorizontalAlignment(HAlign_Center);
-	AddButton(Tabs, TEXT("成长路线"), &UShopGrowthWidget::ShowRoute, TEXT("ShowRoute"));
-	AddButton(Tabs, TEXT("纪念章与招牌"), &UShopGrowthWidget::ShowJournal, TEXT("ShowJournal"));
+	auto AddTab = [this](UHorizontalBox* Row, const TCHAR* Label, void (UShopGrowthWidget::*Handler)(), FName Method)
+	{
+		auto* Button = WidgetTree->ConstructWidget<UButton>();
+		StyleButton(Button, CardPaper, FMargin(14, 4));
+		Button->SetContent(Line(WidgetTree, Label, 16, Ink, true));
+		Button->OnClicked.__Internal_AddDynamic(this, Handler, Method);
+		Row->AddChildToHorizontalBox(Button)->SetPadding(FMargin(4, 0));
+	};
+	AddTab(Tabs, TEXT("成长路线"), &UShopGrowthWidget::ShowRoute, TEXT("ShowRoute"));
+	AddTab(Tabs, TEXT("纪念章与招牌"), &UShopGrowthWidget::ShowJournal, TEXT("ShowJournal"));
+
+	Column->AddChildToVerticalBox(Line(WidgetTree, TEXT("成长目标：今日营业额 · 新品研发 · 四星口碑"), 14, Muted))
+		->SetPadding(FMargin(4, 2, 4, 2));
 
 	auto* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
 	Journal = Scroll;
+	Journal->SetVisibility(ESlateVisibility::Collapsed);
 	auto* ScrollSlot = Column->AddChildToVerticalBox(Scroll);
-	Column->ShiftChild(2, Scroll);
 	ScrollSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	ScrollSlot->SetPadding(FMargin(0, 12, 0, 0));
+	ScrollSlot->SetPadding(FMargin(0, 10, 0, 0));
 	auto* Pages = WidgetTree->ConstructWidget<UVerticalBox>();
 	Scroll->AddChild(Pages);
 
@@ -365,6 +485,7 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	Pages->AddChildToVerticalBox(NameBox)->SetPadding(FMargin(3, 4));
 	AddLine(TEXT("纪念章"), 19, Clay, true);
 	for (int32 Index = 0; Index < 3; ++Index) Achievements.Add(AddLine(TEXT(""), 15, Ink));
+
 	Panel->SetVisibility(ESlateVisibility::Collapsed);
 	ShowRoute();
 	return Super::RebuildWidget();
@@ -501,23 +622,23 @@ void UShopGrowthWidget::NativeTick(const FGeometry& Geometry, float DeltaTime)
 		const float ViewWidth = Route->GetCachedGeometry().GetLocalSize().X;
 		if (ViewWidth > 0)
 		{
-			const float Step = FMath::Max(ChapterWidth, ViewWidth / 3.35f);
+			const float Step = FMath::Max(330.f, (ViewWidth - 56.f) / 4.f);
 			if (!FMath::IsNearlyEqual(RouteStep, Step, 1.f))
 			{
 				RouteStep = Step;
-				const float CardWidth = FMath::Clamp(RouteStep * 0.9f, 350.f, 470.f);
+				const float CardWidthOverride = FMath::Clamp(RouteStep - 24.f, 320.f, 440.f);
 				for (int32 Index = 0; Index < RouteSegments.Num(); ++Index)
 				{
 					RouteSegments[Index]->SetWidthOverride(RouteStep);
-					RouteCardSizes[Index]->SetWidthOverride(CardWidth);
-					Chapters[Index]->SetWrapTextAt(CardWidth - 34);
+					RouteCardSizes[Index]->SetWidthOverride(CardWidthOverride);
+					Chapters[Index]->SetWrapTextAt(CardWidthOverride - 30.f);
 				}
 			}
 			else if (bLocateChapter)
 			{
 				const FShopGrowth* Growth = ShopGrowth::Read(this);
 				const int32 Current = Growth ? FMath::Min(3, Growth->ChapterDays.Num()) : 0;
-				Route->SetScrollOffset(FMath::Clamp(16.f + (Current + 0.5f) * RouteStep - ViewWidth * 0.5f, 0.f,
+				Route->SetScrollOffset(FMath::Clamp(20.f + (Current + 0.5f) * RouteStep - ViewWidth * 0.5f, 0.f,
 					Route->GetScrollOffsetOfEnd()));
 				bLocateChapter = false;
 			}
@@ -550,16 +671,9 @@ void UShopGrowthWidget::Refresh()
 {
 	const FShopGrowth* Growth = ShopGrowth::Read(this);
 	auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
-	if (!Growth || !GI || !Summary) return;
+	if (!Growth || !GI || !ChapterCount) return;
 	const int32 Rank = Growth->ChapterDays.Num() - 1;
-	FString SummaryText = FString::Printf(TEXT("店铺头衔  %s"), ShopGrowth::ChapterName(Rank));
-	if (Growth->LastRatedDay > 0)
-	{
-		SummaryText += FString::Printf(TEXT("     ·     第 %d 天结算  %s%s"), Growth->LastRatedDay,
-			*FString::ChrN(Growth->LastStars, TEXT('★')), *FString::ChrN(5 - Growth->LastStars, TEXT('☆')));
-	}
-	Summary->SetText(FText::FromString(SummaryText));
-	ChapterCount->SetText(FText::FromString(FString::Printf(TEXT("已盖章  %d / 4"), Rank + 1)));
+	ChapterCount->SetText(FText::FromString(FString::Printf(TEXT("已达成 %d / 4 阶段"), FMath::Clamp(Rank + 1, 0, 4))));
 	NameBox->SetVisibility(Rank >= 2 ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 	if (!NameBox->HasKeyboardFocus() && NameBox->GetText().ToString() != Growth->ShopName)
 		NameBox->SetText(FText::FromString(Growth->ShopName));
@@ -568,7 +682,7 @@ void UShopGrowthWidget::Refresh()
 		TEXT("第一桌客人上菜并付钱"),
 		TEXT("研发一道新菜，再把它卖出去"),
 		TEXT("第 3 天起，同日达成两项目标\n营收达标 · 上桌两种菜"),
-		TEXT("累计 3 个四星或以上的正式营业日")
+		TEXT("累计 3 个四星以上营业日")
 	};
 	const TCHAR* Rewards[] = {TEXT("营业木牌"), TEXT("墙面自研菜单"), TEXT("可命名的门头"), TEXT("金边招牌")};
 	const int32 Target = UTimeSystem::FirstRegularKitchenSalesTarget;
@@ -579,6 +693,7 @@ void UShopGrowthWidget::Refresh()
 		const int32 Day = Growth->ChapterDays.IsValidIndex(Index) ? Growth->ChapterDays[Index] : 0;
 		const bool bCurrent = Index == Rank + 1;
 		const bool bLocked = !bCurrent && Day <= 0;
+		const bool bDone = Day > 0;
 		FString Details = Descriptions[Index];
 		float Percent = 0.f;
 		if (bCurrent && Index == 1 && !Growth->ResearchIDs.IsEmpty())
@@ -588,7 +703,7 @@ void UShopGrowthWidget::Refresh()
 		}
 		if (bCurrent && Index == 2)
 		{
-			Details = FString::Printf(TEXT("营业额 %d/%d 金币 · 上桌 %d/2 种菜"), Sales, Target, Dishes);
+			Details = FString::Printf(TEXT("营业额 %d/%d · 上桌 %d/2 种菜"), Sales, Target, Dishes);
 			Percent = (FMath::Min(float(Sales) / Target, 1.f) + Dishes / 2.f) * 0.5f;
 		}
 		if (bCurrent && Index == 3)
@@ -596,24 +711,37 @@ void UShopGrowthWidget::Refresh()
 			Details += FString::Printf(TEXT(" · %d/3"), Growth->FourStarDays.Num());
 			Percent = Growth->FourStarDays.Num() / 3.f;
 		}
-		const FString Status = Day > 0 ? FString::Printf(TEXT("第 %d 天达成"), Day) : (bCurrent ? TEXT("进行中") : TEXT("待开启"));
-		Chapters[Index]->SetText(FText::FromString(Details));
-		Chapters[Index]->SetColorAndOpacity(FSlateColor(bLocked ? Muted : Ink));
-		ChapterStatus[Index]->SetText(FText::FromString(FString::Printf(TEXT("%s  ·  %s"), *Status, Rewards[Index])));
-		ChapterStatus[Index]->SetColorAndOpacity(FSlateColor(Day > 0 ? Green : bCurrent ? Clay : Muted));
-		const FLinearColor Edge = bLocked ? FadedGold : Gold;
-		ChapterCards[Index]->SetBrush(FSlateRoundedBoxBrush(bLocked ? FLinearColor(FColor::FromHex(TEXT("F0EADD"))) : CardPaper,
-			17, Edge, bCurrent ? 3 : 1.5f));
-		ChapterNodes[Index]->SetBrush(FSlateRoundedBoxBrush(bLocked ? FLinearColor(FColor::FromHex(TEXT("F0EADD"))) : CardPaper,
-			NodeSize / 2, bCurrent ? Amber : Edge, bCurrent ? 7 : 5));
+		Chapters[Index]->SetText(FText::FromString(FString::Printf(TEXT("%s %s"),
+			bLocked ? TEXT("·") : TEXT("✓"), *Details)));
+		Chapters[Index]->SetColorAndOpacity(FSlateColor(bDone ? Green : bLocked ? Muted : Ink));
+		ChapterStatus[Index]->SetText(FText::FromString(bDone
+			? FString::Printf(TEXT("已达成 · 第 %d 天"), Day)
+			: bCurrent ? TEXT("进行中") : TEXT("未解锁")));
+		ChapterStatus[Index]->SetColorAndOpacity(FSlateColor(bDone ? Green : bCurrent ? Clay : Muted));
+		ChapterNameTexts[Index]->SetColorAndOpacity(FSlateColor(bLocked ? FLinearColor(FColor::FromHex(TEXT("8C8171"))) : TitleInk));
+		ChapterNums[Index]->SetColorAndOpacity(FSlateColor(bLocked ? Muted : Clay));
+		ChapterNumPills[Index]->SetBrush(FSlateRoundedBoxBrush(bLocked ? FLinearColor(FColor::FromHex(TEXT("EEE9DE"))) : GoldSoft,
+			12, bLocked ? LockedRim : InnerRim, 1));
+		ChapterCards[Index]->SetBrush(FSlateRoundedBoxBrush(bLocked ? LockedFill : CardPaper,
+			18, bCurrent ? GoldDeep : bLocked ? LockedRim : FLinearColor(FColor::FromHex(TEXT("EAD9BA"))), bCurrent ? 3 : 1.5f));
+		ChapterNodes[Index]->SetBrush(FSlateRoundedBoxBrush(
+			bCurrent ? FLinearColor(FColor::FromHex(TEXT("FFF8E5"))) : bLocked ? LockedFill : CardPaper,
+			NodeSize / 2, bCurrent ? GoldDeep : bLocked ? LockedRim : Gold, bCurrent ? 7 : 5));
+		ChapterHalos[Index]->SetVisibility(bCurrent ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		ChapterTrails[Index]->SetRenderOpacity(bLocked ? 0.42f : 1.f);
 		ChapterMarkers[Index]->SetVisibility(bCurrent ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-		ChapterSymbols[Index]->SetText(FText::FromString(bCurrent ? TEXT("★") : TEXT("✓")));
-		ChapterSymbols[Index]->SetColorAndOpacity(FSlateColor(bCurrent ? Clay : Green));
-		ChapterSymbols[Index]->SetVisibility(bLocked ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+		ChapterSymbols[Index]->SetText(FText::FromString(bDone ? TEXT("✓") : TEXT("")));
+		ChapterSymbols[Index]->SetVisibility(bDone ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		ChapterStars[Index]->SetVisibility(bCurrent ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		ChapterLocks[Index]->SetVisibility(bLocked ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		ChapterBars[Index]->GetParent()->SetVisibility(bCurrent ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		ChapterBars[Index]->SetPercent(Percent);
+		ChapterRewardChips[Index]->SetBrush(FSlateRoundedBoxBrush(
+			bLocked ? FLinearColor(FColor::FromHex(TEXT("F2EEE4"))) : bCurrent ? GoldSoft : CardPaper,
+			14, bLocked ? FLinearColor(FColor::FromHex(TEXT("E6DFD2"))) : bCurrent ? InnerRim : FLinearColor(FColor::FromHex(TEXT("EAD9BA"))), 1));
+		ChapterRewardIcons[Index]->SetColorAndOpacity(bLocked ? FLinearColor(1, 1, 1, 0.4f) : FLinearColor::White);
+		ChapterRewardTexts[Index]->SetText(FText::FromString(Rewards[Index]));
+		ChapterRewardTexts[Index]->SetColorAndOpacity(FSlateColor(bLocked ? Muted : bCurrent ? Clay : Ink));
 	}
 
 	const TCHAR* Challenges[] = {

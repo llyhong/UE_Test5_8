@@ -16,6 +16,7 @@
 
 class UOrderWidget;
 class UHUDWidget;
+class UOrderFeedbackWidget;
 class UShopGrowthWidget;
 class UWidgetComponent;
 
@@ -311,12 +312,25 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Level")
 	int GetHistoryMaxScore();
 
-	/** 订单完成回调：驱动经济系统（加声誉 + 加金钱） */
+	/** 订单完成回调：驱动经济系统（加声誉 + 加金钱）、小费与结算反馈 */
 	UFUNCTION()
 	void HandleOrderFinished(const UOrderHandle* Handle, const FOrderData& Order);
+	void SettleTableOrder(const UOrderHandle* Handle, const FOrderData& Order, int32 Streak);
 	/** 订单失败（超时）回调：驱动经济系统（扣声誉） */
 	UFUNCTION()
 	void HandleOrderFailed(const UOrderHandle* Handle, const FOrderData& Order);
+
+	/** 播放一次订单结算即时反馈：飘字 / 金币飞行 / 成功音效 / 相机轻推。
+	 *  由客人吃完起身离场时调用（金钱在上菜时已入账）。 */
+	void PlayOrderSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, const FVector& WorldLocation);
+
+	/** 准时完成订单的小费比例（按结算价；0 = 关闭小费）。小费单独入账并计入本关金钱目标 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Order|Feedback", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float TipRateOnTime = 0.2f;
+
+	/** 结算反馈层实例（按本地玩家各一份：飘字 / 金币飞行 / 音效） */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UOrderFeedbackWidget>> OrderFeedbackWidgets;
 
 	/** 打烊收尾完成回调（已点菜客人全部处理完）：按开关决定是否自动结束这一天 */
 	UFUNCTION()

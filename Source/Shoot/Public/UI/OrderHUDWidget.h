@@ -65,17 +65,16 @@ protected:
 		FString LastStatus;
 		FString LastSeatText;
 		float SpawnTime = 0.f;
+		/** >=0 表示该卡片已进入“完成”退场动画，时间为此动画的起始世界秒 */
+		float CompleteStartTime = -1.f;
 	};
 
 	/** 首次挂载时搭建根画布与订单行 */
 	void BuildLayout();
 
-	/** 对比 WaitingOrders 与当前卡片；有增删/换序时重建 */
+	/** 增量同步 WaitingOrders：新订单补卡、完成订单播放退场动画后再移除 */
 	void SyncCards();
 	void UpdateServingGuidance(const FGeometry& Geometry, float Now);
-
-	/** 按 WaitingOrders 重建全部卡片（已存在句柄保留出场时间，避免整排重播动画） */
-	void RebuildCards();
 
 	/** 创建一张卡片并挂到订单行上 */
 	FCardWidgets CreateCard(UOrderHandle* Handle);
@@ -103,6 +102,8 @@ private:
 	TObjectPtr<USoundBase> StreakChime;
 
 	float StreakTimeRemaining = 0.f;
+	/** 连击徽章弹跳的剩余时间（触发时重新拉满） */
+	float StreakPopRemaining = 0.f;
 
 	UPROPERTY()
 	TObjectPtr<UTexture2D> CoinTexture;

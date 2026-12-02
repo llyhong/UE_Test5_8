@@ -536,8 +536,12 @@ public:
 	float GetFacingWeightedDistance(const AActor* Target) const;
 
 	/** 收集当前所有可执行的交互（分层 + 距离），不执行任何副作用 */
-	void BuildInteractionOptions(TArray<FInteractOption, TInlineAllocator<12>>& OutOptions);
+	void BuildInteractionOptions(TArray<FInteractOption, TInlineAllocator<12>>& OutOptions, class AGuestCharacter** WaitingCustomer = nullptr);
 
+	UPROPERTY(Transient)
+	TObjectPtr<class UCheckoutHintWidget> CheckoutHint;
+
+	FString ReceptionPrompt;
 	void RefreshInteractionPromptTarget();
 	void UpdateInteractionPrompt();
 	void UpdateItemInteractionHighlight();

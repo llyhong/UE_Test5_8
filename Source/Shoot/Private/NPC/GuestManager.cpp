@@ -178,6 +178,10 @@ int32 AGuestManager::GetUnorderedGuestCount() const
 		switch (G->GuestState)
 		{
 		// 还没被玩家接单的阶段都算积压（已点单后转 WaitingFood / Eating，不再计入）
+		case EGuestState::AwaitingHost:
+		case EGuestState::FollowingHost:
+		case EGuestState::ReadingMenu:
+		case EGuestState::PullingChair:
 		case EGuestState::WalkingIn:
 		case EGuestState::Waiting:
 		case EGuestState::Seated:
@@ -201,7 +205,7 @@ int32 AGuestManager::GetUnorderedGuestCount() const
 
 void AGuestManager::ScheduleNextSpawn(float Delay)
 {
-	if (!bSpawningPaused && bAutoSpawn && SpawnInterval > 0.0f)
+	if (!bSpawningPaused && bAutoSpawn && (SpawnInterval > 0.0f || bUseScheduleToday))
 	{
 		if (UWorld* World = GetWorld())
 		{
@@ -213,7 +217,7 @@ void AGuestManager::ScheduleNextSpawn(float Delay)
 
 void AGuestManager::TickSpawn()
 {
-	if (bSpawningPaused || !bAutoSpawn || SpawnInterval <= 0.0f)
+	if (bSpawningPaused || !bAutoSpawn)
 	{
 		PauseSpawning();
 		return;
@@ -240,6 +244,20 @@ void AGuestManager::TickSpawn()
 		PauseSpawning();
 		return;
 	}
+
+	// 每日来客排程：到点生成，不再叠加前期节奏 / 波峰 / 固定间隔
+	if (bUseScheduleToday)
+	{
+		TickArrivalSchedule(TS);
+		return;
+	}
+
+	if (SpawnInterval <= 0.0f)
+	{
+		PauseSpawning();
+		return;
+	}
+
 	for (TActorIterator<ATutorialTaskManager> It(GetWorld()); It; ++It)
 	{
 		if (It->IsDayTwoServiceLesson())
@@ -283,21 +301,18 @@ void AGuestManager::TickSpawn()
 
 	if (EarlyArrivalPattern.IsValidIndex(EarlyArrivalIndex))
 	{
-		const int32 Count = FMath::Min(FMath::Clamp(EarlyArrivalPattern[EarlyArrivalIndex], 1, 10), SpawnAllowance);
-		int32 Spawned = 0;
-		for (int32 i = 0; i < Count; ++i)
+		if (!EarlyGroupRemaining) EarlyGroupRemaining = FMath::Clamp(EarlyArrivalPattern[EarlyArrivalIndex], 1, 10);
+		if (!SpawnGuest())
 		{
-			if (!SpawnGuest())
-			{
-				break;
-			}
-			++Spawned;
+			ScheduleNextSpawn(FMath::Max(SpawnRetryDelay, 0.1f) / PressureScale);
+			return;
 		}
-		if (Spawned > 0)
+		if (--EarlyGroupRemaining > 0)
 		{
-			++EarlyArrivalIndex;
+			ScheduleNextSpawn(MinArrivalGap);
+			return;
 		}
-
+		++EarlyArrivalIndex;
 		if (!EarlyArrivalPattern.IsValidIndex(EarlyArrivalIndex))
 		{
 			// 前期节奏结束：切回常规间隔，并按 FirstRushDelay 启动第一次波峰
@@ -312,7 +327,7 @@ void AGuestManager::TickSpawn()
 		{
 			const UTimeSystem* Clock = BoundTimeSystem.Get();
 			const float EarlyInterval = Clock && Clock->IsFirstRegularKitchenService() ? EarlyArrivalInterval * 0.75f : EarlyArrivalInterval;
-			ScheduleNextSpawn((Spawned > 0 ? EarlyInterval : SpawnRetryDelay) / PressureScale);
+			ScheduleNextSpawn(EarlyInterval / PressureScale);
 		}
 		return;
 	}
@@ -911,12 +926,18 @@ AGuestCharacter* AGuestManager::SpawnGuest()
 	}
 
 	const FVector Loc = SpawnLocation.IsNearlyZero() ? GetActorLocation() : SpawnLocation;
+	const double Now = World->GetTimeSeconds();
+	if (Now < NextGuestSpawnTime) return nullptr;
+	for (const AGuestCharacter* Existing : ActiveGuests)
+		if (IsValid(Existing) && FVector::DistSquared2D(Existing->GetActorLocation(), Loc) < FMath::Square(155.f))
+			return nullptr;
 	const FRotator Rot = GetActorRotation();
 
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.Owner = this;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
+	NextGuestSpawnTime = Now + MinArrivalGap;
 	AGuestCharacter* Guest = World->SpawnActor<AGuestCharacter>(GuestClass, Loc, Rot, SpawnParams);
 	if (!Guest)
 	{
@@ -1006,14 +1027,22 @@ int32 AGuestManager::GetEffectiveMaxGuests() const
 
 void AGuestManager::SpawnGuestsBurst(int32 Count)
 {
-	for (int32 i = 0; i < Count; ++i)
+	if (Count <= 0 || !GetWorld()) return;
+	PendingBurstGuests = FMath::Clamp(PendingBurstGuests + FMath::Min(Count, MaxGuestsHardCap), 0, MaxGuestsHardCap);
+	if (!GetWorldTimerManager().IsTimerActive(BurstTimer)) AdmitBurstGuest();
+}
+
+void AGuestManager::AdmitBurstGuest()
+{
+	if (PendingBurstGuests <= 0) return;
+	if (NextGuestSpawnTime <= GetWorld()->GetTimeSeconds())
 	{
-		if (!SpawnGuest())
-		{
-			// 达到 MaxGuests 或生成失败则停止
-			break;
-		}
+		if (!SpawnGuest()) { PendingBurstGuests = 0; return; }
+		--PendingBurstGuests;
 	}
+	if (PendingBurstGuests > 0)
+		GetWorldTimerManager().SetTimer(BurstTimer, this, &AGuestManager::AdmitBurstGuest,
+			FMath::Max(0.05f, float(NextGuestSpawnTime - GetWorld()->GetTimeSeconds())));
 }
 
 void AGuestManager::UnregisterGuest(AGuestCharacter* Guest)
@@ -1049,9 +1078,9 @@ bool AGuestManager::IsGuestNeedKeepOnClose(const AGuestCharacter* Guest) const
 		return false;
 	}
 	// 已点菜（等餐）/ 正在进食 的客人需要保留：等玩家上完菜，或等待超时离场
-	return Guest->GuestState == EGuestState::WaitingFood
+	return Guest->HasUnpaidBill() || (bKeepOrderedGuestsOnClose && (Guest->GuestState == EGuestState::WaitingFood
 		|| Guest->GuestState == EGuestState::Eating
-		|| Guest->CurrentOrder != nullptr;
+		|| Guest->CurrentOrder != nullptr));
 }
 
 int32 AGuestManager::GetPendingClosingGuestCount() const
@@ -1181,8 +1210,13 @@ void AGuestManager::PauseSpawning()
 	bSpawningPaused = true;
 	bCustomerPacingStarted = false;
 	bInCustomerRush = false;
+	// 只停用排程驱动；当天已消费的进度保留，同一天重新开门时继续用剩下的排程
+	bUseScheduleToday = false;
 	NextRushStartTime = 0.0;
 	EarlyArrivalIndex = 0;
+	EarlyGroupRemaining = 0;
+	PendingBurstGuests = 0;
+	GetWorldTimerManager().ClearTimer(BurstTimer);
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(AutoSpawnTimerHandle);
@@ -1195,19 +1229,38 @@ void AGuestManager::ResumeSpawning()
 	PauseSpawning();
 	UTimeSystem* TS = BindBusiness();
 	UWorld* World = GetWorld();
-	if (!World || !bAutoSpawn || SpawnInterval <= 0.0f)
+	if (!World || !bAutoSpawn)
+	{
+		return;
+	}
+
+	if (!TS || !TS->IsBusinessOpen())
+	{
+		if (SpawnInterval > 0.0f)
+		{
+			bSpawningPaused = false;
+			ScheduleNextSpawn(GetEffectiveSpawnInterval());
+		}
+		return;
+	}
+
+	// 当天有排程就直接按表来客；没配行则继续沿用原有节奏
+	PrepareArrivalSchedule();
+	if (!bUseScheduleToday && SpawnInterval <= 0.0f)
 	{
 		return;
 	}
 
 	bSpawningPaused = false;
-	if (!TS || !TS->IsBusinessOpen())
+	bCustomerPacingStarted = true;
+
+	if (bUseScheduleToday)
 	{
-		ScheduleNextSpawn(GetEffectiveSpawnInterval());
+		// 先跑一次检查：开门时已过时刻的排程会立即补生成
+		ScheduleNextSpawn(0.1f);
 		return;
 	}
 
-	bCustomerPacingStarted = true;
 	const bool bWaitingForFirstGuest = ActiveGuests.IsEmpty();
 	const float InitialDelay = FMath::Max(FirstGuestArrivalDelay, 0.1f);
 	if (EarlyArrivalPattern.Num() > 0)
@@ -1219,6 +1272,107 @@ void AGuestManager::ResumeSpawning()
 	ScheduleNextSpawn(bWaitingForFirstGuest ? InitialDelay : GetEffectiveSpawnInterval());
 	World->GetTimerManager().SetTimer(RushPhaseTimerHandle,
 		this, &AGuestManager::AdvanceRushPhase, GetFirstRushDelay(), false);
+}
+
+void AGuestManager::PrepareArrivalSchedule()
+{
+	bUseScheduleToday = false;
+
+	UTimeSystem* TS = BoundTimeSystem.Get();
+	if (!bUseArrivalSchedule || !ArrivalScheduleTable || !TS)
+	{
+		return;
+	}
+
+	const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
+	const int32 Today = (GI && GI->seasonSystem) ? GI->seasonSystem->SeasonDay : TS->GetBusinessDayNumber();
+	if (Today <= 0)
+	{
+		return;
+	}
+
+	// 同一天内重复开门（打烊后重开 / 切换绑定）不重置已消费进度；跨天再重新读表
+	if (Today != ScheduleDayStamp)
+	{
+		ScheduleDayStamp = Today;
+		TodayArrivalIndex = 0;
+		TodayArrivals.Reset();
+
+		TArray<FGuestArrivalRow*> Rows;
+		ArrivalScheduleTable->GetAllRows<FGuestArrivalRow>(TEXT("GuestManager.ArrivalSchedule"), Rows);
+		for (const FGuestArrivalRow* Row : Rows)
+		{
+			if (Row && Row->Day == Today && Row->Count > 0)
+			{
+				FGuestArrivalRuntime Runtime;
+				Runtime.Hour = Row->ArrivalHour;
+				Runtime.Remaining = Row->Count;
+				TodayArrivals.Add(Runtime);
+			}
+		}
+		TodayArrivals.Sort([](const FGuestArrivalRuntime& A, const FGuestArrivalRuntime& B)
+		{
+			return A.Hour < B.Hour;
+		});
+		bScheduleConfiguredToday = TodayArrivals.Num() > 0;
+
+		if (bShowDebugInfo)
+		{
+			UE_LOG(LogTemp, Log, TEXT("[GuestManager] 第 %d 天来客排程：%d 条%s"),
+				Today, TodayArrivals.Num(), bScheduleConfiguredToday ? TEXT("") : TEXT("（未配置，回退间隔/波峰节奏）"));
+		}
+	}
+
+	bUseScheduleToday = bScheduleConfiguredToday;
+}
+
+void AGuestManager::TickArrivalSchedule(UTimeSystem* TS)
+{
+	if (!TS || !TodayArrivals.IsValidIndex(TodayArrivalIndex))
+	{
+		return;
+	}
+
+	const FGuestArrivalRuntime& Next = TodayArrivals[TodayArrivalIndex];
+	const float NowHour = TS->GetCurrentHour();
+
+	// 未到点：换算成真实秒后安排下一次检查（夹到 1 秒内，避免时间倍率/暂停导致错过或漂移）
+	if (NowHour + 0.001f < Next.Hour)
+	{
+		const float DayHours = FMath::Max(TS->DayEndHour - TS->DayStartHour, 0.01f);
+		const float DayScale = TS->IsFirstRegularKitchenService() ? 1.75f : 1.f;
+		const float SecondsPerHour = FMath::Max(TS->RealSecondsPerDay, 0.1f) * DayScale / DayHours;
+		const float Delay = FMath::Clamp((Next.Hour - NowHour) * SecondsPerHour, 0.1f, 1.0f);
+		ScheduleNextSpawn(Delay);
+		return;
+	}
+
+	// 到点：仍受“未接单积压上限”约束，放不下就稍后重试，不跳过这一条
+	int32 SpawnAllowance = 10;
+	if (MaxUnorderedGuestsBeforePause > 0)
+	{
+		SpawnAllowance = FMath::Max(0, MaxUnorderedGuestsBeforePause - GetUnorderedGuestCount());
+		if (SpawnAllowance <= 0)
+		{
+			ScheduleNextSpawn(FMath::Max(SpawnRetryDelay, 0.1f) / GetCoopPressureScale());
+			return;
+		}
+	}
+
+	const int32 Spawned = SpawnGuest() ? 1 : 0;
+	TodayArrivals[TodayArrivalIndex].Remaining -= Spawned;
+	if (TodayArrivals[TodayArrivalIndex].Remaining <= 0)
+	{
+		++TodayArrivalIndex;
+	}
+
+	if (!TodayArrivals.IsValidIndex(TodayArrivalIndex))
+	{
+		// 当天排程已走完：当天不再自动来客
+		return;
+	}
+
+	ScheduleNextSpawn(Spawned > 0 ? MinArrivalGap : FMath::Max(SpawnRetryDelay, 0.1f) / GetCoopPressureScale());
 }
 
 FVector AGuestManager::GetQueueWanderCenter() const
@@ -1368,7 +1522,6 @@ void AGuestManager::OnBusinessOpenChanged(bool bOpen)
 	}
 
 	// 保留"已点菜"的客人：等玩家把菜上完，或客人等待超时离场，才真正打烊结束这一天
-	if (bKeepOrderedGuestsOnClose)
 	{
 		TArray<AGuestCharacter*> KeepList;
 		for (AGuestCharacter* G : ActiveGuests)
@@ -1399,7 +1552,7 @@ void AGuestManager::OnBusinessOpenChanged(bool bOpen)
 			if (GEngine)
 			{
 				GEngine->AddOnScreenDebugMessage(-1, 4.f, FColor::Yellow,
-					FString::Printf(TEXT("[Manager] 打烊：还有 %d 位客人等餐，上完菜才能收工"), KeepList.Num()));
+					FString::Printf(TEXT("[Manager] 打烊：还有 %d 位客人尚未离店，请完成接待和收银"), KeepList.Num()));
 			}
 
 			// 兜底：避免客人异常卡住导致永远打不了烊
@@ -1410,6 +1563,8 @@ void AGuestManager::OnBusinessOpenChanged(bool bOpen)
 					World->GetTimerManager().SetTimer(ClosingTimeoutHandle,
 						FTimerDelegate::CreateWeakLambda(this, [this]()
 						{
+							for (const auto& Customer : ActiveGuests)
+								if (IsValid(Customer) && Customer->HasUnpaidBill()) return;
 							if (bClosingPending)
 							{
 								UE_LOG(LogTemp, Warning,

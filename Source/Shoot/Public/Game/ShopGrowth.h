@@ -62,6 +62,7 @@ namespace ShopGrowth
 	const FShopGrowth* Read(const UObject* Context);
 	void InitializeLegacy(UBaseGameInstance& GI);
 	void RecordResearch(UBaseGameInstance& GI, int32 FoodID);
+	void RecordKitchenService(UBaseGameInstance& GI);
 	void RecordSale(UBaseGameInstance& GI, const FOrderData& Order, bool bPaid);
 	void RecordHandoff(AShootCharacter* Server, const AItemActor* Dish);
 	void RecordClosing(UBaseGameInstance& GI, int32 Stars, int32 Served);

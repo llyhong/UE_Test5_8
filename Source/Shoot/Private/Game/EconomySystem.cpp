@@ -44,7 +44,7 @@ void UEconomySystem::Save()
 	}
 }
 
-void UEconomySystem::OnOrderCompleted(int32 OrderPrice, bool bWildOrder)
+int32 UEconomySystem::OnOrderCompleted(int32 OrderPrice, bool bWildOrder)
 {
 	AddReputation(ResolvedConfig.ReputationGainOnComplete);
 
@@ -59,6 +59,7 @@ void UEconomySystem::OnOrderCompleted(int32 OrderPrice, bool bWildOrder)
 	{
 		AddUnpaidBill(Cost);
 	}
+	return Gain;
 }
 
 void UEconomySystem::OnOrderFailed()

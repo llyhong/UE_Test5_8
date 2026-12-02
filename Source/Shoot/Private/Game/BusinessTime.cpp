@@ -10,6 +10,7 @@
 #include "Game/BaseGameInstance.h"
 #include "Game/BusinessSimulation.h"
 #include "NPC/GuestManager.h"
+#include "NPC/GuestCharacter.h"
 
 ESeason UTimeSystem::SeasonFromMonth(int32 InMonth, int32 InMonthsPerSeason)
 {
@@ -43,6 +44,8 @@ void UTimeSystem::Init()
 	bIsBusinessOpen = false;
 	bBusinessClosedForDay = false;
 	bEndOfDayReached = false;
+	bWaitingForCheckout = false;
+	bFinishDayPending = false;
 	bGoalDrivenBusiness = false;
 	bNightVisualsForced = false;
 	UpdateSun();
@@ -119,6 +122,24 @@ bool UTimeSystem::IsFirstRegularKitchenService() const
 
 void UTimeSystem::Tick(float DeltaTime)
 {
+	if (bWaitingForCheckout)
+	{
+		if (!HasUnpaidTableBills())
+		{
+			// 账单清空：此刻才真正关店（熄灯 / 切 HUD / 清场），再走结算
+			if (bIsBusinessOpen)
+			{
+				ReallyCloseBusiness();
+			}
+			else
+			{
+				FinishDayAfterCheckout();
+			}
+		}
+		// 视觉仍跟随冻结的经营时钟，保持营业中的灯光
+		UpdateSun();
+		return;
+	}
 	const float SafeDeltaTime = FMath::Max(0.f, DeltaTime);
 	UpdateBusinessState();
 
@@ -138,7 +159,7 @@ void UTimeSystem::Tick(float DeltaTime)
 			UpdateBusinessState();
 
 			// 到点打烊会暂停时钟并等待玩家确认：本帧不再把剩余时间推进到跨天
-			if (bEndOfDayReached)
+			if (bEndOfDayReached || bWaitingForCheckout)
 			{
 				break;
 			}
@@ -163,18 +184,17 @@ void UTimeSystem::Tick(float DeltaTime)
 
 void UTimeSystem::UpdateBusinessState()
 {
+	// 到点关店：CloseBusiness 内部会先检查未结账的客人，有则保持营业态等收款
 	if (bIsBusinessOpen && GetCurrentHour() >= CloseHour)
 	{
 		CloseBusiness();
 	}
 
 	// 玩家提前手动打烊：到了正常打烊点也进入日结流程，避免当天结算拖到午夜
-	if (!bEndOfDayReached && bBusinessClosedForDay && !bIsBusinessOpen && GetCurrentHour() >= CloseHour - 0.01f)
+	if (!bEndOfDayReached && !bWaitingForCheckout && bBusinessClosedForDay && !bIsBusinessOpen && GetCurrentHour() >= CloseHour - 0.01f)
 	{
-		bEndOfDayReached = true;
 		bNightVisualsForced = true;
-		bPausedState = true;
-		OnBusinessDayEnded.Broadcast();
+		FinishDayAfterCheckout();
 	}
 
 	if (bAutoOpenBusiness && !bIsBusinessOpen && !bBusinessClosedForDay
@@ -182,6 +202,23 @@ void UTimeSystem::UpdateBusinessState()
 	{
 		OpenBusiness();
 	}
+}
+
+bool UTimeSystem::HasUnpaidTableBills() const
+{
+	const auto* GI = GetTypedOuter<UBaseGameInstance>();
+	if (UWorld* World = GI ? GI->GetWorld() : nullptr)
+		for (TActorIterator<AGuestCharacter> It(World); It; ++It)
+			if (It->HasUnpaidBill()) return true;
+	return false;
+}
+
+void UTimeSystem::FinishDayAfterCheckout()
+{
+	bPausedState = true;
+	bWaitingForCheckout = HasUnpaidTableBills();
+	bEndOfDayReached = !bWaitingForCheckout;
+	if (bEndOfDayReached) OnBusinessDayEnded.Broadcast();
 }
 
 bool UTimeSystem::HasPendingClosingGuests() const
@@ -216,7 +253,7 @@ bool UTimeSystem::IsWithinBusinessHours() const
 
 bool UTimeSystem::OpenBusiness()
 {
-	if (bEndOfDayReached) return false;
+	if (bEndOfDayReached || bWaitingForCheckout) return false;
 	if (bIsBusinessOpen)
 	{
 		bBusinessClosedForDay = false;
@@ -237,6 +274,41 @@ bool UTimeSystem::OpenBusiness()
 	return true;
 }
 
+void UTimeSystem::EnterCheckoutHold()
+{
+	if (bWaitingForCheckout) return;
+	bWaitingForCheckout = true;
+	// 冻结经营时钟，但保持 bIsBusinessOpen：灯 / HUD / 客人流转都还在营业态
+	bPausedState = true;
+	UE_LOG(LogTemp, Warning, TEXT("[TimeSystem] 有客人未结账：保持营业中，等收款完成再真正打烊（熄灯 / 日结）"));
+	if (GEngine)
+	{
+		GEngine->AddOnScreenDebugMessage(-1, 6.f, FColor::Yellow,
+			TEXT("[营业] 还有客人等结账 —— 收完钱才真正打烊"));
+	}
+}
+
+void UTimeSystem::ReallyCloseBusiness()
+{
+	bIsBusinessOpen = false;
+	// huanglily：账单清空后才真正打烊；此刻才熄灯、切 HUD、广播并结算
+	bEndOfDayReached = bFinishDayPending || (GetCurrentHour() >= CloseHour - 0.01f);
+	bNightVisualsForced = true;
+	if (bEndOfDayReached)
+	{
+		bPausedState = true;
+	}
+
+	UE_LOG(LogTemp, Warning, TEXT("[TimeSystem] <<< 真正打烊（结清后）%s"), bEndOfDayReached ? TEXT("，今日营业结束") : TEXT(""));
+	OnBusinessOpenChanged.Broadcast(false);
+
+	if (bEndOfDayReached)
+	{
+		FinishDayAfterCheckout();
+	}
+	bFinishDayPending = false;
+}
+
 void UTimeSystem::CloseBusiness()
 {
 	// 即使当前已打烊，显式关门也抑制当日自动营业；下一日或成功的显式开门才解除。
@@ -245,30 +317,22 @@ void UTimeSystem::CloseBusiness()
 	{
 		return;
 	}
-	bIsBusinessOpen = false;
 
-	// huanglily：到点打烊后暂停时钟并广播“营业日结束”，让经营模拟在此刻结算、
-	// 日结卡停留到玩家点“进入下一天”，而不是午夜自动跳天。
-	bEndOfDayReached = bEndOfDayReached || (GetCurrentHour() >= CloseHour - 0.01f);
-	bNightVisualsForced = true;
-	if (bEndOfDayReached)
+	// 还有客人没结账：不关店、不熄灯、不弹打烊 UI，等收完钱再由 Tick 调 ReallyCloseBusiness
+	if (HasUnpaidTableBills())
 	{
-		bPausedState = true;
+		EnterCheckoutHold();
+		return;
 	}
 
-	UE_LOG(LogTemp, Warning, TEXT("[TimeSystem] <<< 打烊（CloseBusiness）%s"), bEndOfDayReached ? TEXT("，今日营业结束") : TEXT(""));
-	OnBusinessOpenChanged.Broadcast(false);
-
-	if (bEndOfDayReached)
-	{
-		OnBusinessDayEnded.Broadcast();
-	}
+	ReallyCloseBusiness();
 }
 
 bool UTimeSystem::FinishBusinessDayEarly()
 {
-	if (!bIsBusinessOpen || bEndOfDayReached) return false;
-	bEndOfDayReached = true;
+	if (!bIsBusinessOpen || bEndOfDayReached || bWaitingForCheckout) return false;
+	// 提前结束的请求先挂起；还有客人没结账时 CloseBusiness 会转为等待，收完钱才真正关店结算
+	bFinishDayPending = true;
 	CloseBusiness();
 	return true;
 }
@@ -281,6 +345,7 @@ void UTimeSystem::BeginNextBusinessDay()
 	}
 
 	bEndOfDayReached = false;
+	bFinishDayPending = false;
 	bNightVisualsForced = false;
 	bPausedState = false;
 

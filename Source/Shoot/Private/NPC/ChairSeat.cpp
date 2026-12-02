@@ -756,7 +756,7 @@ bool AChairSeat::TryInteractByPlayer(AShootCharacter* Player)
 
 bool AChairSeat::CanPlayerTakeOrder(AShootCharacter* Player) const
 {
-	return Player != nullptr
+	return IsValid(Player) && Player->IsPlayerControlled()
 		&& IsValid(Occupant)        // 座位上有客人
 		&& BoundOrder == nullptr    // 还没有点单
 		&& Occupant->CanAcceptOrderByPlayer();
@@ -770,7 +770,7 @@ bool AChairSeat::TryTakeOrderByPlayer(AShootCharacter* Player)
 	}
 
 	// 由客人向订单系统下单：AcceptOrderByPlayer → PlaceOrder 内部会调 BindOrder 把菜单绑到本座位
-	if (!Occupant->AcceptOrderByPlayer())
+	if (!Occupant->TakeOrderAtTable(Player))
 	{
 		SeatMessage(TEXT("[餐桌] 下单失败：订单系统未就绪或没有可用订单（详见 Output Log）"), FColor::Red, 5.f);
 		return false;

@@ -293,6 +293,15 @@ public:
 
 private:
 	void AdvanceOneDay(bool bResetDayProgress = false);
+	bool bWaitingForCheckout = false;
+	/** 提前结束当天的请求已受理，但要等收完钱才真正关店结算 */
+	bool bFinishDayPending = false;
+	bool HasUnpaidTableBills() const;
+	void FinishDayAfterCheckout();
+	/** 到点/提前关门但还有客人没结账：保持营业状态，冻结时钟等收款 */
+	void EnterCheckoutHold();
+	/** 真正关店：此刻才熄灯、切 HUD、广播打烊并结算 */
+	void ReallyCloseBusiness();
 	void UpdateBusinessState();
 	bool HasPendingClosingGuests() const;
 	/** 进入当日营业结束时把经营时钟拨到打烊时刻（如 22:00），让场景与 HUD 同步显示“已打烊”。 */

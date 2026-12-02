@@ -144,6 +144,7 @@ void UOrderHUDWidget::BuildLayout()
 
 	StreakBadge = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("OnTimeStreakBadge"));
 	StreakBadge->SetBrush(OrderHUD::RoundedBrush(13.f, OrderHUD::ColorWell, 1.f, OrderHUD::ColorGold));
+	StreakBadge->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
 	StreakBadge->SetPadding(FMargin(16.f, 5.f));
 	StreakBadge->SetVisibility(ESlateVisibility::Collapsed);
 	StreakText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("OnTimeStreakText"));
@@ -169,17 +170,38 @@ void UOrderHUDWidget::HandleOnTimeStreakChanged(int32 Count)
 	if (Count < 3)
 	{
 		StreakTimeRemaining = 0.f;
+		StreakPopRemaining = 0.f;
 		StreakBadge->SetVisibility(ESlateVisibility::Collapsed);
 		return;
 	}
 
 	StreakText->SetText(FText::Format(NSLOCTEXT("OrderHUD", "OnTimeStreak", "连续准时 ×{0}"), FText::AsNumber(Count)));
 	StreakTimeRemaining = 2.25f;
+	StreakPopRemaining = 0.18f;
 	StreakBadge->SetRenderOpacity(1.f);
 	StreakBadge->SetVisibility(ESlateVisibility::HitTestInvisible);
-	if (Count == 3 && StreakChime)
+
+	// 连击分档：3 连起步金框，5 连橙色，10 连热橙；文字颜色随底色调整保持可读
+	FLinearColor Fill = OrderHUD::ColorWell;
+	FLinearColor Line = OrderHUD::ColorGold;
+	FLinearColor TextColor = OrderHUD::ColorText;
+	if (Count >= 10)
 	{
-		UGameplayStatics::PlaySound2D(this, StreakChime, 0.45f);
+		Fill = FLinearColor(1.f, 0.62f, 0.22f);
+		Line = FLinearColor(0.65f, 0.27f, 0.06f);
+	}
+	else if (Count >= 5)
+	{
+		Fill = FLinearColor(1.f, 0.82f, 0.48f);
+		Line = FLinearColor(0.85f, 0.48f, 0.13f);
+	}
+	StreakBadge->SetBrush(OrderHUD::RoundedBrush(13.f, Fill, 1.f, Line));
+	StreakText->SetColorAndOpacity(FSlateColor(TextColor));
+
+	if (StreakChime && (Count == 3 || Count == 5 || Count == 10))
+	{
+		const float Pitch = Count == 3 ? 1.f : (Count == 5 ? 1.12f : 1.26f);
+		UGameplayStatics::PlaySound2D(this, StreakChime, 0.5f, Pitch);
 	}
 }
 
@@ -203,6 +225,19 @@ void UOrderHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		}
 	}
 
+	// 连击徽章弹跳：刚刷新时放大 1.35 倍，0.18s 内回落到 1.0
+	if (StreakPopRemaining > 0.f)
+	{
+		StreakPopRemaining = FMath::Max(0.f, StreakPopRemaining - InDeltaTime);
+		const float PopT = 1.f - StreakPopRemaining / 0.18f;
+		const float Scale = 1.f + 0.35f * (1.f - FMath::Clamp(PopT, 0.f, 1.f));
+		StreakBadge->SetRenderScale(FVector2D(Scale));
+	}
+	else
+	{
+		StreakBadge->SetRenderScale(FVector2D(1.f));
+	}
+
 	const UWorld* World = GetWorld();
 	const float Now = World ? static_cast<float>(World->GetTimeSeconds()) : 0.f;
 
@@ -210,7 +245,25 @@ void UOrderHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 
 	for (FCardWidgets& Card : Cards)
 	{
-		if (!Card.Handle || !Card.WaitBar || !Card.Root)
+		if (!Card.Root)
+		{
+			continue;
+		}
+
+		// 已完成的卡片：弹一下再缩小淡出，0.26s 后由 SyncCards 移除
+		if (Card.CompleteStartTime >= 0.f)
+		{
+			const float CT = FMath::Clamp((Now - Card.CompleteStartTime) / 0.26f, 0.f, 1.f);
+			const float Scale = CT < 0.35f
+				? FMath::Lerp(1.f, 1.14f, CT / 0.35f)
+				: FMath::Lerp(1.14f, 0.55f, (CT - 0.35f) / 0.65f);
+			Card.Root->SetRenderScale(FVector2D(Scale));
+			Card.Root->SetRenderOpacity(1.f - FMath::Clamp((CT - 0.45f) / 0.55f, 0.f, 1.f));
+			Card.Root->SetRenderTranslation(FVector2D(0.f, -10.f * CT));
+			continue;
+		}
+
+		if (!Card.Handle || !Card.WaitBar)
 		{
 			continue;
 		}
@@ -243,6 +296,10 @@ void UOrderHUDWidget::UpdateServingGuidance(const FGeometry& Geometry, float Now
 	UOrderHandle* Recommended = nullptr;
 	for (const FCardWidgets& Card : Cards)
 	{
+		if (Card.CompleteStartTime >= 0.f)
+		{
+			continue;
+		}
 		AChairSeat* Seat = SeatForOrder(Card.Handle);
 		if (Seat && Seat->MatchesServingDish(Player, DishIDs) && Card.Handle->LeavesBefore(Recommended))
 		{
@@ -253,6 +310,10 @@ void UOrderHUDWidget::UpdateServingGuidance(const FGeometry& Geometry, float Now
 	const auto PlayerGeometry = UWidgetLayoutLibrary::GetPlayerScreenWidgetGeometry(GetOwningPlayer());
 	for (FCardWidgets& Card : Cards)
 	{
+		if (Card.CompleteStartTime >= 0.f)
+		{
+			continue;
+		}
 		AChairSeat* Seat = SeatForOrder(Card.Handle);
 		if (!Seat || Card.Handle->IsExpired())
 		{
@@ -304,6 +365,11 @@ void UOrderHUDWidget::UpdateServingGuidance(const FGeometry& Geometry, float Now
 
 void UOrderHUDWidget::SyncCards()
 {
+	if (!OrderRow)
+	{
+		return;
+	}
+
 	// 过滤空句柄，得到本帧应显示的列表
 	TArray<UOrderHandle*> Current;
 	Current.Reserve(WaitingOrders.Num());
@@ -315,73 +381,85 @@ void UOrderHUDWidget::SyncCards()
 		}
 	}
 
-	bool bSame = Current.Num() == Cards.Num();
-	if (bSame)
-	{
-		for (int32 Index = 0; Index < Current.Num(); ++Index)
-		{
-			if (Cards[Index].Handle != Current[Index])
-			{
-				bSame = false;
-				break;
-			}
-		}
-	}
-
-	if (!bSame)
-	{
-		RebuildCards();
-	}
-}
-
-void UOrderHUDWidget::RebuildCards()
-{
-	if (!OrderRow)
-	{
-		return;
-	}
-
-	// 记录已存在卡片的出场时间：重建后老卡片不再重播淡入
-	TMap<UOrderHandle*, float> OldSpawnTimes;
-	for (const FCardWidgets& Old : Cards)
-	{
-		if (Old.Handle && Old.Root)
-		{
-			OldSpawnTimes.Add(Old.Handle, Old.SpawnTime);
-			OrderRow->RemoveChild(Old.Root);
-			Old.SeatBadge->RemoveFromParent();
-		}
-	}
-	Cards.Reset();
-
 	const UWorld* World = GetWorld();
 	const float Now = World ? static_cast<float>(World->GetTimeSeconds()) : 0.f;
 
-	for (UOrderHandle* Handle : WaitingOrders)
+	// 1. 已不在等待列表的卡片：标记完成，先播放退场动画，不立即删以免视觉闪断
+	for (FCardWidgets& Card : Cards)
+	{
+		if (!Card.Handle || Card.CompleteStartTime >= 0.f || Current.Contains(Card.Handle))
+		{
+			continue;
+		}
+		Card.CompleteStartTime = Now;
+		if (Card.Status)
+		{
+			Card.Status->SetText(FText::FromString(TEXT("已完成")));
+			Card.Status->SetColorAndOpacity(FSlateColor(FLinearColor(0.20f, 0.55f, 0.16f)));
+			Card.Status->SetRenderOpacity(1.f);
+			Card.Status->SetVisibility(ESlateVisibility::HitTestInvisible);
+		}
+		if (Card.WaitBar)
+		{
+			Card.WaitBar->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		if (Card.SeatBadge)
+		{
+			Card.SeatBadge->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		if (Card.Root)
+		{
+			Card.Root->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
+		}
+	}
+
+	// 2. 退场动画结束的卡片真正移除
+	for (int32 Index = Cards.Num() - 1; Index >= 0; --Index)
+	{
+		FCardWidgets& Card = Cards[Index];
+		if (Card.CompleteStartTime >= 0.f && Now - Card.CompleteStartTime >= 0.26f)
+		{
+			if (Card.Root)
+			{
+				OrderRow->RemoveChild(Card.Root);
+			}
+			if (Card.SeatBadge)
+			{
+				Card.SeatBadge->RemoveFromParent();
+			}
+			Cards.RemoveAt(Index);
+		}
+	}
+
+	// 3. 新订单补卡
+	for (UOrderHandle* Handle : Current)
 	{
 		if (!Handle)
 		{
 			continue;
 		}
-
-		FCardWidgets Card = CreateCard(Handle);
-		if (const float* OldSpawn = OldSpawnTimes.Find(Handle))
+		const bool bExists = Cards.ContainsByPredicate([Handle](const FCardWidgets& Card)
 		{
-			Card.SpawnTime = *OldSpawn;
-		}
-		else
+			return Card.Handle == Handle;
+		});
+		if (!bExists)
 		{
+			FCardWidgets Card = CreateCard(Handle);
 			Card.SpawnTime = Now;
+			Cards.Add(Card);
 		}
-		Cards.Add(Card);
 	}
 
-	// 最后一张卡片去掉右侧间距，保证整行视觉居中
-	if (Cards.Num() > 0 && Cards.Last().Root)
+	// 4. 最后一张卡片去掉右侧间距，保证整行视觉居中
+	for (int32 Index = 0; Index < Cards.Num(); ++Index)
 	{
-		if (UHorizontalBoxSlot* LastSlot = Cast<UHorizontalBoxSlot>(Cards.Last().Root->Slot))
+		if (!Cards[Index].Root)
 		{
-			LastSlot->SetPadding(FMargin(0.f));
+			continue;
+		}
+		if (UHorizontalBoxSlot* RowSlot = Cast<UHorizontalBoxSlot>(Cards[Index].Root->Slot))
+		{
+			RowSlot->SetPadding(FMargin(0.f, 0.f, Index == Cards.Num() - 1 ? 0.f : OrderHUD::CardGap, 0.f));
 		}
 	}
 }

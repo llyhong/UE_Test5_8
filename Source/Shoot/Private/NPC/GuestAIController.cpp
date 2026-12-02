@@ -32,7 +32,7 @@ void AGuestAIController::OnPossess(APawn* InPawn)
 			AGuestCharacter* Guest = WeakGuest.Get();
 			if (IsValid(Guest) && !Guest->IsActorBeingDestroyed())
 			{
-				Guest->StartWalkingToSeat();
+				if (!Guest->SeatActor && Guest->GuestState == EGuestState::WalkingIn) Guest->AwaitReception();
 			}
 		});
 		GetWorld()->GetTimerManager().SetTimerForNextTick(NextTickDelegate);
@@ -294,7 +294,7 @@ void AGuestAIController::WanderToNextPoint()
 
 bool AGuestAIController::AttemptMoveToSeat(AActor* Target, const FVector& SeatLocation, AGuestCharacter* Guest)
 {
-	if (!Target || !Guest || !Guest->IsValidLowLevel()) return false;
+	if (!IsValid(Target) || !IsValid(Guest) || Guest->GuestState != EGuestState::WalkingIn || Guest->SeatActor != Target) return false;
 
 	// 入座挂点（SitSocket）可能本身不落在 NavMesh 上（例如被椅子/桌子的碰撞"挖空"）。
 	// 因此用 MoveToLocation 并把 bProjectDestinationToNavigation 设为 true：

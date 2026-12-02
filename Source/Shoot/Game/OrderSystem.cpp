@@ -160,7 +160,7 @@ void AOrderSystem::Tick(float DeltaTime)
 
 		// —— 定时自动生成订单（默认关闭）——
 		// 关闭后订单只在客人坐下点餐时产生（见 RequestOrderForGuest）。
-		if (bAutoGenerateByTime && orderCfg && orderCfg->AppearTimes.Num() > 0)
+		if (bAutoGenerateByTime && UGameplayStatics::GetCurrentLevelName(this) != TEXT("Kitchen_New") && orderCfg && orderCfg->AppearTimes.Num() > 0)
 		{
 			int num = orderCfg->AppearTimes.Num();
 			if (CurOrderIndex >= num)
@@ -1110,7 +1110,7 @@ void AOrderSystem::RecordFirstDayOrderServed()
 
 UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 {
-	if (!IsStarted || !Guest)
+	if (!IsStarted || !IsValid(Guest) || (UGameplayStatics::GetCurrentLevelName(this) == TEXT("Kitchen_New") && !Guest->IsTakingTableOrder()))
 	{
 		return nullptr;
 	}
@@ -1410,7 +1410,7 @@ bool AOrderSystem::PushFoods(const TArray<int>& FoodIDs, bool bPremiumDish)
 	LastServedGuest = OrderedGuest;
 	if (OrderedGuest)
 	{
-		OrderedGuest->OnOrderServed();
+		OrderedGuest->OnOrderServed(BestHandle->GetOrderSettlementPrice());
 	}
 	RecordFirstDayOrderServed();
 	return true;
@@ -1498,7 +1498,7 @@ bool AOrderSystem::PushFoodsForGuest(const TArray<int>& FoodIDs, AGuestCharacter
 	LastServedGuest = OrderedGuest;
 	if (OrderedGuest)
 	{
-		OrderedGuest->OnOrderServed();
+		OrderedGuest->OnOrderServed(BestHandle->GetOrderSettlementPrice());
 	}
 	RecordFirstDayOrderServed();
 	return true;

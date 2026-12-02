@@ -1,6 +1,8 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "NPC/GuestCharacter.h"
+#include "NavigationSystem.h"
+#include "Engine/StaticMeshActor.h"
 #include "Game/ShopGrowth.h"
 #include "Game/TutorialTaskManager.h"
 #include "EngineUtils.h"
@@ -25,6 +27,9 @@
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Components/StaticMeshComponent.h"
+#include "Sound/SoundBase.h"
+#include "Materials/MaterialInterface.h"
 
 AGuestCharacter::AGuestCharacter()
 {
@@ -36,6 +41,23 @@ AGuestCharacter::AGuestCharacter()
 	if (HappySystem.Succeeded())
 	{
 		HappyEffectSystem = HappySystem.Object;
+	}
+
+	static ConstructorHelpers::FObjectFinder<USoundBase> Bell(TEXT("/Game/_Demo/GuestReception/S_GuestDoorBell.S_GuestDoorBell"));
+	EntranceBell = Bell.Object;
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> PageMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> MenuPaper(TEXT("/Game/_Demo/GuestReception/M_GuestMenuPaper.M_GuestMenuPaper"));
+	for (const TCHAR* Name : {TEXT("MenuLeftPage"), TEXT("MenuRightPage")})
+	{
+		auto* Page = CreateDefaultSubobject<UStaticMeshComponent>(Name);
+		Page->SetupAttachment(RootComponent);
+		Page->SetStaticMesh(PageMesh.Object);
+		Page->SetMaterial(0, MenuPaper.Object);
+		Page->SetRelativeScale3D(FVector(0.019, 0.21, 0.30));
+		Page->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Page->SetCanEverAffectNavigation(false);
+		Page->SetVisibility(false);
+		MenuPages.Add(Page);
 	}
 
 	HappyNiagaraComponent = CreateDefaultSubobject<UNiagaraComponent>(TEXT("HappyNiagaraComponent"));
@@ -133,6 +155,7 @@ void AGuestCharacter::ReleaseSeatIfOccupied()
 
 void AGuestCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	RestorePulledChair();
 	// 无论客人因何种原因被销毁（正常离场 / 关卡卸载 / 管理器清空 / 超时销毁等），
 	// 都在此兜底释放占用的座位，避免座位残留“占用”状态导致后续客人无法入座。
 	ReleaseSeatIfOccupied();
@@ -150,7 +173,15 @@ void AGuestCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void AGuestCharacter::SetGuestState(EGuestState NewState)
 {
-	const EGuestState OldState = GuestState;
+	if (GuestState == EGuestState::PullingChair) RestorePulledChair();
+	if (GuestState == EGuestState::ReadingMenu && NewState != GuestState)
+		for (UStaticMeshComponent* Page : MenuPages) Page->SetVisibility(false);
+	if (GuestState == EGuestState::FollowingHost && NewState != GuestState)
+	{
+		if (GetMesh()) GetMesh()->SetRelativeRotation(GreetingMeshRotation);
+		Host.Reset();
+	}
+	StateTime = 0.f;
 	GuestState = NewState;
 
 	// 已经开始销毁的 Actor 不再向蓝图派发事件：此时蓝图侧持有的引用（UI / 特效 / 其它 Actor）
@@ -201,36 +232,7 @@ AChairSeat* AGuestCharacter::FindRandomFreeSeat() const
 
 void AGuestCharacter::StartWalkingToSeat()
 {
-	// 若未指定座位，则随机找一个未被占用的座位
-	if (!SeatActor)
-	{
-		SeatActor = FindRandomFreeSeat();
-	}
-
-	// 仍然没有可用座位（场景无座位或全被占用）→ 进入排队等待
-	if (!SeatActor)
-	{
-		if (bShowDebugInfo && GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 4.0f, FColor::Cyan,
-				FString::Printf(TEXT("[Guest] %s 找不到空闲座位，进入排队等待"), *GetName()));
-		}
-		JoinQueue();
-		return;
-	}
-
-	// 先标记占用，避免多个客人同时选中同一座位
-	if (!SeatActor->Occupy(this))
-	{
-		// 占用失败（竞态中被占用），重新随机找一个
-		SeatActor = FindRandomFreeSeat();
-		if (!SeatActor || !SeatActor->Occupy(this))
-		{
-			JoinQueue();
-			return;
-		}
-	}
-
+	if (!IsValid(SeatActor) || SeatActor->Occupant != this) return;
 	SetGuestState(EGuestState::WalkingIn);
 
 	// 入座超时兜底：若长时间走不到座位（被桌子/碰撞挡住、导航投影达不到），
@@ -361,10 +363,20 @@ void AGuestCharacter::OnQueueTimeout()
 
 void AGuestCharacter::SitDown()
 {
-	if (!SeatActor)
+	if (!IsValid(SeatActor) || SeatActor->Occupant != this) return;
+	if (GuestState == EGuestState::WalkingIn)
 	{
+		if (IsValid(SeatActor->SeatMesh) && SeatActor->SeatMesh->Mobility == EComponentMobility::Movable)
+		{
+			PulledChair = SeatActor->SeatMesh;
+			ChairRestLocation = PulledChair->GetRelativeLocation();
+		}
+		SetGuestState(EGuestState::PullingChair);
+		SetActorTickEnabled(true);
+		GetWorldTimerManager().SetTimer(GuestTimerHandle, this, &AGuestCharacter::SitDown, 0.62f);
 		return;
 	}
+	if (GuestState != EGuestState::PullingChair) return;
 
 	// 空碟玩法：以 GameInstance 的总开关为准（客人落座时读取一次，运行时改开关会同步到在场客人）
 	if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
@@ -398,30 +410,13 @@ void AGuestCharacter::SitDown()
 	// 接单方式：
 	// - 自动接单：坐下即向订单系统点单（订单出现时机 = 客人点餐），状态直接进入 WaitingFood
 	// - 需要玩家接单：坐下后进入 WaitingOrder（等待玩家按 E 接单），玩家接单成功后才转入 WaitingFood 并出现订单
-	if (OrderAcceptMode == EGuestOrderAcceptMode::AutoAccept)
-	{
-		SetGuestState(EGuestState::WaitingFood);
+	SetGuestState(EGuestState::ReadingMenu);
+	SetActorTickEnabled(true);
+	ReadingDuration = FMath::FRandRange(5.f, 8.f);
+	for (UStaticMeshComponent* Page : MenuPages) Page->SetVisibility(true);
+	SetMenuOpening(0.f);
+	GetWorldTimerManager().SetTimer(GuestTimerHandle, this, &AGuestCharacter::FinishReadingMenu, ReadingDuration);
 
-		// 若没有订单系统（未初始化 / 未启动），退化为“自己等一会儿就走”，避免客人卡死在座位上
-		const bool bOrdered = PlaceOrder();
-		if (bShowDebugInfo && GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 3.0f, bOrdered ? FColor::Green : FColor::Red,
-				FString::Printf(TEXT("[Guest] %s 坐下 → 自动接单：%s"), *GetName(),
-					bOrdered ? TEXT("已下单") : TEXT("下单失败（见下方橙色原因）")));
-		}
-
-		if (!bOrdered)
-		{
-			StartWaitFoodTimeout();
-		}
-	}
-	else
-	{
-		// 等待玩家接单：进入 WaitingOrder（头上提示“请按E点单”），长时间无人接单则兜底离场
-		SetGuestState(EGuestState::WaitingOrder);
-		StartWaitFoodTimeout();
-	}
 }
 
 void AGuestCharacter::SetSeatedPinned(bool bPinned)
@@ -484,6 +479,7 @@ void AGuestCharacter::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	UpdatePanicVisuals(DeltaSeconds);
+	UpdateReception(DeltaSeconds);
 
 	if (!bSeatedPinned)
 	{
@@ -553,6 +549,7 @@ void AGuestCharacter::StartWaitFoodTimeout()
 
 bool AGuestCharacter::PlaceOrder()
 {
+	if (!bTakingTableOrder || GuestState != EGuestState::WaitingOrder || CurrentOrder) return false;
 	// 失败原因统一打印（屏幕 + Output Log），便于定位点单失败。
 	// 注意：这里不受 bShowDebugInfo 控制——失败属于错误信息，默认就要能被看到。
 	auto LogFail = [this](const TCHAR* Reason)
@@ -648,6 +645,15 @@ bool AGuestCharacter::CanAcceptOrderByPlayer() const
 	return OS && OS->CanAcceptNewOrder();
 }
 
+bool AGuestCharacter::TakeOrderAtTable(AShootCharacter* Player)
+{
+	if (!IsValid(Player) || !Player->IsPlayerControlled() || !IsValid(SeatActor)
+		|| SeatActor->Occupant != this || !SeatActor->InteractionSphere->IsOverlappingActor(Player)
+		|| !CanAcceptOrderByPlayer() || bTakingTableOrder) return false;
+	TGuardValue<bool> TakingOrder(bTakingTableOrder, true);
+	return AcceptOrderByPlayer();
+}
+
 bool AGuestCharacter::AcceptOrderByPlayer()
 {
 	if (!CanAcceptOrderByPlayer())
@@ -670,10 +676,15 @@ bool AGuestCharacter::AcceptOrderByPlayer()
 	return true;
 }
 
-void AGuestCharacter::OnOrderServed()
+void AGuestCharacter::OnOrderServed(int32 OrderPrice)
 {
 	// 订单被完成（上菜成功）：清掉订单引用并开始进食
 	CurrentOrder = nullptr;
+
+	// 按结算价分级庆祝：贵菜的特效更大更久（有上限，避免刷屏）
+	PendingHappyEffectScale = (OrderPrice > 0 && HappyEffectPriceRef > 0.f)
+		? FMath::Clamp(static_cast<float>(OrderPrice) / HappyEffectPriceRef, 0.85f, HappyEffectMaxPriceScale)
+		: 1.f;
 
 	// 特殊客人：在 EconomySystem 完成订单的基础声誉之上，额外提升声誉
 	if (GuestType == EGuestType::Special && SpecialReputationBonus > 0)
@@ -696,6 +707,34 @@ void AGuestCharacter::OnOrderServed()
 	}
 
 	StartEating();
+}
+
+void AGuestCharacter::QueueSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime)
+{
+	PendingSettlementGain = Gain;
+	PendingSettlementTip = Tip;
+	PendingSettlementStreak = Streak;
+	bPendingSettlementOnTime = bOnTime;
+	bHasPendingSettlement = true;
+}
+
+void AGuestCharacter::PlayPendingSettlementFeedback()
+{
+	if (!bHasPendingSettlement)
+	{
+		return;
+	}
+	bHasPendingSettlement = false;
+
+	if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
+	{
+		if (GI->curLevelBP)
+		{
+			GI->curLevelBP->PlayOrderSettlementFeedback(
+				PendingSettlementGain, PendingSettlementTip, PendingSettlementStreak,
+				bPendingSettlementOnTime, GetActorLocation() + FVector(0.f, 0.f, 120.f));
+		}
+	}
 }
 
 void AGuestCharacter::OnOrderFailed()
@@ -735,42 +774,21 @@ void AGuestCharacter::StartEating()
 	BP_OnGuestHappy();
 	if (HappyEffectSystem && HappyNiagaraComponent && IsValid(SeatActor))
 	{
-		const float EffectWidth = FMath::Clamp(HappyEffectWidth, 20.f, 240.f);
+		const float PriceScale = FMath::Clamp(PendingHappyEffectScale, 0.85f, HappyEffectMaxPriceScale);
+		const float EffectWidth = FMath::Clamp(HappyEffectWidth * PriceScale, 20.f, 340.f);
 		const float TableOffset = FMath::Max(HappyEffectTableOffset, EffectWidth * 0.5f + 20.f);
 		HappyNiagaraComponent->SetAsset(HappyEffectSystem);
 		HappyNiagaraComponent->SetVariableFloat(TEXT("User.EffectWidth"), EffectWidth);
-		HappyNiagaraComponent->SetVariableFloat(TEXT("User.Duration"), FMath::Clamp(HappyEffectDuration, 0.5f, 5.f));
+		HappyNiagaraComponent->SetVariableFloat(TEXT("User.Duration"),
+			FMath::Clamp(HappyEffectDuration * FMath::Clamp(PriceScale, 0.85f, 1.4f), 0.5f, 7.f));
 		HappyNiagaraComponent->SetWorldLocation(SeatActor->GetPlateSocketTransform().GetLocation()
 			+ FVector(0.f, 0.f, TableOffset));
 		HappyNiagaraComponent->Activate(true);
 	}
 
 	// 进食结束后：方案B 把桌上菜品转为空碟占据座位，再离座
-	// CreateWeakLambda：Actor 已销毁（打烊清场）时回调不执行，避免 FinishEating 访问悬垂 this
-	if (UWorld* World = GetWorld())
-	{
-		World->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
-		{
-			if (!IsValid(this) || IsActorBeingDestroyed())
-			{
-				return;
-			}
-			UWorld* W = GetWorld();
-			if (!W)
-			{
-				return;
-			}
-			FTimerDelegate EatDelegate = FTimerDelegate::CreateWeakLambda(this, [this]()
-			{
-				if (!IsValid(this) || IsActorBeingDestroyed())
-				{
-					return;
-				}
-				FinishEating();
-			});
-			W->GetTimerManager().SetTimer(GuestTimerHandle, EatDelegate, EatDuration, false);
-		}));
-	}
+	GetWorldTimerManager().SetTimer(GuestTimerHandle, this, &AGuestCharacter::FinishEating,
+		FMath::Max(8.f, EatDuration));
 }
 
 bool AGuestCharacter::CanPlayerServeDish() const
@@ -863,11 +881,12 @@ bool AGuestCharacter::TryServeDish(AShootCharacter* Player, AItemActor* Dish)
 
 void AGuestCharacter::FinishEating()
 {
+	if (GuestState != EGuestState::Eating) return;
 	// 两种玩法在此分叉：
 	//   - 留空碟（bUseDirtyPlateFlow）：把桌上的成品变成空碟留在挂点；客人离座但座位不释放，
 	//     直到玩家按 E 收走空碟（PickUpByPlayer → ChairSeat::ClearDirtyPlate）才真正释放。
 	//   - 不留空碟（关）：桌面直接清空（销毁成品），客人离座并立即释放座位，没有收碟环节。
-	const bool bUseDirty = bUseDirtyPlateFlow && SeatActor && PlateOnTable && PlateOnTable->IsValidLowLevel();
+	const bool bUseDirty = (bUseDirtyPlateFlow || HasUnpaidBill()) && SeatActor && PlateOnTable && PlateOnTable->IsValidLowLevel();
 	if (bUseDirty)
 	{
 		SeatActor->SetDirtyPlate(PlateOnTable);
@@ -879,7 +898,99 @@ void AGuestCharacter::FinishEating()
 	}
 
 	PlateOnTable = nullptr;
+
+	if (!HasUnpaidBill())
+	{
+		PlayPendingSettlementFeedback();
+		StartLeaving();
+		return;
+	}
+
+	SetSeatedPinned(false);
+	ReleaseSeatIfOccupied();
+	bIsEating = false;
+	bIsSitting = false;
+	CheckoutArrivalTime = GetWorld()->GetTimeSeconds();
+	SetGuestState(EGuestState::WalkingToCashier);
+	UpdateCheckoutQueue();
+	GetWorldTimerManager().SetTimer(GuestTimerHandle, this, &AGuestCharacter::UpdateCheckoutQueue, 0.4f, true);
+}
+
+bool AGuestCharacter::OpenTableBill(const UOrderHandle* Order, int32 Streak)
+{
+	if (TableBill) return true;
+	double BestDistance = TNumericLimits<double>::Max();
+	for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+	{
+		const UStaticMesh* RegisterMesh = It->GetStaticMeshComponent()->GetStaticMesh();
+		if (!RegisterMesh || RegisterMesh->GetFName() != TEXT("SM_CashRegister")) continue;
+		const double Distance = FVector::DistSquared(It->GetActorLocation(), GetActorLocation());
+		if (Distance < BestDistance)
+		{
+			BestDistance = Distance;
+			CashRegister = *It;
+		}
+	}
+	if (!CashRegister.IsValid()) return false;
+	TableBill = Order;
+	BillStreak = Streak;
+	return true;
+}
+
+void AGuestCharacter::UpdateCheckoutQueue()
+{
+	AActor* Register = CashRegister.Get();
+	auto* AI = Cast<AGuestAIController>(GetController());
+	if (!TableBill || !Register || !AI) return;
+	int32 Ahead = 0;
+	for (TActorIterator<AGuestCharacter> It(GetWorld()); It; ++It)
+	{
+		if (It->CashRegister != CashRegister || !It->HasUnpaidBill()
+			|| (It->GuestState != EGuestState::WalkingToCashier && It->GuestState != EGuestState::WaitingToPay)) continue;
+		if (It->CheckoutArrivalTime < CheckoutArrivalTime ||
+			(It->CheckoutArrivalTime == CheckoutArrivalTime && It->GetUniqueID() < GetUniqueID())) ++Ahead;
+	}
+
+	FVector Target = Register->GetActorLocation() + Register->GetActorRightVector() * (120.f + Ahead * 165.f);
+	FNavLocation Projected;
+	if (auto* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
+		Nav && Nav->ProjectPointToNavigation(Target, Projected, FVector(95, 95, 220)))
+		Target = Projected.Location;
+
+	if (FVector::Dist2D(GetActorLocation(), Target) > 40.f)
+	{
+		// A departing customer opens one position in the queue at a time.
+		AI->MoveToLocation(Target, 12.f, false, true, true);
+		return;
+	}
+	AI->StopMovement();
+	SetActorRotation(FRotator(0.f, (Register->GetActorLocation() - GetActorLocation()).Rotation().Yaw, 0.f));
+	if (Ahead == 0 && GuestState != EGuestState::WaitingToPay)
+	{
+		SetGuestState(EGuestState::WaitingToPay);
+
+	}
+}
+
+AActor* AGuestCharacter::GetCashierForPlayer(const AShootCharacter* Player) const
+{
+	AActor* Register = CashRegister.Get();
+	if (GuestState != EGuestState::WaitingToPay || !HasUnpaidBill() || !Register || !Player || !Player->IsPlayerControlled())
+		return nullptr;
+	return FVector::DistSquared(Player->GetActorLocation(), Register->GetActorLocation()) <= FMath::Square(190.f)
+		? Register : nullptr;
+}
+
+bool AGuestCharacter::CollectTableBill(AShootCharacter* Player)
+{
+	auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
+	if (!GetCashierForPlayer(Player) || !GI || !IsValid(GI->curLevelBP)) return false;
+	const UOrderHandle* Bill = TableBill;
+	TableBill = nullptr;
+	GI->curLevelBP->SettleTableOrder(Bill, Bill->OrderData, BillStreak);
+	PlayPendingSettlementFeedback();
 	StartLeaving();
+	return true;
 }
 
 void AGuestCharacter::GiveUpAndLeave()
@@ -942,7 +1053,7 @@ void AGuestCharacter::StopPanic()
 
 	if (!bSeatedPinned)
 	{
-		SetActorTickEnabled(false);
+		SetActorTickEnabled(GuestState == EGuestState::AwaitingHost || GuestState == EGuestState::FollowingHost || GuestState == EGuestState::ReadingMenu || GuestState == EGuestState::PullingChair);
 	}
 }
 
@@ -1021,6 +1132,10 @@ bool AGuestCharacter::CanSlip() const
 
 void AGuestCharacter::StartLeaving()
 {
+	if (HasUnpaidBill()) return;
+	// 被吓走 / 超时等提前离场（没吃完）时，本单的结算反馈不再补播，避免“跑掉的客人还掉金币”
+	bHasPendingSettlement = false;
+
 	// 离座：先解除“钉住座位”（恢复行走与避让，否则后面的离场寻路会因为 MOVE_None 走不动）
 	SetSeatedPinned(false);
 
