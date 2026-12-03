@@ -199,6 +199,7 @@ public:
 	/** 待播放的结算反馈（上菜时记录，吃完离场时播放） */
 	int32 PendingSettlementGain = 0;
 	int32 PendingSettlementTip = 0;
+	int32 PendingSettlementWindowBonus = 0;
 	int32 PendingSettlementStreak = 0;
 	bool bPendingSettlementOnTime = false;
 	bool bHasPendingSettlement = false;
@@ -222,6 +223,23 @@ public:
 
 	/** 由 AI 控制器在 Possess 后调用：开始走向座位 */
 	void AwaitReception();
+
+	UPROPERTY(EditDefaultsOnly, Category="Shoot|Guest|Reception", meta=(ClampMin="0", ClampMax="1"))
+	float WindowRequestChance = 0.2f;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Shoot|Guest|Reception")
+	bool bWantsWindowSeat = false;
+
+	/** Normal service pays the standard tip. A fulfilled request increases it. */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Shoot|Guest|Reception")
+	float Satisfaction = 1.f;
+
+	/** 是否把“想坐窗边”的客人安排到了窗边座位：结算时发放独立的窗边满意奖励（不依赖是否准时） */
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Shoot|Guest|Reception")
+	bool bWindowRequestFulfilled = false;
+
+	/** 窗边偏好是否满足（已安排到窗边座位） */
+	bool IsWindowRequestFulfilled() const { return bWindowRequestFulfilled; }
 	bool CanGreet(const AShootCharacter* Player) const;
 	UFUNCTION(BlueprintCallable, Category="Shoot|Guest|Reception")
 	bool Greet(AShootCharacter* Player);
@@ -287,7 +305,7 @@ public:
 
 	/** 关卡在上菜结算时记下本单收益：客人吃完起身离场时再播放飘字 / 金币等即时反馈
 	 *  （金钱与声誉仍在上菜时入账，这里只推迟表现时机）。 */
-	void QueueSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime);
+	void QueueSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, int32 WindowBonus = 0);
 
 	/** 订单超时失败时的回调：离场（由订单系统调用） */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Guest|Order")
@@ -334,9 +352,20 @@ protected:
 	TObjectPtr<const UOrderHandle> TableBill;
 	TWeakObjectPtr<AActor> CashRegister;
 	double CheckoutArrivalTime = 0.0;
+	/** 上次为收银台寻路的目标点：避免每 0.4s 重复 MoveToLocation 打断当前路径导致永远走不到 */
+	FVector CheckoutMoveTarget = FVector::ZeroVector;
 	int32 BillStreak = 0;
 	void UpdateCheckoutQueue();
 	void UpdateReception(float DeltaSeconds);
+	void RequestSeatOnArrival();
+	UPROPERTY()
+	TObjectPtr<class USeatingLabelComponent> SeatSpeech;
+	FTimerHandle SeatReplyTimer;
+	void HideSeatSpeech();
+	UPROPERTY()
+	TObjectPtr<class UAnimSequence> ReadyGesture;
+	UPROPERTY(EditDefaultsOnly, Category="Shoot|Guest|Anim")
+	TObjectPtr<UAnimSequence> EatingAnimation;
 	void FinishReadingMenu();
 	bool bTakingTableOrder = false;
 	void SetMenuOpening(float Fraction);

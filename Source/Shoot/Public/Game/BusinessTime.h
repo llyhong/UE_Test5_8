@@ -169,6 +169,9 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Time")
 	float GetCurrentHour() const { return DayStartHour + DayProgress * (DayEndHour - DayStartHour); }
 
+	/** 首日试营业的营业钟停在开门时刻，来客仍按营业中的游戏时间走排程。 */
+	float GetArrivalScheduleHour() const;
+
 	// ========== 营业视觉（不改变经营时钟或游戏日长度） ==========
 	/** 营业及打烊收尾期间冻结天气对光照的过渡（避免雨雾光照闪跳）；时间与太阳始终跟随经营时钟。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Time|Lighting")
@@ -198,6 +201,7 @@ public:
 	/** 是否已营业（自动或手动开门且尚未打烊） */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Time|Business")
 	bool IsBusinessOpen() const { return bIsBusinessOpen; }
+	bool IsFrozenPreparation() const { return bPauseBeforeOpening && !bAutoOpenBusiness && !bIsBusinessOpen && !bBusinessClosedForDay; }
 
 	/** 显式开门清除当日自动开门抑制；成功返回 true（已营业也返回 true），时段外返回 false。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Time|Business")
@@ -296,7 +300,8 @@ private:
 	bool bWaitingForCheckout = false;
 	/** 提前结束当天的请求已受理，但要等收完钱才真正关店结算 */
 	bool bFinishDayPending = false;
-	bool HasUnpaidTableBills() const;
+	/** 是否还有已接待但未处理完的客人：等餐 / 进食 / 等结账（这三类都存在才允许真正打烊） */
+	bool HasUnfinishedGuests() const;
 	void FinishDayAfterCheckout();
 	/** 到点/提前关门但还有客人没结账：保持营业状态，冻结时钟等收款 */
 	void EnterCheckoutHold();
@@ -309,6 +314,7 @@ private:
 
 	double Accum = 0.0;
 	bool bPausedState = false;
+	double OpenServiceSeconds = 0.0;
 	bool bBusinessClosedForDay = false;
 	/** 当日营业已到打烊点：暂停时钟，直到玩家点“进入下一天” */
 	bool bEndOfDayReached = false;

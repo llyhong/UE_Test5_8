@@ -388,6 +388,13 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Animal|Egg")
 	int32 MaxNearbyEggs = 2;
 
+	/** Approach from any direction to startle a laying hen (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shoot|Animal|Egg", meta=(ClampMin="0"))
+	float StartleRadius = 150.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shoot|Animal|Egg", meta=(ClampMin="0"))
+	float StartleEggCooldown = 25.f;
+
 	/** 统计"周围蛋数"的半径(cm) */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Animal|Egg", meta = (ClampMin = "0.0"))
 	float NearbyEggCheckRadius = 600.f;
@@ -455,6 +462,11 @@ protected:
 	// 下蛋循环
 	bool UpdateEggLaying(float DeltaTime);
 	float NestApproachTime = 0.f;
+	bool UpdateHenStartle(float DeltaTime);
+	bool bStartleArmed = true;
+	float StartleRunRemaining = 0.f;
+	double NextStartleEggTime = 0.;
+	FVector StartleGoal = FVector::ZeroVector;
 	float NestPoseTime = 0.f;
 	FVector NestMeshStart = FVector::ZeroVector;
 	AActor* LayEggOnGround();

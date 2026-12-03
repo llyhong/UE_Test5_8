@@ -33,7 +33,7 @@ public:
 	void SetTargetHud(UHUDWidget* InHud);
 
 	/** 播放一次订单结算反馈。WorldLocation 为菜品/桌面位置；bHasWorldLocation=false 时飘字落在屏幕中上部 */
-	void PlaySettlement(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, const FVector& WorldLocation, bool bHasWorldLocation);
+	void PlaySettlement(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, const FVector& WorldLocation, bool bHasWorldLocation, int32 WindowBonus = 0);
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;

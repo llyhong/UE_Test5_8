@@ -27,7 +27,7 @@ enum class EChairTipsState : uint8
 UENUM(BlueprintType)
 enum class EChairSeatTipsMode : uint8
 {
-	/** 等待点单时显示点单图标；接单后改显示所点菜品的图标，上菜后隐藏 */
+	/** 举手时显示点单图标，接单后显示菜品图标，上菜后隐藏 */
 	OrderOnly	UMETA(DisplayName = "点单 / 等餐时显示"),
 	/** 只要有人（客人 / 空碟 / 菜单）就显示 */
 	Always		UMETA(DisplayName = "有人时常显"),

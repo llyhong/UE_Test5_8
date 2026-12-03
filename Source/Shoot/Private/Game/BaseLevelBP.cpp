@@ -41,6 +41,8 @@ ABaseLevelBP::ABaseLevelBP()
 {
  	// Set this actor to call Tick() every frame.  You can turn this off to improve performance if you don't need it.
 	PrimaryActorTick.bCanEverTick = true;
+	static ConstructorHelpers::FObjectFinderOptional<UDataTable> Tips(TEXT("/Game/_Demo/Data/Tutorial/DT_KitchenTips.DT_KitchenTips"));
+	KitchenTipTable = Tips.Get();
 
 	// HUD 类回退默认值：若关卡实例未显式配置 HUDWidgetClass，则使用项目内置的 WBP_HUD，
 	// 避免“启动后 HUD 不显示”。关卡蓝图中若显式指定了其它 HUD 类，会覆盖此默认值。
@@ -417,6 +419,12 @@ void ABaseLevelBP::RefreshClock()
 			const bool bShowPlateSupply = PlateSystem && !PlateSystem->IsInfinitePlates() && TS->IsBusinessOpen();
 			HUDWidget->SetKitchenPlateHint(bShowPlateSupply ? PlateSystem->GetAvailablePlates() : INDEX_NONE,
 				PlateSystem ? PlateSystem->TotalCount : 0);
+			if (ShopGrowth::IsKitchen(this))
+			{
+				const APlayerController* PC = HUDWidget->GetOwningPlayer();
+				const bool bPlaying = PC && !PC->bShowMouseCursor && (!GI->bEnableCharacterSelect || GI->bRoleSelectedThisSession);
+				HUDWidget->RefreshKitchenTip(KitchenTipTable, *TS, bPlaying, bShowPlateSupply ? PlateSystem->GetAvailablePlates() : INDEX_NONE);
+			}
 		}
 	}
 }
@@ -1121,6 +1129,7 @@ void ABaseLevelBP::SettleTableOrder(const UOrderHandle* Handle, const FOrderData
 
 		int32 Gain = Price;
 		int32 Tip = 0;
+		int32 WindowBonus = 0;
 		if (GI->economySystem)
 		{
 			const int32 SalesBefore = GI->businessSimulation ? GI->businessSimulation->TodaySales : 0;
@@ -1130,27 +1139,43 @@ void ABaseLevelBP::SettleTableOrder(const UOrderHandle* Handle, const FOrderData
 			// 准时完成给小费：单独入账，让“手快”直接变成可见收益
 			if (bOnTime && TipRateOnTime > 0.f && Price > 0)
 			{
-				Tip = FMath::RoundToInt(Price * FMath::Clamp(TipRateOnTime, 0.f, 1.f));
+				const float Satisfaction = IsValid(Handle->Guest) ? Handle->Guest->Satisfaction : 1.f;
+				const float BaseTip = Price * FMath::Clamp(TipRateOnTime, 0.f, 1.f);
+				Tip = FMath::RoundToInt(BaseTip * Satisfaction);
+				if (Satisfaction > 1.f)
+				{
+					// Even a low-price meal should show the guest's thanks after rounding.
+					Tip = FMath::Max(Tip, FMath::RoundToInt(BaseTip) + 1);
+				}
 				if (Tip > 0)
 				{
 					GI->economySystem->AddMoney(Tip, EMoneySource::Tip);
 				}
 			}
+
+			// 窗边满意奖励：独立于“准时”，只要把想坐窗边的客人安排到窗边座位就发放。
+			// 单独入账并单独飘字，玩家能明确看到“安排窗边 = 多赚钱”，安排与否不再无所谓。
+			if (Handle && Handle->Guest && Handle->Guest->IsWindowRequestFulfilled()
+				&& WindowSeatBonusRate > 0.f && Price > 0)
+			{
+				WindowBonus = FMath::Max(1, FMath::RoundToInt(Price * FMath::Clamp(WindowSeatBonusRate, 0.f, 1.f)));
+				GI->economySystem->AddMoney(WindowBonus, EMoneySource::Tip);
+			}
 		}
 		if (Handle && Handle->Guest)
 		{
-			Handle->Guest->QueueSettlementFeedback(Gain, Tip, Streak, bOnTime);
+			Handle->Guest->QueueSettlementFeedback(Gain, Tip, Streak, bOnTime, WindowBonus);
 		}
 	}
 }
 
-void ABaseLevelBP::PlayOrderSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, const FVector& WorldLocation)
+void ABaseLevelBP::PlayOrderSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, const FVector& WorldLocation, int32 WindowBonus)
 {
 	for (UOrderFeedbackWidget* Feedback : OrderFeedbackWidgets)
 	{
 		if (Feedback && Feedback->IsInViewport())
 		{
-			Feedback->PlaySettlement(Gain, Tip, Streak, bOnTime, WorldLocation, true);
+			Feedback->PlaySettlement(Gain, Tip, Streak, bOnTime, WorldLocation, true, WindowBonus);
 		}
 	}
 

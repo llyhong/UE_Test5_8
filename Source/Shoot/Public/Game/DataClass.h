@@ -123,7 +123,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Data|Menu")
 	int32 FixedTutorialThroughDay = 1;
 
-	/** 首日按完成单数结束试营业；0 保留按时间营业。 */
+	/** 首日教学的练习单数，营业结束时间由营业钟决定。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Data|Tutorial", meta = (ClampMin = "0"))
 	int32 FirstDayServiceTarget = 0;
 };

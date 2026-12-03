@@ -1,4 +1,5 @@
 #include "NPC/GuestCharacter.h"
+#include "UI/SeatingLabelComponent.h"
 #include "NPC/ChairSeat.h"
 #include "NPC/GuestAIController.h"
 #include "Machine/GateCounter.h"
@@ -62,6 +63,18 @@ bool AGuestCharacter::Follows(const AShootCharacter* Player) const
 	return Player && GuestState == EGuestState::FollowingHost && Host.Get() == Player;
 }
 
+void AGuestCharacter::RequestSeatOnArrival()
+{
+	if (FMath::FRand() >= WindowRequestChance) return;
+	for (TActorIterator<AChairSeat> Seat(GetWorld()); Seat; ++Seat)
+	{
+		if (!Seat->IsWindowSeat() || !Seat->CanOccupy()) continue;
+		bWantsWindowSeat = true;
+		SeatSpeech->SetLabel(NSLOCTEXT("GuestSeating", "Request", "今天还想坐窗边。"), true);
+		return;
+	}
+}
+
 bool AGuestCharacter::CanGreet(const AShootCharacter* Player) const
 {
 	return IsValid(Player) && GuestState == EGuestState::AwaitingHost && bArrivedAtDoor
@@ -86,6 +99,21 @@ bool AGuestCharacter::OfferSeat(AShootCharacter* Player, AChairSeat* Seat)
 	if (!Follows(Player) || !IsValid(Seat) || !Seat->InteractionSphere->IsOverlappingActor(Player)
 		|| !Seat->CanOccupy() || !Seat->Occupy(this)) return false;
 	SeatActor = Seat;
+	if (bWantsWindowSeat && Seat->IsWindowSeat())
+	{
+		// 满足窗边偏好：打上标记，结算时发放一笔独立于准时的“窗边满意”奖励，
+		// 让玩家真切感到“安排到窗边”比随便找个位子更值。
+		bWindowRequestFulfilled = true;
+		Satisfaction = 1.25f;
+		SeatSpeech->SetLabel(NSLOCTEXT("GuestSeating", "Thanks", "就是这儿！窗边的风景真好，待会儿多给些小费～"), true);
+		GetWorldTimerManager().SetTimer(SeatReplyTimer, this, &AGuestCharacter::HideSeatSpeech, 3.5f);
+		if (GEngine)
+		{
+			GEngine->AddOnScreenDebugMessage(-1, 4.f, FColor::Cyan,
+				TEXT("[接待] 窗边偏好满足 · 本单结算将额外给一笔“窗边满意”小费"));
+		}
+	}
+	else HideSeatSpeech();
 	StartWalkingToSeat();
 	return true;
 }
@@ -94,6 +122,12 @@ void AGuestCharacter::RestorePulledChair()
 {
 	if (auto* ChairMesh = PulledChair.Get()) ChairMesh->SetRelativeLocation(ChairRestLocation);
 	PulledChair.Reset();
+}
+
+void AGuestCharacter::HideSeatSpeech()
+{
+	GetWorldTimerManager().ClearTimer(SeatReplyTimer);
+	SeatSpeech->ClearLabel();
 }
 
 void AGuestCharacter::UpdateReception(float DeltaSeconds)
@@ -125,6 +159,7 @@ void AGuestCharacter::UpdateReception(float DeltaSeconds)
 			{
 				bArrivedAtDoor = true;
 				AI->StopMovement();
+				if (!bRangBell) RequestSeatOnArrival();
 				if (!bRangBell && EntranceBell) UGameplayStatics::PlaySound2D(this, EntranceBell, 0.65f);
 				bRangBell = true;
 			}

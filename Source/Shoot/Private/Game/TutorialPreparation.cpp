@@ -38,7 +38,8 @@ bool ATutorialTaskManager::CanAdmitDayTwoGuest(int32 UnservedGuests) const
 		return Task.Row.TaskType == ETutorialTaskType::ServeGuests;
 	});
 	const int32 Served = GetServedToday();
-	if (!Service || Served + UnservedGuests >= Service->Row.TargetCount || UnservedGuests >= 2) return false;
+	if (!Service || Served >= Service->Row.TargetCount) return true;
+	if (UnservedGuests >= 2) return false;
 	if (Served > 0 || UnservedGuests == 0) return true;
 
 	return ActiveTasks.ContainsByPredicate([](const FActiveTask& Task)

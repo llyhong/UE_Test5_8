@@ -102,7 +102,6 @@ void AOrderSystem::Tick(float DeltaTime)
 		{
 			UTimeSystem* Time = GI->businessSimulation->TimeSystem;
 			const int32 Target = GetFirstDayServiceTarget();
-			Time->SetGoalDrivenBusiness(Target > 0);
 			// 结算卡前退出后读档：赛季已结算，但经营日期尚未确认换日，直接续到第二天，避免重复收支。
 			if (IsStarted && Target > 0 && GetFirstDayOrdersServed() >= Target
 				&& !Time->IsEndOfDayReached() && GI->curSaveGameData && GI->curSaveGameData->SeasonDay > 1)
@@ -112,9 +111,6 @@ void AOrderSystem::Tick(float DeltaTime)
 				Time->SetGoalDrivenBusiness(false);
 				GI->businessSimulation->Save();
 			}
-			// 上菜调用栈结束后再日结，避免清场修改正在完成的订单或吞掉品质奖励。
-			else if (IsStarted && Target > 0 && GetFirstDayOrdersServed() >= Target && Time->IsBusinessOpen())
-				Time->FinishBusinessDayEarly();
 		}
 	}
 	if (IsStarted)
@@ -1063,9 +1059,7 @@ bool AOrderSystem::TryBuildWildOrder(FOrderData& OutOrder, const TSet<int32>& Su
 bool AOrderSystem::CanAcceptNewOrder() const
 {
 	const int32 MaxOrders = orderCfg ? FMath::Max(1, orderCfg->MaxWaitOrderNum) : 4;
-	const int32 Target = GetFirstDayServiceTarget();
-	return IsStarted && waitList.Num() < MaxOrders
-		&& (Target <= 0 || GetFirstDayOrdersServed() + waitList.Num() < Target);
+	return IsStarted && waitList.Num() < MaxOrders;
 }
 
 int32 AOrderSystem::GetFirstDayServiceTarget() const
@@ -1090,7 +1084,23 @@ int32 AOrderSystem::GetRemainingFirstDayEggOrders() const
 	}
 
 	const FOrderData* Sequence = orderCfg->DayFoodSequences.Find(1);
-	return Sequence && Sequence->FoodIDs.Num() == 1 && Sequence->FoodIDs[0] == 1001 ? Remaining : 0;
+	if (!Sequence || Sequence->FoodIDs.IsEmpty()) return 0;
+	int32 PendingEggs = 0;
+	int32 PendingOrders = 0;
+	for (const UOrderHandle* Order : waitList)
+	{
+		if (Order)
+		{
+			++PendingOrders;
+			PendingEggs += Order->OrderData.FoodIDs.Contains(1001) ? 1 : 0;
+		}
+	}
+	const int32 Next = TutorialSeqDay == 1 ? TutorialSeqCursor : 0;
+	for (int32 Offset = 0; Offset < Remaining - PendingOrders; ++Offset)
+	{
+		if (Sequence->FoodIDs[(Next + Offset) % Sequence->FoodIDs.Num()] == 1001) ++PendingEggs;
+	}
+	return PendingEggs;
 }
 
 void AOrderSystem::RecordFirstDayOrderServed()
@@ -1179,8 +1189,8 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 						if (const FTutorialDaySave* Saved = GI->curSaveGameData->TutorialDays.Find(Today))
 							TutorialSeqCursor = FMath::Clamp(Saved->Served, 0, DaySeq->FoodIDs.Num());
 		}
-		// 目标制试营业持续使用教学菜，直到完成目标；客人离场后的补位也能正常点单。
-		if (GetFirstDayServiceTarget() > 0 && TutorialSeqCursor >= DaySeq->FoodIDs.Num())
+		// Repeat the teaching dish while the first-day lesson still needs servings.
+		if (GetFirstDayOrdersServed() < GetFirstDayServiceTarget() && TutorialSeqCursor >= DaySeq->FoodIDs.Num())
 		{
 			TutorialSeqCursor = 0;
 		}
@@ -1198,10 +1208,11 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 				++TutorialSeqCursor;
 				continue;
 			}
-			if (!IsOrderServableToday(Candidate, Reason, !bFirstDayEggLesson))
+			const bool bRestockedEgg = bFirstDayEggLesson && Candidate.FoodIDs[0] == 1001;
+			if (!IsOrderServableToday(Candidate, Reason, !bRestockedEgg))
 			{
 				// Keep the promised teaching dish at the front until it is available.
-				if (!bMenuOpener && (bFirstDayEggLesson || Today == 2 || Today == 3))
+				if (!bMenuOpener && (bRestockedEgg || Today == 2 || Today == 3))
 				{
 					UE_LOG(LogTemp, Warning, TEXT("[OrderSystem] 第 %d 天教学单 %d 暂不可接：%s"),
 						Today, TutorialSeqCursor + 1, *Reason);

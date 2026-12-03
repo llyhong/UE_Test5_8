@@ -48,6 +48,16 @@ public:
 	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Transient, Category="Shoot|Chair")
 	int32 TableNumber = 0;
 
+	/** 0 表示开局时按位置分配尚未使用的桌号。 */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Shoot|Chair", meta=(DisplayName="指定桌号", ClampMin="0"))
+	int32 AssignedTableNumber = 0;
+
+	/** 带客人入座时，这把椅子可以满足窗边偏好。 */
+	UPROPERTY(EditInstanceOnly, BlueprintReadOnly, Category="Shoot|Chair", meta=(DisplayName="靠窗座位", DisplayAfter="TableNumber"))
+	bool bWindowSeat = false;
+
+	bool IsWindowSeat() const { return bWindowSeat; }
+
 	bool MatchesServingDish(AShootCharacter* Player, const TArray<int32>& DishIDs) const;
 
 	virtual void BeginPlay() override;

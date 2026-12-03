@@ -466,13 +466,19 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 }
 
 #if WITH_EDITOR
+#include "UI/PlateSupplyWidget.h"
 #include "UI/SeasonDailyCardWidget.h"
+#include "UI/ShopGrowthWidget.h"
 #include "UI/TutorialGuideWidget.h"
+#include "Game/ShopGrowth.h"
+#include "MySaveGame.h"
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/GameViewportSubsystem.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/Image.h"
+#include "Components/HorizontalBox.h"
+#include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
@@ -504,7 +510,7 @@ namespace
 		TSharedPtr<FSceneViewport> Viewport;
 		TArray<TSharedPtr<SWidget>> PreviousFocus;
 
-		FIsolatedUiWorld()
+		FIsolatedUiWorld(FName WorldName = NAME_None)
 		{
 			for (int32 User = 0; User < 2; ++User)
 			{
@@ -513,8 +519,10 @@ namespace
 			UWorld::InitializationValues Values;
 			Values.AllowAudioPlayback(false).CreatePhysicsScene(false).CreateNavigation(false)
 				.CreateAISystem(false).ShouldSimulatePhysics(false).CreateFXSystem(false).SetTransactional(false);
-			World = UWorld::CreateWorld(EWorldType::Game, false, TEXT("FinancialUiAutomation"), nullptr,
-				true, ERHIFeatureLevel::Num, &Values);
+			UPackage* WorldPackage = WorldName.IsNone() ? nullptr
+				: CreatePackage(*FString::Printf(TEXT("/Temp/%s"), *WorldName.ToString()));
+			World = UWorld::CreateWorld(EWorldType::Game, false, WorldName.IsNone() ? FName(TEXT("FinancialUiAutomation")) : WorldName,
+				WorldPackage, true, ERHIFeatureLevel::Num, &Values);
 			Instance = NewObject<UBaseGameInstance>(GEngine);
 			Instance->AddToRoot();
 			FWorldContext& Context = GEngine->CreateNewWorldContext(EWorldType::Game);
@@ -606,6 +614,10 @@ namespace
 			else if (UTutorialGuideWidget* Guide = Cast<UTutorialGuideWidget>(Widget))
 			{
 				Guide->NativeTick(Guide->GetCachedGeometry(), 0.04f);
+			}
+			else if (UShopGrowthWidget* Book = Cast<UShopGrowthWidget>(Widget))
+			{
+				Book->TakeWidget()->Tick(Book->GetCachedGeometry(), FPlatformTime::Seconds(), 0.04f);
 			}
 			FlushRenderingCommands();
 		}
@@ -786,6 +798,165 @@ static FAutoConsoleCommand ValidateFinancialUiCommand(
 			UE_LOG(LogTemp, Display, TEXT("[FinancialUIValidation] %s"), *Entry.ToString());
 		}
 		UE_LOG(LogTemp, Display, TEXT("[FinancialUIValidation] Success=%d Errors=%d"), bSuccess, Info.GetErrorTotal());
+	}));
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGrowthRoadmapUiRenderTest, "Shoot.UI.GrowthRoadmap",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FGrowthRoadmapUiRenderTest::RunTest(const FString&)
+{
+	if (!GEngine || GEngine->GameViewport || !FSlateApplication::IsInitialized() || !FApp::CanEverRender())
+	{
+		AddError(TEXT("Roadmap UI test requires a renderer and no active game viewport."));
+		return false;
+	}
+	for (const FWorldContext& Context : GEngine->GetWorldContexts())
+	{
+		if (Context.WorldType == EWorldType::PIE || Context.WorldType == EWorldType::Game)
+		{
+			AddError(TEXT("Roadmap UI test requires no running gameplay world."));
+			return false;
+		}
+	}
+	FIsolatedUiWorld Fixture(TEXT("Kitchen_New"));
+	APlayerController* PC = Fixture.AddPlayer();
+	if (!TestNotNull(TEXT("Isolated local controller"), PC)) return false;
+	UMySaveGame* Save = NewObject<UMySaveGame>(Fixture.Instance);
+	Fixture.Instance->curSaveGameData = Save;
+	FShopGrowth& Growth = Save->ShopGrowth;
+	Growth.ChapterDays = {2, 5};
+	Growth.FourStarDays = {1, 2};
+	Growth.AchievementDays = {3};
+	Growth.ShopName = TEXT("暖阳小店");
+
+	UShopGrowthWidget* Book = CreateWidget<UShopGrowthWidget>(PC);
+	if (!TestNotNull(TEXT("Roadmap widget is created for the local player"), Book)) return false;
+	Book->AddToViewport();
+	UShopGrowthWidget::Toggle(PC);
+	TestTrue(TEXT("Book opens for the local player"), UShopGrowthWidget::IsOpenForPlayer(PC));
+	TestTrue(TEXT("Roadmap renders at 1920x1080"), SaveTestWidget(Book, FVector2D(1920, 1080),
+		TEXT("ShopGrowth_UIValidation_1920.png"), 80));
+	TestTrue(TEXT("Roadmap fits a smaller viewport"), SaveTestWidget(Book, FVector2D(1366, 768),
+		TEXT("ShopGrowth_UIValidation_1366x768.png"), 80));
+
+	int32 VisibleBars = 0;
+	int32 RewardLabels = 0;
+	Book->WidgetTree->ForEachWidget([&VisibleBars, &RewardLabels](UWidget* Widget)
+	{
+		if (const UProgressBar* Bar = Cast<UProgressBar>(Widget))
+		{
+			const UWidget* MeterSize = Bar->GetParent();
+			if (MeterSize && MeterSize->GetVisibility() != ESlateVisibility::Collapsed) ++VisibleBars;
+		}
+		if (const UTextBlock* Text = Cast<UTextBlock>(Widget))
+		{
+			const FString Value = Text->GetText().ToString();
+			if (Value == TEXT("营业木牌") || Value == TEXT("墙面自研菜单")
+				|| Value == TEXT("可命名的门头") || Value == TEXT("金边招牌")) ++RewardLabels;
+		}
+	});
+	TestEqual(TEXT("Only the in-progress chapter shows its progress bar"), VisibleBars, 1);
+	TestEqual(TEXT("Every chapter card shows its unlock reward"), RewardLabels, 4);
+	Fixture.Instance->curSaveGameData = nullptr;
+	return true;
+}
+
+static FAutoConsoleCommand ValidateGrowthUiCommand(
+	TEXT("Shoot.ValidateGrowthUI"), TEXT("Render the isolated shop growth roadmap test without starting gameplay."),
+	FConsoleCommandDelegate::CreateLambda([]()
+	{
+		FAutomationTestFramework& Framework = FAutomationTestFramework::Get();
+		if (Framework.GetCurrentTest())
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[GrowthUIValidation] Another automation test is running."));
+			return;
+		}
+		Framework.StartTestByName(TEXT("FGrowthRoadmapUiRenderTest"), 0, TEXT("Shoot.UI.GrowthRoadmap"));
+		FAutomationTestExecutionInfo Info;
+		const bool bSuccess = Framework.StopTest(Info);
+		for (const FAutomationExecutionEntry& Entry : Info.GetEntries())
+		{
+			UE_LOG(LogTemp, Display, TEXT("[GrowthUIValidation] %s"), *Entry.ToString());
+		}
+		UE_LOG(LogTemp, Display, TEXT("[GrowthUIValidation] Success=%d Errors=%d"), bSuccess, Info.GetErrorTotal());
+	}));
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlateSupplyUiRenderTest, "Shoot.UI.PlateSupply",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPlateSupplyUiRenderTest::RunTest(const FString&)
+{
+	if (!GEngine || GEngine->GameViewport || !FSlateApplication::IsInitialized() || !FApp::CanEverRender())
+	{
+		AddError(TEXT("Plate supply UI test requires a renderer and no active game viewport."));
+		return false;
+	}
+	for (const FWorldContext& Context : GEngine->GetWorldContexts())
+	{
+		if (Context.WorldType == EWorldType::PIE || Context.WorldType == EWorldType::Game)
+		{
+			AddError(TEXT("Plate supply UI test requires no running gameplay world."));
+			return false;
+		}
+	}
+	FIsolatedUiWorld Fixture;
+	APlayerController* PC = Fixture.AddPlayer();
+	if (!TestNotNull(TEXT("Isolated local controller"), PC)) return false;
+	UPlateSupplyWidget* Card = CreateWidget<UPlateSupplyWidget>(PC);
+	if (!TestNotNull(TEXT("Plate card is created for the local player"), Card)) return false;
+	Card->AddToViewport();
+
+	Card->SetSupply(3, 5);
+	TestTrue(TEXT("Normal plate card renders"), SaveTestWidget(Card, FVector2D(1920, 1080),
+		TEXT("PlateSupply_UIValidation_Normal.png"), 24));
+	Card->SetSupply(1, 5);
+	TestTrue(TEXT("Low supply plate card renders"), SaveTestWidget(Card, FVector2D(1920, 1080),
+		TEXT("PlateSupply_UIValidation_Low.png"), 24));
+	Card->SetSupply(0, 5);
+	TestTrue(TEXT("Empty plate card renders"), SaveTestWidget(Card, FVector2D(1920, 1080),
+		TEXT("PlateSupply_UIValidation_Empty.png"), 24));
+
+	FString Footer;
+	FString Count;
+	FString Total;
+	int32 PlateRows = 0;
+	Card->WidgetTree->ForEachWidget([&](UWidget* Widget)
+	{
+		if (const UTextBlock* Text = Cast<UTextBlock>(Widget))
+		{
+			const FString Value = Text->GetText().ToString();
+			if (Value == TEXT("请收取空盘，送去清洗")) Footer = Value;
+			if (Value == TEXT("共 5 只")) Total = Value;
+			if (Value == TEXT("0")) Count = Value;
+		}
+		if (const UHorizontalBox* Row = Cast<UHorizontalBox>(Widget))
+		{
+			if (Row->GetChildrenCount() == 5) ++PlateRows;
+		}
+	});
+	TestEqual(TEXT("Empty state prompts to wash the plates"), Footer, FString(TEXT("请收取空盘，送去清洗")));
+	TestEqual(TEXT("Card shows the configured total"), Total, FString(TEXT("共 5 只")));
+	TestEqual(TEXT("Available count drops to zero"), Count, FString(TEXT("0")));
+	TestEqual(TEXT("One plate icon per plate in the stack"), PlateRows, 1);
+	return true;
+}
+
+static FAutoConsoleCommand ValidatePlateUiCommand(
+	TEXT("Shoot.ValidatePlateUI"), TEXT("Render the isolated plate supply card test without starting gameplay."),
+	FConsoleCommandDelegate::CreateLambda([]()
+	{
+		FAutomationTestFramework& Framework = FAutomationTestFramework::Get();
+		if (Framework.GetCurrentTest())
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[PlateUIValidation] Another automation test is running."));
+			return;
+		}
+		Framework.StartTestByName(TEXT("FPlateSupplyUiRenderTest"), 0, TEXT("Shoot.UI.PlateSupply"));
+		FAutomationTestExecutionInfo Info;
+		const bool bSuccess = Framework.StopTest(Info);
+		for (const FAutomationExecutionEntry& Entry : Info.GetEntries())
+		{
+			UE_LOG(LogTemp, Display, TEXT("[PlateUIValidation] %s"), *Entry.ToString());
+		}
+		UE_LOG(LogTemp, Display, TEXT("[PlateUIValidation] Success=%d Errors=%d"), bSuccess, Info.GetErrorTotal());
 	}));
 #endif
 

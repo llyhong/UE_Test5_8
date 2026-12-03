@@ -189,6 +189,7 @@ void AAnimalCharacter::Tick(float DeltaTime)
 	}
 
 	// 下蛋独立于 AI 距离剔除：玩家不在附近时也照常累积(受附近蛋数上限约束)
+	if (bLayEggs && UpdateHenStartle(DeltaTime)) return;
 	if (UpdateEggLaying(DeltaTime)) return;
 
 	UpdateAIDistanceCull();
@@ -587,7 +588,7 @@ void AAnimalCharacter::HideMarks()
 void AAnimalCharacter::UpdateBehavior(float DeltaTime)
 {
 	// 优先检测正前方玩家 -> 警觉/逃跑(覆盖其它行为)
-	if (CheckFleeFromPlayer())
+	if (!bLayEggs && CheckFleeFromPlayer())
 	{
 		CurrentBehavior = EAnimalActiveBehavior::Idle; // 逃跑由 CheckFleeFromPlayer 内驱动，状态机仅标记
 		return;
@@ -1200,7 +1201,7 @@ AActor* AAnimalCharacter::SpawnOnce()
 
 AActor* AAnimalCharacter::DoSpawn()
 {
-	// Hens lay only after returning to their nest, including when startled.
+	// Hens use grounded placement for both nesting and startles.
 	if (bLayEggs) return nullptr;
 	// 处于饥饿/口渴(需求)状态时抑制生成行为(由 bDisableSpawnWhenNeeding 控制是否启用)
 	if (bDisableSpawnWhenNeeding && bSeekingNeed)
@@ -1301,7 +1302,7 @@ int32 AAnimalCharacter::CountNearbyEggs() const
 	}
 	int32 Count = 0;
 	const FVector Loc = HomeLocation;
-	const float RadiusSq = NearbyEggCheckRadius * NearbyEggCheckRadius;
+	const float RadiusSq = FMath::Square(FMath::Max(NearbyEggCheckRadius, WanderRadius + 75.f));
 	for (const FSpawnClassEntry& Entry : SpawnActorClasses)
 	{
 		if (!Entry.Class) { continue; }
@@ -1370,6 +1371,56 @@ AActor* AAnimalCharacter::LayEggOnGround()
 	return nullptr;
 }
 
+bool AAnimalCharacter::UpdateHenStartle(float DeltaTime)
+{
+	if (StartleRadius <= 0.f) return false;
+	const FVector Here = GetActorLocation();
+	const APawn* Nearest = nullptr;
+	double DistanceSq = TNumericLimits<double>::Max();
+	for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const APlayerController* PlayerController = It->Get();
+		const APawn* Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
+		if (!Cast<AShootCharacter>(Pawn)) continue;
+		const double Sq = FVector::DistSquared(Here, Pawn->GetActorLocation());
+		if (Sq < DistanceSq) { Nearest = Pawn; DistanceSq = Sq; }
+	}
+	if (DistanceSq > FMath::Square(StartleRadius + 100.f)) bStartleArmed = true;
+	if (Nearest && bStartleArmed && DistanceSq <= FMath::Square(StartleRadius))
+	{
+		bStartleArmed = false;
+		if (NestPoseTime > 0.f) GetMesh()->SetRelativeLocation(NestMeshStart);
+		NestPoseTime = NestApproachTime = 0.f;
+		LayEggRemaining = FMath::Max(LayEggRemaining, 3.f);
+		if (AAIController* AI = GetAnimalController()) AI->StopMovement();
+		StartFlee();
+		StartleRunRemaining = 0.85f;
+		FVector Away = (Here - Nearest->GetActorLocation()).GetSafeNormal2D();
+		if (Away.IsNearlyZero()) Away = GetActorForwardVector().GetSafeNormal2D();
+		FVector Offset = Here - HomeLocation + Away * 130.f;
+		Offset.Z = 0.f;
+		StartleGoal = HomeLocation + Offset.GetClampedToMaxSize(WanderRadius);
+		const double Now = GetWorld()->GetTimeSeconds();
+		// Reserve one additional spot for a visit to a full nest.
+		if (Now >= NextStartleEggTime && (MaxNearbyEggs < 0 || CountNearbyEggs() <= MaxNearbyEggs) && LayEggOnGround())
+			NextStartleEggTime = Now + StartleEggCooldown;
+	}
+	if (StartleRunRemaining <= 0.f) return false;
+	const FVector ToGoal = StartleGoal - Here;
+	GetCharacterMovement()->MaxWalkSpeed = FleeSpeed;
+	if (ToGoal.SizeSquared2D() > FMath::Square(12.f)) AddMovementInput(ToGoal.GetSafeNormal2D());
+	StartleRunRemaining -= DeltaTime;
+	if (StartleRunRemaining <= 0.f)
+	{
+		HideMarks();
+		bFleeing = false;
+		GetCharacterMovement()->MaxWalkSpeed = MoveSpeed;
+		bHasDestination = false;
+		WaitRemaining = 0.f;
+	}
+	return true;
+}
+
 bool AAnimalCharacter::UpdateEggLaying(float DeltaTime)
 {
 	if (!bLayEggs || SpawnActorClasses.IsEmpty()) return false;
@@ -1395,7 +1446,10 @@ bool AAnimalCharacter::UpdateEggLaying(float DeltaTime)
 	}
 
 	constexpr float LayAt = 1.4f;
-	if (FVector::DistSquared2D(GetActorLocation(), HomeLocation) > FMath::Square(45.f)
+	// A crowded pen sometimes prevents reaching the exact nest marker. After a
+	// short approach settle on clear ground within the hen's own roaming area.
+	const float NestRadius = NestApproachTime >= 3.f ? FMath::Max(85.f, WanderRadius + 30.f) : 85.f;
+	if (FVector::DistSquared2D(GetActorLocation(), HomeLocation) > FMath::Square(NestRadius)
 		&& NestPoseTime < LayAt)
 	{
 		// A passing pawn can push a settled hen. Return before placing an egg.

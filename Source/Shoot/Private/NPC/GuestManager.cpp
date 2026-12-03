@@ -343,7 +343,7 @@ void AGuestManager::TickSpawn()
 
 void AGuestManager::AdvanceRushPhase()
 {
-	// 首日只练习三单，不显示常规营业的客流波峰。
+	// Keep the scheduled first-day service free of rush waves.
 	if (const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
 		if (GI->curLevelBP && GI->curLevelBP->orderSystem
 			&& GI->curLevelBP->orderSystem->GetFirstDayServiceTarget() > 0) return;
@@ -823,11 +823,8 @@ void AGuestManager::DrawSpawnLeaveDebug() const
 AGuestCharacter* AGuestManager::SpawnGuest()
 {
 	const ATutorialTaskManager* DayTwoLesson = nullptr;
-	// 首单教学期间只留一位客人，玩家可先学会流程再面对波峰。
 	for (TActorIterator<ATutorialTaskManager> It(GetWorld()); It; ++It)
 	{
-		if (It->IsFirstDayPlateLessonActive()) return nullptr;
-		if (It->IsFirstServiceTutorialActive() && ActiveGuests.Num() >= 1) return nullptr;
 		if (It->IsDayTwoServiceLesson()) DayTwoLesson = *It;
 	}
 	UWorld* World = GetWorld();
@@ -842,27 +839,16 @@ AGuestCharacter* AGuestManager::SpawnGuest()
 	{
 		return nullptr;
 	}
-	if (const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
+	if (DayTwoLesson)
 	{
-		const AOrderSystem* Orders = GI->curLevelBP ? GI->curLevelBP->orderSystem.Get() : nullptr;
-		if (DayTwoLesson || (Orders && Orders->GetFirstDayServiceTarget() > 0))
+		int32 UnservedGuests = 0;
+		for (const AGuestCharacter* Guest : ActiveGuests)
 		{
-			int32 UnservedGuests = 0;
-			for (const AGuestCharacter* Guest : ActiveGuests)
-			{
-				if (IsValid(Guest) && Guest->GuestState != EGuestState::Eating
-					&& Guest->GuestState != EGuestState::Leaving && Guest->GuestState != EGuestState::Dead)
-					++UnservedGuests;
-			}
-			if (DayTwoLesson)
-			{
-				if (!DayTwoLesson->CanAdmitDayTwoGuest(UnservedGuests)) return nullptr;
-			}
-			else if (Orders->GetFirstDayOrdersServed() + UnservedGuests >= Orders->GetFirstDayServiceTarget())
-			{
-				return nullptr;
-			}
+			if (IsValid(Guest) && Guest->GuestState != EGuestState::Eating
+				&& Guest->GuestState != EGuestState::Leaving && Guest->GuestState != EGuestState::Dead)
+				++UnservedGuests;
 		}
+		if (!DayTwoLesson->CanAdmitDayTwoGuest(UnservedGuests)) return nullptr;
 	}
 	if (!bSpawningPaused && (!bCustomerPacingStarted || TS != Previous))
 	{
@@ -1334,7 +1320,7 @@ void AGuestManager::TickArrivalSchedule(UTimeSystem* TS)
 	}
 
 	const FGuestArrivalRuntime& Next = TodayArrivals[TodayArrivalIndex];
-	const float NowHour = TS->GetCurrentHour();
+	const float NowHour = TS->GetArrivalScheduleHour();
 
 	// 未到点：换算成真实秒后安排下一次检查（夹到 1 秒内，避免时间倍率/暂停导致错过或漂移）
 	if (NowHour + 0.001f < Next.Hour)

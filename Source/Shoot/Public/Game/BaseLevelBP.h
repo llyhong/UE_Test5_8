@@ -295,6 +295,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|UI|HUD")
 	TSubclassOf<UHUDWidget> HUDWidgetClass;
 
+	UPROPERTY(EditAnywhere, Category="UI|HUD", meta=(RequiredAssetDataTags="RowStructure=/Script/Shoot.KitchenTipRow"))
+	TObjectPtr<UDataTable> KitchenTipTable;
+
 	/** 常驻 HUD 实例（由 BeginPlay 创建，关卡结束时 RemoveFromParent） */
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|UI|HUD")
 	TObjectPtr<UHUDWidget> HUDWidget;
@@ -322,11 +325,15 @@ public:
 
 	/** 播放一次订单结算即时反馈：飘字 / 金币飞行 / 成功音效 / 相机轻推。
 	 *  由客人吃完起身离场时调用（金钱在上菜时已入账）。 */
-	void PlayOrderSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, const FVector& WorldLocation);
+	void PlayOrderSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, const FVector& WorldLocation, int32 WindowBonus = 0);
 
 	/** 准时完成订单的小费比例（按结算价；0 = 关闭小费）。小费单独入账并计入本关金钱目标 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Order|Feedback", meta = (ClampMin = "0.0", ClampMax = "1.0"))
 	float TipRateOnTime = 0.2f;
+
+	/** 窗边满意奖励比例（按结算价）：把想坐窗边的客人安排到窗边座位，结算时额外给一笔，与是否准时无关。0 = 关闭 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Order|Feedback", meta = (ClampMin = "0.0", ClampMax = "1.0"))
+	float WindowSeatBonusRate = 0.25f;
 
 	/** 结算反馈层实例（按本地玩家各一份：飘字 / 金币飞行 / 音效） */
 	UPROPERTY(Transient)

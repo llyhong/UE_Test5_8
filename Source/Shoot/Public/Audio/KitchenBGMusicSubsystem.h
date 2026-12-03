@@ -34,6 +34,7 @@ public:
 
 private:
 	void HandlePostLoadMapWithWorld(UWorld* World);
+	void HandleWorldBeginPlay();
 	void TryStartBackgroundMusic(UWorld* World);
 
 	/** 背景音乐资源路径，可在 DefaultGame.ini 的 [/Script/Shoot.KitchenBGMusicSubsystem] 段覆盖 */

@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "UI/HUDWidget.h"
+#include "UI/PlateSupplyWidget.h"
 #include "Game/EconomySystem.h"
 #include "Game/BaseLevelBP.h"
 #include "Game/TutorialTaskManager.h"
@@ -158,6 +159,11 @@ void UHUDWidget::RefreshGoal()
 void UHUDWidget::NativeDestruct()
 {
 	if (UWorld* World = GetWorld()) World->GetTimerManager().ClearTimer(HygieneNoticeTimer);
+	if (UPlateSupplyWidget* Card = PlateSupply.Get())
+	{
+		Card->RemoveFromParent();
+	}
+	PlateSupply = nullptr;
 	if (FTutorialGuideBinding* Binding = GTutorialGuides.Find(this))
 	{
 		if (UTutorialGuideWidget* Guide = Binding->Guide.Get())
@@ -264,49 +270,47 @@ void UHUDWidget::SetKitchenShiftText(const FText& Text)
 
 void UHUDWidget::SetKitchenPlateHint(int32 CleanPlates, int32 TotalPlates)
 {
-	static const FName HintName(TEXT("KitchenPlateHint"));
-	const bool bShow = CleanPlates >= 0;
-	UBorder* Hint = Cast<UBorder>(GetWidgetFromName(HintName));
-	if (!bShow)
+	UPlateSupplyWidget* Card = PlateSupply.Get();
+	if (!Card)
 	{
-		if (Hint)
+		APlayerController* PC = GetOwningPlayer();
+		Card = PC ? CreateWidget<UPlateSupplyWidget>(PC) : CreateWidget<UPlateSupplyWidget>(GetWorld());
+		if (!Card) return;
+		Card->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		bool bPlaced = false;
+		if (UWidgetTree* Tree = WidgetTree)
 		{
-			Hint->SetVisibility(ESlateVisibility::Collapsed);
+			if (UCanvasPanel* Canvas = Cast<UCanvasPanel>(Tree->RootWidget))
+			{
+				UCanvasPanelSlot* CardSlot = Canvas->AddChildToCanvas(Card);
+				CardSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+				CardSlot->SetOffsets(FMargin(0.f));
+				CardSlot->SetZOrder(19);
+				bPlaced = true;
+			}
+			else if (UOverlay* Overlay = Cast<UOverlay>(Tree->RootWidget))
+			{
+				UOverlaySlot* CardSlot = Overlay->AddChildToOverlay(Card);
+				CardSlot->SetHorizontalAlignment(HAlign_Fill);
+				CardSlot->SetVerticalAlignment(VAlign_Fill);
+				bPlaced = true;
+			}
 		}
-		return;
-	}
-
-	if (!Hint)
-	{
-		UCanvasPanel* Canvas = WidgetTree ? Cast<UCanvasPanel>(WidgetTree->RootWidget) : nullptr;
-		if (!Canvas)
+		if (!bPlaced && !Card->AddToPlayerScreen(19))
 		{
+			Card->RemoveFromParent();
 			return;
 		}
-		Hint = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), HintName);
-		Hint->SetBrushColor(FLinearColor(0.12f, 0.07f, 0.04f, 0.92f));
-		Hint->SetPadding(FMargin(16.f, 8.f));
-		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>();
-		Label->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 17));
-		Hint->SetContent(Label);
-
-		UCanvasPanelSlot* HintSlot = Canvas->AddChildToCanvas(Hint);
-		HintSlot->SetAnchors(FAnchors(0.5f, 1.f));
-		HintSlot->SetAlignment(FVector2D(0.5f, 1.f));
-		HintSlot->SetPosition(FVector2D(0.f, -72.f));
-		HintSlot->SetAutoSize(true);
-		HintSlot->SetZOrder(20);
+		PlateSupply = Card;
 	}
 
-	UTextBlock* Label = CastChecked<UTextBlock>(Hint->GetContent());
-	Label->SetColorAndOpacity(FSlateColor(CleanPlates == 0
-		? FLinearColor(1.f, 0.65f, 0.5f) : FLinearColor(1.f, 0.88f, 0.61f)));
-	Label->SetText(CleanPlates == 0
-		? NSLOCTEXT("KitchenPlate", "NoCleanPlates", "没有干净盘子了 · 按 E 收空盘，送到洗碗机")
-		: CleanPlates == 1
-			? NSLOCTEXT("KitchenPlate", "OneCleanPlate", "还剩 1 个干净盘 · 可以收盘送洗")
-			: FText::Format(NSLOCTEXT("KitchenPlate", "CleanPlateCount", "干净盘子 {0}/{1}"), CleanPlates, TotalPlates));
-	Hint->SetVisibility(ESlateVisibility::HitTestInvisible);
+	if (CleanPlates < 0)
+	{
+		Card->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+	Card->SetSupply(CleanPlates, TotalPlates);
+	Card->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 }
 
 FString UHUDWidget::FormatClock(float CurrentHour)

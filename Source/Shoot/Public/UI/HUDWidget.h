@@ -11,6 +11,10 @@
 class ABaseLevelBP;
 class ATutorialTaskManager;
 class UTutorialGuideWidget;
+class UPlateSupplyWidget;
+class UTimeSystem;
+class UDataTable;
+class UBorder;
 
 /**
  * 常驻 HUD 基类：在编辑器里用 WBP 继承它即可显示声誉/金钱。
@@ -72,6 +76,7 @@ public:
 	void SetClock(float CurrentHour, bool bIsOpen);
 
 	void SetKitchenPlateHint(int32 CleanPlates, int32 TotalPlates);
+	void RefreshKitchenTip(const UDataTable* Table, const UTimeSystem& Clock, bool bPlaying, int32 CleanPlates);
 	void SetKitchenShiftText(const FText& Text);
 	bool ShowDiningHygieneNotice(const FText& Text, float Duration, bool bWarning);
 
@@ -116,6 +121,23 @@ protected:
 
 	FTimerHandle HygieneNoticeTimer;
 
+	struct FTipHistory
+	{
+		double EligibleSince = -1.;
+		double LastShown = -1.e9;
+		int32 Shows = 0;
+		bool bShownThisOccurrence = false;
+	};
+	TMap<FName, FTipHistory> TipHistory;
+	int32 TipDay = INDEX_NONE;
+	int32 PreviousCleanPlates = INDEX_NONE;
+	bool bUsedPlate = false;
+	FName ActiveTip;
+	double HideTipAt = 0.;
+	double LastTipEnded = -1.e9;
+	UPROPERTY(Transient) TObjectPtr<UBorder> KitchenTipCard;
+	bool ShowKitchenTip(const FText& Message);
+
 	UFUNCTION()
 	void HandleReputationChanged(int32 NewValue, int32 Delta);
 
@@ -140,4 +162,7 @@ protected:
 	// 绑定的关卡对象，用于刷新目标进度。UPROPERTY 持有避免被 GC
 	UPROPERTY()
 	TObjectPtr<ABaseLevelBP> CachedLevel;
+
+	// 左下角餐盘余量卡片，首次显示时创建并挂进本 HUD 画布
+	TWeakObjectPtr<UPlateSupplyWidget> PlateSupply;
 };

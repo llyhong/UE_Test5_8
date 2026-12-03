@@ -34,6 +34,7 @@ FString UTimeSystem::GetSeasonName() const
 
 void UTimeSystem::Init()
 {
+	OpenServiceSeconds = 0.0;
 	Year = FMath::Max(1, StartYear);
 	Month = FMath::Clamp(StartMonth, 1, 12);
 	Day = FMath::Clamp(StartDay, 1, DaysPerMonth);
@@ -67,6 +68,7 @@ void UTimeSystem::AdvanceDays(int32 Days)
 
 void UTimeSystem::AdvanceOneDay(bool bResetDayProgress)
 {
+	OpenServiceSeconds = 0.0;
 	// huanglily：先广播旧日打烊，再回绕经营时钟 / 日期；不取消 GuestManager 的旧日收尾。
 	CloseBusiness();
 	if (bResetDayProgress)
@@ -120,11 +122,21 @@ bool UTimeSystem::IsFirstRegularKitchenService() const
 		&& UGameplayStatics::GetCurrentLevelName(GI->GetWorld()) == TEXT("Kitchen_New");
 }
 
+float UTimeSystem::GetArrivalScheduleHour() const
+{
+	if (!bGoalDrivenBusiness || GetBusinessDayNumber() != 1)
+	{
+		return GetCurrentHour();
+	}
+	const double HoursPerSecond = (DayEndHour - DayStartHour) / FMath::Max(RealSecondsPerDay, 0.1f);
+	return OpenHour + static_cast<float>(OpenServiceSeconds * HoursPerSecond);
+}
+
 void UTimeSystem::Tick(float DeltaTime)
 {
 	if (bWaitingForCheckout)
 	{
-		if (!HasUnpaidTableBills())
+		if (!HasUnfinishedGuests())
 		{
 			// 账单清空：此刻才真正关店（熄灯 / 切 HUD / 清场），再走结算
 			if (bIsBusinessOpen)
@@ -142,8 +154,12 @@ void UTimeSystem::Tick(float DeltaTime)
 	}
 	const float SafeDeltaTime = FMath::Max(0.f, DeltaTime);
 	UpdateBusinessState();
+	if (bIsBusinessOpen)
+	{
+		OpenServiceSeconds += SafeDeltaTime;
+	}
 
-	const bool bPreparing = bPauseBeforeOpening && !bAutoOpenBusiness && !bIsBusinessOpen && !bBusinessClosedForDay;
+	const bool bPreparing = IsFrozenPreparation();
 	if (!bPausedState && !bPreparing && !bGoalDrivenBusiness && bAutoAdvance && RealSecondsPerDay > 0.f)
 	{
 		// Give the first full service enough time for several rounds of plate washing.
@@ -204,19 +220,29 @@ void UTimeSystem::UpdateBusinessState()
 	}
 }
 
-bool UTimeSystem::HasUnpaidTableBills() const
+bool UTimeSystem::HasUnfinishedGuests() const
 {
 	const auto* GI = GetTypedOuter<UBaseGameInstance>();
-	if (UWorld* World = GI ? GI->GetWorld() : nullptr)
-		for (TActorIterator<AGuestCharacter> It(World); It; ++It)
-			if (It->HasUnpaidBill()) return true;
+	UWorld* World = GI ? GI->GetWorld() : nullptr;
+	if (!World) return false;
+	for (TActorIterator<AGuestCharacter> It(World); It; ++It)
+	{
+		const AGuestCharacter* Guest = *It;
+		if (!IsValid(Guest)) continue;
+		// 等结账（已上菜、账单未收）
+		if (Guest->HasUnpaidBill()) return true;
+		// 已接待但还没上完菜 / 还在进食：和 GuestManager 的打烊保留条件保持一致
+		if (Guest->GuestState == EGuestState::WaitingFood
+			|| Guest->GuestState == EGuestState::Eating
+			|| Guest->CurrentOrder != nullptr) return true;
+	}
 	return false;
 }
 
 void UTimeSystem::FinishDayAfterCheckout()
 {
 	bPausedState = true;
-	bWaitingForCheckout = HasUnpaidTableBills();
+	bWaitingForCheckout = HasUnfinishedGuests();
 	bEndOfDayReached = !bWaitingForCheckout;
 	if (bEndOfDayReached) OnBusinessDayEnded.Broadcast();
 }
@@ -280,11 +306,11 @@ void UTimeSystem::EnterCheckoutHold()
 	bWaitingForCheckout = true;
 	// 冻结经营时钟，但保持 bIsBusinessOpen：灯 / HUD / 客人流转都还在营业态
 	bPausedState = true;
-	UE_LOG(LogTemp, Warning, TEXT("[TimeSystem] 有客人未结账：保持营业中，等收款完成再真正打烊（熄灯 / 日结）"));
+	UE_LOG(LogTemp, Warning, TEXT("[TimeSystem] 还有客人未接待完（等餐/进食/等结账）：保持营业中，等上完菜并收完钱才真正打烊"));
 	if (GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 6.f, FColor::Yellow,
-			TEXT("[营业] 还有客人等结账 —— 收完钱才真正打烊"));
+			TEXT("[营业] 还有客人没接待完 —— 上完菜、收完钱才真正打烊"));
 	}
 }
 
@@ -318,8 +344,9 @@ void UTimeSystem::CloseBusiness()
 		return;
 	}
 
-	// 还有客人没结账：不关店、不熄灯、不弹打烊 UI，等收完钱再由 Tick 调 ReallyCloseBusiness
-	if (HasUnpaidTableBills())
+	// 还有客人没接待完（等餐 / 进食 / 等结账）：不关店、不熄灯、不弹打烊 UI，
+	// 等全部上完菜并收完钱，再由 Tick 调 ReallyCloseBusiness
+	if (HasUnfinishedGuests())
 	{
 		EnterCheckoutHold();
 		return;

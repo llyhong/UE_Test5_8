@@ -1747,7 +1747,8 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 		for (AChairSeat* Seat : OverlappingChairSeats)
 		{
 			if (!IsValid(Seat) || !Seat->CanOccupy()) continue;
-			AddOption(TierForce, DistTo(Seat), TEXT("请客人入座"), Seat,
+			const TCHAR* SeatLabel = Following->bWantsWindowSeat && Seat->IsWindowSeat() ? TEXT("请客人坐窗边") : TEXT("请客人入座");
+			AddOption(TierForce, DistTo(Seat), SeatLabel, Seat,
 				[this, Following, Seat]() { return Following->OfferSeat(this, Seat); });
 			// Two chairs can share the same table bounds. Rank their actual sit sockets instead.
 			OutOptions.Last().Score = FVector::Dist2D(GetActorLocation(), Seat->GetSitTransform().GetLocation());
@@ -2291,7 +2292,7 @@ void AShootCharacter::RefreshInteractionPromptTarget()
 			{
 				InteractionPromptTarget = Options[0].Target;
 				bCheckoutSelected = Options[0].Name == TEXT("收钱");
-				if (Options[0].Name == TEXT("请客人入座") || Options[0].Name == TEXT("这边请") || Options[0].Name == TEXT("接单") || Options[0].Name == TEXT("收钱"))
+				if (Options[0].Name == TEXT("请客人入座") || Options[0].Name == TEXT("请客人坐窗边") || Options[0].Name == TEXT("这边请") || Options[0].Name == TEXT("接单") || Options[0].Name == TEXT("收钱"))
 					ReceptionPrompt = TEXT("E  ") + Options[0].Name;
 			}
 		}

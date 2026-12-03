@@ -171,6 +171,12 @@ AChairSeat::AChairSeat()
 void AChairSeat::OnConstruction(const FTransform& Transform)
 {
 	Super::OnConstruction(Transform);
+	TableNumber = AssignedTableNumber;
+	if (TableNumberText)
+	{
+		TableNumberText->SetText(AssignedTableNumber > 0 ? FText::AsNumber(AssignedTableNumber) : FText::FromString(TEXT("—")));
+		TableNumberText->SetWorldRotation(FRotator(90.f, 180.f, 0.f));
+	}
 
 	// 编辑器视口预览：改 InteractionRadius 立刻反映到组件上
 	ApplyInteractionScale();
@@ -188,15 +194,30 @@ void AChairSeat::BeginPlay()
 {
 	Super::BeginPlay();
 
-	// Kitchen seats are placed actors. Number by row, then column, independently of occupancy.
-	TableNumber = 1;
-	const FVector Here = GetActorLocation();
-	for (TActorIterator<AChairSeat> It(GetWorld()); It; ++It)
+	TableNumber = AssignedTableNumber;
+	if (TableNumber <= 0)
 	{
-		const FVector There = It->GetActorLocation();
-		if (There.Y < Here.Y || (There.Y == Here.Y && (There.X < Here.X ||
-			(There.X == Here.X && It->GetFName().LexicalLess(GetFName())))))
+		const FVector Here = GetActorLocation();
+		TSet<int32> Reserved;
+		int32 EarlierSeats = 0;
+		for (TActorIterator<AChairSeat> It(GetWorld()); It; ++It)
 		{
+			if (It->AssignedTableNumber > 0)
+			{
+				Reserved.Add(It->AssignedTableNumber);
+				continue;
+			}
+			const FVector There = It->GetActorLocation();
+			if (There.Y < Here.Y || (There.Y == Here.Y && (There.X < Here.X ||
+				(There.X == Here.X && It->GetFName().LexicalLess(GetFName())))))
+			{
+				++EarlierSeats;
+			}
+		}
+		TableNumber = 1;
+		while (Reserved.Contains(TableNumber) || EarlierSeats > 0)
+		{
+			if (!Reserved.Contains(TableNumber)) --EarlierSeats;
 			++TableNumber;
 		}
 	}
@@ -632,7 +653,7 @@ void AChairSeat::UpdateTipsVisibility()
 
 	bool bShow = false;
 	const EChairTipsState SeatState = GetSeatState();
-	// 客人坐下等玩家来点单时也要给标识，否则玩家不知道有客人要下单
+	// 举手时显示桌面点单图标；接单按键由每位玩家的椅旁交互显示。
 	const bool bWaitingOrder = SeatState == EChairTipsState::WaitingOrder;
 	// 已接单、等待上菜：桌上显示客人点的菜品图标，提醒玩家这桌要什么
 	const bool bWaitingFood = SeatState == EChairTipsState::WaitingFood && IsValid(Occupant);
@@ -648,8 +669,6 @@ void AChairSeat::UpdateTipsVisibility()
 		break;
 	case EChairSeatTipsMode::OrderOnly:
 	default:
-		// 默认：等待点单时显示点单图标（T_Icon_Order）；接单后换成所点菜品的图标，
-		// 上菜后（用餐中 / 空碟 / 空桌）隐藏。图标切换见 UChairTipsWidget::ApplyOrderTipIcon
 		bShow = bWaitingOrder || bWaitingFood;
 		break;
 	}
@@ -757,6 +776,7 @@ bool AChairSeat::TryInteractByPlayer(AShootCharacter* Player)
 bool AChairSeat::CanPlayerTakeOrder(AShootCharacter* Player) const
 {
 	return IsValid(Player) && Player->IsPlayerControlled()
+		&& InteractionSphere && InteractionSphere->IsOverlappingActor(Player)
 		&& IsValid(Occupant)        // 座位上有客人
 		&& BoundOrder == nullptr    // 还没有点单
 		&& Occupant->CanAcceptOrderByPlayer();

@@ -1,7 +1,10 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "NPC/GuestCharacter.h"
+#include "UI/SeatingLabelComponent.h"
+#include "Animation/AnimSequence.h"
 #include "NavigationSystem.h"
+#include "Navigation/PathFollowingComponent.h"
 #include "Engine/StaticMeshActor.h"
 #include "Game/ShopGrowth.h"
 #include "Game/TutorialTaskManager.h"
@@ -45,6 +48,10 @@ AGuestCharacter::AGuestCharacter()
 
 	static ConstructorHelpers::FObjectFinder<USoundBase> Bell(TEXT("/Game/_Demo/GuestReception/S_GuestDoorBell.S_GuestDoorBell"));
 	EntranceBell = Bell.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> ReadyPose(TEXT("/Game/_Demo/GuestReception/A_SeatedReadyToOrder.A_SeatedReadyToOrder"));
+	ReadyGesture = ReadyPose.Object;
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> SeatedMeal(TEXT("/Game/_Demo/GuestReception/A_SeatedEating.A_SeatedEating"));
+	EatingAnimation = SeatedMeal.Object;
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> PageMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> MenuPaper(TEXT("/Game/_Demo/GuestReception/M_GuestMenuPaper.M_GuestMenuPaper"));
 	for (const TCHAR* Name : {TEXT("MenuLeftPage"), TEXT("MenuRightPage")})
@@ -111,6 +118,10 @@ AGuestCharacter::AGuestCharacter()
 	StatusWidgetComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	StatusWidgetComp->SetGenerateOverlapEvents(false);
 	StatusWidgetComp->SetVisibility(false);
+	SeatSpeech = CreateDefaultSubobject<USeatingLabelComponent>(TEXT("SeatSpeech"));
+	SeatSpeech->SetupAttachment(RootComponent);
+	SeatSpeech->SetRelativeLocation(FVector(0, 0, 158));
+	SeatSpeech->ClearLabel();
 }
 
 void AGuestCharacter::PostInitializeComponents()
@@ -173,6 +184,35 @@ void AGuestCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void AGuestCharacter::SetGuestState(EGuestState NewState)
 {
+	if (GuestState != NewState)
+	{
+		if (NewState == EGuestState::Leaving || NewState == EGuestState::Dead
+			|| NewState == EGuestState::ReadingMenu)
+		{
+			HideSeatSpeech();
+		}
+		if (NewState == EGuestState::WaitingOrder)
+		{
+			// 客人看完菜单等待点单：独立提示音，和门口门铃/结账提示区分
+			if (USoundBase* OrderCue = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX/S_OrderReady.S_OrderReady")))
+			{
+				UGameplayStatics::PlaySound2D(this, OrderCue, 0.5f);
+			}
+			if (ReadyGesture)
+			{
+				GetMesh()->PlayAnimation(ReadyGesture, true);
+			}
+		}
+		else if (NewState == EGuestState::Eating && EatingAnimation)
+		{
+			GetMesh()->PlayAnimation(EatingAnimation, true);
+		}
+		else if ((GuestState == EGuestState::WaitingOrder && ReadyGesture)
+			|| (GuestState == EGuestState::Eating && EatingAnimation))
+		{
+			GetMesh()->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+		}
+	}
 	if (GuestState == EGuestState::PullingChair) RestorePulledChair();
 	if (GuestState == EGuestState::ReadingMenu && NewState != GuestState)
 		for (UStaticMeshComponent* Page : MenuPages) Page->SetVisibility(false);
@@ -629,6 +669,12 @@ bool AGuestCharacter::PlaceOrder()
 		UE_LOG(LogTemp, Log, TEXT("%s"), *Msg);
 	}
 
+	// 下单成功：轻敲/盖章式确认音，和点餐提醒、上菜提示区分
+	if (USoundBase* PlacedCue = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX/S_OrderPlaced.S_OrderPlaced")))
+	{
+		UGameplayStatics::PlaySound2D(this, PlacedCue, 0.6f);
+	}
+
 	return true;
 }
 
@@ -709,10 +755,11 @@ void AGuestCharacter::OnOrderServed(int32 OrderPrice)
 	StartEating();
 }
 
-void AGuestCharacter::QueueSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime)
+void AGuestCharacter::QueueSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, int32 WindowBonus)
 {
 	PendingSettlementGain = Gain;
 	PendingSettlementTip = Tip;
+	PendingSettlementWindowBonus = WindowBonus;
 	PendingSettlementStreak = Streak;
 	bPendingSettlementOnTime = bOnTime;
 	bHasPendingSettlement = true;
@@ -732,7 +779,8 @@ void AGuestCharacter::PlayPendingSettlementFeedback()
 		{
 			GI->curLevelBP->PlayOrderSettlementFeedback(
 				PendingSettlementGain, PendingSettlementTip, PendingSettlementStreak,
-				bPendingSettlementOnTime, GetActorLocation() + FVector(0.f, 0.f, 120.f));
+				bPendingSettlementOnTime, GetActorLocation() + FVector(0.f, 0.f, 120.f),
+				PendingSettlementWindowBonus);
 		}
 	}
 }
@@ -911,6 +959,7 @@ void AGuestCharacter::FinishEating()
 	bIsEating = false;
 	bIsSitting = false;
 	CheckoutArrivalTime = GetWorld()->GetTimeSeconds();
+	CheckoutMoveTarget = FVector::ZeroVector; // 新一轮收银寻路，强制首次发起 MoveTo
 	SetGuestState(EGuestState::WalkingToCashier);
 	UpdateCheckoutQueue();
 	GetWorldTimerManager().SetTimer(GuestTimerHandle, this, &AGuestCharacter::UpdateCheckoutQueue, 0.4f, true);
@@ -942,6 +991,9 @@ void AGuestCharacter::UpdateCheckoutQueue()
 	AActor* Register = CashRegister.Get();
 	auto* AI = Cast<AGuestAIController>(GetController());
 	if (!TableBill || !Register || !AI) return;
+
+	// Ahead 只用于把排队站位错开，不再作为"能否结账"的门槛。
+	// 旧版只有 Ahead==0 才能进 WaitingToPay：多个客人同帧到达时会互相把对方挤到队尾，结果谁都结不了账。
 	int32 Ahead = 0;
 	for (TActorIterator<AGuestCharacter> It(GetWorld()); It; ++It)
 	{
@@ -951,24 +1003,68 @@ void AGuestCharacter::UpdateCheckoutQueue()
 			(It->CheckoutArrivalTime == CheckoutArrivalTime && It->GetUniqueID() < GetUniqueID())) ++Ahead;
 	}
 
-	FVector Target = Register->GetActorLocation() + Register->GetActorRightVector() * (120.f + Ahead * 165.f);
+	const FVector RegisterLoc = Register->GetActorLocation();
+	FVector Target = RegisterLoc + Register->GetActorRightVector() * (100.f + Ahead * 130.f);
+	UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
 	FNavLocation Projected;
-	if (auto* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
-		Nav && Nav->ProjectPointToNavigation(Target, Projected, FVector(95, 95, 220)))
+	if (Nav && Nav->ProjectPointToNavigation(Target, Projected, FVector(200.f, 200.f, 300.f)))
+	{
 		Target = Projected.Location;
-
-	if (FVector::Dist2D(GetActorLocation(), Target) > 40.f)
-	{
-		// A departing customer opens one position in the queue at a time.
-		AI->MoveToLocation(Target, 12.f, false, true, true);
-		return;
 	}
-	AI->StopMovement();
-	SetActorRotation(FRotator(0.f, (Register->GetActorLocation() - GetActorLocation()).Rotation().Yaw, 0.f));
-	if (Ahead == 0 && GuestState != EGuestState::WaitingToPay)
-	{
-		SetGuestState(EGuestState::WaitingToPay);
 
+	const float DistToTarget = FVector::Dist2D(GetActorLocation(), Target);
+	const float DistToRegister = FVector::Dist2D(GetActorLocation(), RegisterLoc);
+	const bool bPathMoving = AI->GetMoveStatus() == EPathFollowingStatus::Moving;
+	// 已经在柜台附近等待的客人不再被后续排队位置变化拽着重新寻路
+	const bool bSettledAtCounter = GuestState == EGuestState::WaitingToPay && DistToRegister < 240.f;
+	// 到达判定放宽：路径结束但人已经在柜台跟前（被柜台或别的客人挡住）也算到
+	const bool bArrived = DistToTarget < 90.f || bSettledAtCounter
+		|| (!bPathMoving && DistToRegister < 240.f);
+
+	if (bArrived)
+	{
+		AI->StopMovement();
+		SetActorRotation(FRotator(0.f, (RegisterLoc - GetActorLocation()).Rotation().Yaw, 0.f));
+	}
+	else
+	{
+		// 只在目标变化或当前没有有效路径时重新寻路。
+		// 旧版每 0.4s 无条件 MoveToLocation，会不断重置路径，客人可能永远走不到收银台。
+		const bool bTargetChanged = FVector::Dist2D(Target, CheckoutMoveTarget) > 30.f;
+		if (bTargetChanged || !bPathMoving)
+		{
+			EPathFollowingRequestResult::Type Result = AI->MoveToLocation(Target, 40.f, false, true, true);
+			if (Result == EPathFollowingRequestResult::Failed)
+			{
+				// 排队点导航不可达：退回收银台中心（投影到 NavMesh）再试一次
+				FNavLocation Fallback;
+				FVector FallbackLoc = RegisterLoc;
+				if (Nav && Nav->ProjectPointToNavigation(RegisterLoc, Fallback, FVector(250.f, 250.f, 350.f)))
+				{
+					FallbackLoc = Fallback.Location;
+				}
+				AI->MoveToLocation(FallbackLoc, 70.f, false, true, true);
+				Target = FallbackLoc;
+			}
+			CheckoutMoveTarget = Target;
+		}
+	}
+
+	// 兜底：太久没走到也允许玩家收钱，避免账单一直挂着导致打烊卡死。
+	// GetCashierForPlayer 判定的是玩家离收银台的距离，并不要求客人精确站在某个点上。
+	const bool bTimedOut = GetWorld()->GetTimeSeconds() - CheckoutArrivalTime > 30.f;
+	if (bArrived || bTimedOut)
+	{
+		AI->StopMovement();
+		if (GuestState != EGuestState::WaitingToPay)
+		{
+			SetGuestState(EGuestState::WaitingToPay);
+			// 客人到柜台的提醒音：与门口门铃分开，避免混淆
+			if (USoundBase* CheckoutCue = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX/S_CheckoutReady.S_CheckoutReady")))
+			{
+				UGameplayStatics::PlaySound2D(this, CheckoutCue, 0.55f);
+			}
+		}
 	}
 }
 
@@ -1092,11 +1188,14 @@ void AGuestCharacter::ApplySatisfactionPenalty(float WaitPenaltySeconds)
 		return;
 	}
 
-	// 没有独立的“满意度”数值时，用“订单耐心被压缩”来表达不满：
-	// 脏乱越久，等餐中的客人越早超时离开。
+	// 等餐时受卫生影响，既消耗耐心，也会影响这一桌的小费。
 	if (CurrentOrder && WaitPenaltySeconds > 0.f)
 	{
 		CurrentOrder->waitTime += WaitPenaltySeconds;
+		if (GuestState == EGuestState::WaitingFood)
+		{
+			Satisfaction = FMath::Max(0.5f, Satisfaction - 0.1f);
+		}
 	}
 
 	BP_OnSatisfactionDropped(WaitPenaltySeconds);

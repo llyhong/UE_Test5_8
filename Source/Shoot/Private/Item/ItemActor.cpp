@@ -69,7 +69,7 @@ AItemActor::AItemActor()
 		CookedSteamEffect = SteamFinder.Object;
 	}
 	static ConstructorHelpers::FObjectFinder<USoundBase> DingFinder(
-		TEXT("/Game/StackOBot/Audio/SFX/Waves/SFX_Coin_Collect.SFX_Coin_Collect"));
+		TEXT("/Game/Audio/SFX/S_ServeReady.S_ServeReady"));
 	if (DingFinder.Succeeded())
 	{
 		CookedReadySound = DingFinder.Object;
@@ -680,10 +680,12 @@ void AItemActor::PlayCookedReadyFeedback()
 		}
 	}
 
-	// ding：2D 播放，镜头在餐厅另一头/分屏时也能立刻听见，不用跑回来挨个确认
-	if (CookedReadySound)
+	// 上菜提醒：2D 播放，镜头在餐厅另一头/分屏时也能立刻听见，不用跑回来挨个确认
+	USoundBase* ReadyCue = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX/S_ServeReady.S_ServeReady"));
+	if (!ReadyCue) ReadyCue = CookedReadySound;
+	if (ReadyCue)
 	{
-		UGameplayStatics::PlaySound2D(this, CookedReadySound, 0.55f, 1.08f);
+		UGameplayStatics::PlaySound2D(this, ReadyCue, 0.55f);
 	}
 
 	// 边缘高光：借用交互描边通道常亮几秒后自动熄灭

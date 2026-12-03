@@ -140,7 +140,6 @@ private:
 
 	float PollAccum = 0.f;
 	float InitDelay = 0.4f;
-	bool bHoldingTutorialClock = false;
 	bool bDebugJumpPending = false;
 	TWeakObjectPtr<class UMySaveGame> AppliedSave;
 

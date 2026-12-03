@@ -108,7 +108,7 @@ FVector2D UOrderFeedbackWidget::ResolveCoinTarget() const
 	return LocalSize * CoinTargetAnchor;
 }
 
-void UOrderFeedbackWidget::PlaySettlement(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, const FVector& WorldLocation, bool bHasWorldLocation)
+void UOrderFeedbackWidget::PlaySettlement(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, const FVector& WorldLocation, bool bHasWorldLocation, int32 WindowBonus)
 {
 	if (!FxCanvas)
 	{
@@ -143,6 +143,16 @@ void UOrderFeedbackWidget::PlaySettlement(int32 Gain, int32 Tip, int32 Streak, b
 	{
 		SpawnText(FString::Printf(TEXT("小费 +¥%d"), Tip),
 			FLinearColor(1.f, 0.72f, 0.25f), 22, Start + FVector2D(0.f, 34.f), 0.14f, 0.9f, 46.f);
+	}
+
+	// 窗边满意奖励：单独一行、青色高亮，明确告诉玩家这笔钱来自“把客人安排到窗边”，
+	// 与是否准时无关。让“安排座位”这个操作有看得见的正反馈。
+	if (WindowBonus > 0)
+	{
+		const float WindowDelay = Tip > 0 ? 0.28f : 0.14f;
+		SpawnText(FString::Printf(TEXT("窗边满意 +¥%d"), WindowBonus),
+			FLinearColor(0.35f, 0.95f, 1.f), 24,
+			Start + FVector2D(0.f, Tip > 0 ? 62.f : 34.f), WindowDelay, 1.1f, 52.f);
 	}
 
 	// 金币飞向 HUD 金币图标（找不到就飞到可配置锚点，终点在 SpawnCoin 内解析）

@@ -109,15 +109,6 @@ void ATutorialTaskManager::DebugStartFromDay3()
 	// 1) 只跳过前两天，教程系统本身继续运行（不能调用 SkipTutorial：那会 bEnable=false，
 	//    导致 Tick 不再 ApplyDay，第 3 天任务永远加载不出来）。
 	bEnable = true;
-	if (bHoldingTutorialClock)
-	{
-		// 释放第 1/2 天引导可能持有的暂停，让第 3 天时钟能正常推进
-		if (UTimeSystem* TS = GetTimeSystem())
-		{
-			TS->SetPaused(TS->IsEndOfDayReached());
-		}
-		bHoldingTutorialClock = false;
-	}
 	// 强制下一帧 Tick 按新的第 3 天重新 ApplyDay，加载第 3 天任务卡
 	ResetRuntimeState();
 	AppliedDay = INDEX_NONE;
@@ -231,31 +222,16 @@ void ATutorialTaskManager::Tick(float DeltaSeconds)
 		{
 			ReplenishFirstDayEggs();
 		}
-		if (IsDayTwoServiceLesson() && TS->IsBusinessOpen() && !ActiveTasks.ContainsByPredicate(
-			[](const FActiveTask& Task) { return !Task.bDone; }))
+		if (AppliedDay == 1)
 		{
-			TS->FinishBusinessDayEarly();
-		}
-		if (IsFirstServiceTutorialActive())
-		{
-			TS->SetPaused(true);
-			bHoldingTutorialClock = true;
-		}
-		else if (bHoldingTutorialClock)
-		{
-			TS->SetPaused(TS->IsEndOfDayReached());
-			bHoldingTutorialClock = false;
-			if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
+			UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
+			if (GI && GI->curSaveGameData && !GI->curSaveGameData->bFirstServiceTutorialComplete)
 			{
-				// 释放暂停不等于完成教学（读档或重开也会释放）；只有首个上菜任务完成才保存。
-				bool bFirstServeDone = false;
-				for (const FActiveTask& Task : ActiveTasks)
-					if (Task.Row.TaskType == ETutorialTaskType::ServeGuests)
-					{
-						bFirstServeDone = AppliedDay == 1 && Task.bDone;
-						break;
-					}
-				if (GI->curSaveGameData && bFirstServeDone)
+				const FActiveTask* FirstServe = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
+				{
+					return Task.Row.TaskType == ETutorialTaskType::ServeGuests;
+				});
+				if (FirstServe && FirstServe->bDone && !IsFirstServiceTutorialActive())
 				{
 					GI->curSaveGameData->bFirstServiceTutorialComplete = true;
 					GI->SaveGameData();
@@ -279,8 +255,6 @@ void ATutorialTaskManager::Tick(float DeltaSeconds)
 
 void ATutorialTaskManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (bHoldingTutorialClock)
-		if (UTimeSystem* TS = GetTimeSystem()) TS->SetPaused(false);
 	ActiveTasks.Reset();
 	Super::EndPlay(EndPlayReason);
 }
@@ -289,14 +263,6 @@ void ATutorialTaskManager::SkipTutorial()
 {
 	// 关闭总开关后 Tick 不再装任务/刷新箭头；任务卡自身会在下一帧因 bEnable=false 折叠。
 	bEnable = false;
-	if (bHoldingTutorialClock)
-	{
-		if (UTimeSystem* TS = GetTimeSystem())
-		{
-			TS->SetPaused(TS->IsEndOfDayReached());
-		}
-		bHoldingTutorialClock = false;
-	}
 	ResetRuntimeState();
 	AppliedDay = INDEX_NONE;
 }
@@ -1165,7 +1131,7 @@ void ATutorialTaskManager::UpdateFocusTarget()
 			return;
 		}
 		FocusHint = bDayThreeOpening ? Reason : AppliedDay == 1
-			? NSLOCTEXT("Tutorial", "FirstDayOpeningHint", "跟随箭头走到入口大门，靠近后按 E 开始试营业。今天完成 3 单即可，不限时。")
+			? NSLOCTEXT("Tutorial", "FirstDayTimedOpeningHint", "到入口大门按 E 开始营业。先练习接待 3 位客人，之后继续营业到打烊。")
 			: NSLOCTEXT("Tutorial", "SecondDayOpeningHint", "备料完成！跟随箭头走到入口大门，靠近后按 E 开始营业，再接待今天的客人。");
 		const FVector Ref = GetLocalPlayerReferenceLocation(GetWorld());
 		AGateCounter* Gate = nullptr;
@@ -1206,10 +1172,10 @@ void ATutorialTaskManager::UpdateFocusTarget()
 			}
 			if (AActor* ReadySeat = FindTargetActor(Task))
 			{
-				FocusHint = FText::FromString(TEXT("客人选好菜了，到这桌旁按 E 接单。"));
+				FocusHint = FText::FromString(TEXT("有客人举手了，走到那把椅子旁接单。"));
 				if (Task.Row.bShowNavigation) { FocusLocation = ReadySeat->GetActorLocation(); bHasFocusTarget = true; }
 			}
-			else if (bGoingToSeat) FocusHint = FText::FromString(TEXT("让客人先看菜单。桌上出现点单图标后，靠近按 E 接单。"));
+			else if (bGoingToSeat) FocusHint = FText::FromString(TEXT("让客人先看菜单。看到客人合上菜单举手，就可以去接单了。"));
 			else if (AtDoor && Task.Row.bShowNavigation) { FocusLocation = AtDoor->GetActorLocation(); bHasFocusTarget = true; }
 			return;
 		}
