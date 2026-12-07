@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const format = "git-uncommitted-byte-snapshot";
+const excludedPaths = ["Ori5_8_uncommitted.json", "Ori5_8_snapshot.mjs"];
 const digest = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 const git = (root, args, input, env = {}) => execFileSync("git", ["-C", root, "--literal-pathspecs", ...args], {
   input, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...env },
@@ -72,7 +73,7 @@ function exportSnapshot(root, destination) {
     }
     return { mode: entry.mode, sha256, byteLength: entry.bytes.length, ...(entry.oid ? { gitBlobOid: entry.oid } : {}) };
   };
-  const files = records(before).map((row) => {
+  const files = records(before).filter((row) => !excludedPaths.includes(row.slice(3))).map((row) => {
     const relative = row.slice(3);
     const base = treeEntry(root, relative);
     const index = indexEntry(root, relative);
@@ -98,8 +99,9 @@ function exportSnapshot(root, destination) {
     source: { repositoryName: path.basename(root), repositoryPath: root, baseCommit, objectFormat: git(root, ["rev-parse", "--show-object-format"]).toString().trim() },
     scope: {
       includes: ["已暂存改动", "未暂存改动", "未跟踪且未被Git忽略的文件", "新增、修改、删除及文件模式变化", "每个变化文件的HEAD原文、暂存区字节和工作区字节"],
-      excludes: ["未变化的基准仓库文件", "Git忽略文件及构建缓存", "UE编辑器内未保存的改动", "Git历史、分支与远程配置", "时间戳、ACL及Git索引内部缓存"],
-      guarantee: "在相同基准提交和依赖环境上，按字节恢复所有记录文件及其暂存状态；不是脱离基准仓库即可运行的完整项目，也不是UE蓝图或关卡的语义JSON。",
+      excludes: ["未变化的基准仓库文件", "Git忽略文件及构建缓存", "UE编辑器内未保存的改动", "Git历史、分支与远程配置", "时间戳、ACL及Git索引内部缓存", "输出文件 Ori5_8_uncommitted.json 和根目录工具 Ori5_8_snapshot.mjs 自身"],
+      excludedPaths,
+      guarantee: "不要求目标HEAD相同或持有来源提交；所有涉及路径的目标基准字节和模式与记录base一致时，可按字节恢复文件及暂存状态。目标其他文件保留自身版本，不保证跨提交后的完整项目与来源相同；不是完整项目或UE语义JSON。",
     },
     summary: {
       changedFiles: files.length,
@@ -111,16 +113,19 @@ function exportSnapshot(root, destination) {
       uniqueContentBlobs: Object.keys(blobs).length,
     },
     restoration: {
-      requirements: ["目标仓库HEAD必须等于source.baseCommit", "目标仓库无已暂存、未暂存或未跟踪改动", "关闭目标项目的UE编辑器以避免覆盖", "使用Git与Node.js 18或更新版本运行配套工具"],
+      headMatchRequired: false,
+      policy: "compatible-file-baselines",
+      requirements: ["目标HEAD无需相同；所有涉及路径的目标HEAD文件内容SHA-256和模式须与base一致，base为null时目标不得存在该路径", "目标仓库无已暂存、未暂存或未跟踪改动", "关闭目标项目的UE编辑器以避免覆盖", "使用Git与Node.js 18或更新版本运行配套工具"],
       steps: [
         "先校验JSON格式、相对路径以及blobs中所有Base64内容的SHA-256和byteLength。",
         "各文件base/index/workingTree引用blobs[sha256]；null表示该层不存在。所有data均为文件原始字节，不进行换行转换。",
-        "在相同HEAD的干净目标仓库中，workingTree为null时删除文件，否则Base64解码后按原路径写入；120000代表符号链接。",
+        "在干净目标仓库中，先逐项校验所有涉及路径的目标HEAD基准字节和模式与base一致；冲突时整批停止，不能跳过或强行覆盖。无需读取source.baseCommit的对象。",
+        "预检全部通过后，workingTree为null时删除文件，否则Base64解码后按原路径写入；120000代表符号链接。",
         "逐个将index引用的字节通过git hash-object -w --stdin写入对象库，然后git update-index --add --cacheinfo恢复文件模式及暂存内容；index为null时只移除索引项、不删除工作区文件。不要使用git add，以免工作区与暂存区不同或触发过滤器。",
         "检查目标Git状态与files.gitStatus一致，并核对目标工作区和暂存区字节的SHA-256。",
       ],
-      helper: "Ori5_8_snapshot.mjs",
-      commandArguments: ["node", "Ori5_8_snapshot.mjs", "restore", "Ori5_8_uncommitted.json", "目标仓库绝对路径"],
+      helper: path.basename(fileURLToPath(import.meta.url)),
+      commandArguments: ["node", path.basename(fileURLToPath(import.meta.url)), "restore", path.basename(destination), "目标仓库绝对路径"],
     },
     files, blobs,
   };
@@ -134,6 +139,11 @@ function loadSnapshot(filename) {
   assert.equal(snapshot.version, 1);
   assert.match(snapshot.source.baseCommit, /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/);
   assert.equal(new Set(snapshot.files.map((file) => file.path.toLowerCase())).size, snapshot.files.length);
+  const exclusions = snapshot.scope.excludedPaths ?? [];
+  assert.ok(Array.isArray(exclusions));
+  assert.equal(new Set(exclusions).size, exclusions.length);
+  assert.ok(exclusions.every((relative) => excludedPaths.includes(relative)));
+  assert.ok(snapshot.files.every((file) => !exclusions.some((relative) => relative.toLowerCase() === file.path.toLowerCase())));
   for (const [sha256, blob] of Object.entries(snapshot.blobs)) {
     assert.match(sha256, /^[a-f0-9]{64}$/);
     assert.equal(blob.encoding, "base64");
@@ -166,15 +176,22 @@ function assertRestored(snapshot, root) {
     assert.equal(index ? digest(index.bytes) : null, file.index?.sha256 ?? null, "Index mismatch: " + file.path);
     assert.equal(index?.mode ?? null, file.index?.mode ?? null);
   }
-  const actual = records(status(root)).sort();
+  const actual = records(status(root)).filter((row) => !(snapshot.scope.excludedPaths ?? []).includes(row.slice(3))).sort();
   const expected = snapshot.files.map((file) => file.gitStatus + " " + file.path).sort();
   assert.deepEqual(actual, expected, "Restored Git status differs");
 }
 
 function restoreSnapshot(snapshot, root) {
   root = fs.realpathSync(root);
-  assert.equal(head(root), snapshot.source.baseCommit, "Target HEAD must match snapshot baseCommit");
   assert.equal(status(root).length, 0, "Target must be clean, including untracked files");
+  const conflicts = [];
+  for (const file of snapshot.files) {
+    safePath(root, file.path);
+    const baseline = treeEntry(root, file.path);
+    const expected = file.base;
+    if ((baseline ? digest(baseline.bytes) : null) !== (expected?.sha256 ?? null) || (baseline?.mode ?? null) !== (expected?.mode ?? null)) conflicts.push(file.path);
+  }
+  if (conflicts.length) throw new Error("Target file baselines conflict; no files written: " + conflicts.join(", "));
   for (const file of snapshot.files) {
     const target = safePath(root, file.path);
     if (fs.existsSync(target) && fs.lstatSync(target).isDirectory()) throw new Error("Target is a directory: " + target);
@@ -203,7 +220,7 @@ function restoreSnapshot(snapshot, root) {
 
 function verifySnapshot(snapshot, root) {
   root = fs.realpathSync(root);
-  assert.equal(head(root), snapshot.source.baseCommit);
+  const targetCommit = head(root);
   assertRestored(snapshot, root);
   const initialStatus = status(root);
   const initialIndex = fs.readFileSync(git(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"]).toString().trim());
@@ -222,7 +239,7 @@ function verifySnapshot(snapshot, root) {
   const savedEnv = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   try {
     Object.assign(process.env, env);
-    git(worktree, ["read-tree", snapshot.source.baseCommit]);
+    git(worktree, ["read-tree", targetCommit]);
     const tracked = git(worktree, ["ls-files", "-z"]);
     git(worktree, ["update-index", "--skip-worktree", "-z", "--stdin"], tracked);
     const changedBasePaths = snapshot.files.filter((file) => file.base).map((file) => file.path);
@@ -232,7 +249,7 @@ function verifySnapshot(snapshot, root) {
       git(worktree, ["checkout-index", "-z", "--stdin"], input);
     }
     restoreSnapshot(snapshot, worktree);
-    console.log(JSON.stringify({ verified: true, isolatedRestore: true, files: snapshot.files.length, contentBlobs: Object.keys(snapshot.blobs).length, baseCommit: snapshot.source.baseCommit }, null, 2));
+    console.log(JSON.stringify({ verified: true, isolatedRestore: true, files: snapshot.files.length, contentBlobs: Object.keys(snapshot.blobs).length, sourceCommit: snapshot.source.baseCommit, targetCommit, headMatchRequired: false }, null, 2));
   } finally {
     for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) delete process.env[key];
@@ -254,6 +271,6 @@ try {
     console.log("Restored file bytes and Git staging state successfully.");
   } else throw new Error("Usage: node " + path.basename(fileURLToPath(import.meta.url)) + " export <repository> <new.json> | verify <snapshot.json> <source-repository> | restore <snapshot.json> <clean-target-repository>");
 } catch (error) {
-  console.error(error.stack);
+  console.error("Snapshot failed: " + error.message);
   process.exitCode = 1;
 }
