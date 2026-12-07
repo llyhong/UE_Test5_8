@@ -160,12 +160,12 @@ namespace
 		return Border;
 	}
 
-	UTextBlock* Text(UWidgetTree* Tree, FName Name, const FText& Value, int32 FontSize, const TCHAR* Ink)
+	UTextBlock* Text(UWidgetTree* Tree, FName Name, const FText& Value, int32 FontSize, const TCHAR* ColorHex)
 	{
 		UTextBlock* Block = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), Name);
 		Block->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), FontSize));
 		Block->SetText(Value);
-		Block->SetColorAndOpacity(FSlateColor(DailyCardColor(Ink)));
+		Block->SetColorAndOpacity(FSlateColor(DailyCardColor(ColorHex)));
 		Block->SetVisibility(ESlateVisibility::HitTestInvisible);
 		return Block;
 	}

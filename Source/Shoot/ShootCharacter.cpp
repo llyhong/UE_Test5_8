@@ -745,7 +745,7 @@ namespace PlantNameTag
 			const float A = FMath::Clamp(Alpha, 0.f, 1.f);
 			const ESlateDrawEffect DrawEffects = ESlateDrawEffect::None;
 			auto ToVector2f = [](const FVector2D& V) { return FVector2f(static_cast<float>(V.X), static_cast<float>(V.Y)); };
-			const FLinearColor Gold(1.f, 0.87f, 0.36f, A);
+			const FLinearColor GoldTint(1.f, 0.87f, 0.36f, A);
 			const FLinearColor Shadow(0.12f, 0.09f, 0.05f, 0.55f * A);
 
 			// 虚线
@@ -769,7 +769,7 @@ namespace PlantNameTag
 				const FVector2D ClockPos(BlockPos.X, BlockPos.Y + (TimeLineHeight - ClockSize) * 0.5f);
 				FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 2,
 					AllottedGeometry.ToPaintGeometry(FVector2D(ClockSize, ClockSize), FSlateLayoutTransform(ToVector2f(ClockPos))),
-					&ClockBrush, DrawEffects, Gold);
+					&ClockBrush, DrawEffects, GoldTint);
 
 				const FVector2D ClockCenter = ClockPos + FVector2D(ClockSize * 0.5f, ClockSize * 0.5f);
 				TArray<FVector2f> Hands;
@@ -786,7 +786,7 @@ namespace PlantNameTag
 					TimeText, TimeFont, DrawEffects, Shadow);
 				FSlateDrawElement::MakeText(OutDrawElements, LayerId + 3,
 					AllottedGeometry.ToPaintGeometry(TimeSize, FSlateLayoutTransform(ToVector2f(TimePos))),
-					TimeText, TimeFont, DrawEffects, Gold);
+					TimeText, TimeFont, DrawEffects, GoldTint);
 			}
 
 			// 名字：先画一层深色投影，草地/田地上也能看清

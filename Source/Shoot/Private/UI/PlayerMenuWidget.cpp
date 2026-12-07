@@ -46,12 +46,12 @@ namespace
 		return Style;
 	}
 
-	UTextBlock* MenuText(UWidgetTree* Tree, const FString& Text, int32 Size, FLinearColor Ink, bool bBold = true)
+	UTextBlock* MenuText(UWidgetTree* Tree, const FString& Text, int32 Size, FLinearColor TextColor, bool bBold = true)
 	{
 		UTextBlock* Block = Tree->ConstructWidget<UTextBlock>();
 		Block->SetText(FText::FromString(Text));
 		Block->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size));
-		Block->SetColorAndOpacity(FSlateColor(Ink));
+		Block->SetColorAndOpacity(FSlateColor(TextColor));
 		Block->SetJustification(ETextJustify::Center);
 		Block->SetVisibility(ESlateVisibility::HitTestInvisible);
 		return Block;
