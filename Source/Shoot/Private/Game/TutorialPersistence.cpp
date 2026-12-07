@@ -3,6 +3,7 @@
 #include "Game/BusinessTime.h"
 #include "Game/FoodSystem.h"
 #include "Machine/StorageWarehouse.h"
+#include "Machine/Microwave.h"
 #include "Machine/ResearchStove.h"
 #include "Machine/CookingMachine.h"
 #include "Item/OutdoorBasket.h"
@@ -28,7 +29,7 @@ namespace
 		// Preserve loose teaching ingredients and cooked products, not scenery,
 		// plant fruit attached to plants, empty plates, or dishes already served.
 		return IsValid(Item) && !Item->IsActorBeingDestroyed() && !Cast<AFoodSpawner>(Item) && !Cast<AOutdoorBasket>(Item)
-			&& !Item->bIsDirtyPlate && (Item->GetMenuFoodID() >= 0 || Item->GetItemID() == 0 || Item->GetItemID() == 2);
+			&& !Item->bIsDirtyPlate && (Item->IsFinishedMeal() || Item->GetItemID() == 0 || Item->GetItemID() == 2);
 	}
 	FString MapKey(const UWorld* World)
 	{
@@ -69,10 +70,17 @@ void ATutorialTaskManager::CaptureTutorialState()
 	}
 	for (TActorIterator<AItemActor> It(GetWorld()); It; ++It)
 	{
-		if (!IsRecoverableItem(*It) || (It->GetAttachParentActor() && !Holders.Contains(*It))) continue;
+		AActor* Parent = It->GetAttachParentActor();
+		const bool bStored = Cast<AStorageWarehouse>(Parent) || Cast<AMicrowave>(Parent);
+		if (!IsRecoverableItem(*It) || (Parent && !bStored && !Holders.Contains(*It))) continue;
 		FTutorialItemSave& Item = Snapshot.Items.AddDefaulted_GetRef();
 		Item.Item = SaveItem(*It); Item.MenuID = It->GetMenuFoodID(); Item.Transform = It->GetActorTransform();
 		Item.Holder = Holders.Contains(*It) ? Holders[*It] : INDEX_NONE;
+		Item.bCold = It->bNeedsReheating;
+		Item.ReheatCount = It->ReheatCount;
+		Item.Quality = It->GetIngredientQuality();
+		if (bStored) Item.Appliance = Parent->GetFName();
+		if (auto* Oven = Cast<AMicrowave>(Parent)) Item.HeatRemaining = Oven->GetRemainingHeatTime();
 	}
 	for (TActorIterator<AResearchStove> It(GetWorld()); It; ++It)
 	{
@@ -105,11 +113,16 @@ void ATutorialTaskManager::RestoreTutorialState()
 	for (AShootCharacter* Player : Players) Player->ClearHeldItemState();
 	TArray<AItemActor*> Remove;
 	for (TActorIterator<AItemActor> It(GetWorld()); It; ++It)
-		if (IsRecoverableItem(*It) && (!It->GetAttachParentActor() || Cast<AShootCharacter>(It->GetAttachParentActor()))) Remove.Add(*It);
+	{
+		AActor* Parent = It->GetAttachParentActor();
+		if (IsRecoverableItem(*It) && (!Parent || Cast<AShootCharacter>(Parent) || Cast<AMicrowave>(Parent) || Cast<AStorageWarehouse>(Parent)))
+			Remove.Add(*It);
+	}
 	for (AItemActor* Item : Remove) Item->Destroy();
 	for (TActorIterator<AStorageWarehouse> It(GetWorld()); It; ++It)
 		if (const FTutorialContainerSave* Container = Snapshot.Warehouses.FindByPredicate([&](const FTutorialContainerSave& S) { return S.Key == It->GetFName(); }))
 		{
+			It->ChilledMeals.Reset();
 			It->StoredItems = Container->Items; It->OnWarehouseChanged.Broadcast();
 		}
 	for (TActorIterator<AOutdoorBasket> It(GetWorld()); It; ++It)
@@ -135,12 +148,22 @@ void ATutorialTaskManager::RestoreTutorialState()
 		AItemActor* Item = GetWorld()->SpawnActor<AItemActor>(Saved.Item.ItemClass, Saved.Transform, Params);
 		if (!Item) continue;
 		Item->ItemInfoRow = Saved.Item.ItemInfoRow; Item->FoodIdArray = Saved.Item.FoodIdArray; Item->SetMenuFoodID(Saved.MenuID);
-		if (Saved.MenuID >= 0 && !Item->TryPrepareServingPlate())
+		if (Item->IsFinishedMeal() && !Item->TryPrepareServingPlate())
 		{
 			Item->Destroy();
 			continue;
 		}
+		Item->bNeedsReheating = Saved.bCold && !Item->CanServeChilled();
+		Item->ReheatCount = FMath::Max(0, Saved.ReheatCount);
+		Item->SetIngredientQuality(Saved.Quality);
 		if (Players.IsValidIndex(Saved.Holder)) Players[Saved.Holder]->HoldItemInHand(Item, true);
+		else if (!Saved.Appliance.IsNone())
+		{
+			for (TActorIterator<AStorageWarehouse> It(GetWorld()); It; ++It)
+				if (It->GetFName() == Saved.Appliance) { It->ShelveMeal(*Item); break; }
+			for (TActorIterator<AMicrowave> It(GetWorld()); It; ++It)
+				if (It->GetFName() == Saved.Appliance) { It->LoadMeal(*Item, Saved.HeatRemaining); break; }
+		}
 	}
 	for (TActorIterator<AResearchStove> It(GetWorld()); It; ++It)
 		if (const FTutorialResearchSave* Saved = Snapshot.Research.FindByPredicate([&](const FTutorialResearchSave& S) { return S.Key == It->GetFName(); }))

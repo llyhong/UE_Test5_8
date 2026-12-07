@@ -150,6 +150,7 @@ public:
 	FVector GetTossMouth() const;
 	FSphere GetTossHighlightSphere() const;
 	bool CanReceiveToss(int32 IngredientID);
+	FString GetIngredientRejectionHint(int32 IngredientID);
 	bool IsWaitingForPlate() const { return bWaitingForPlate; }
 
 
@@ -255,9 +256,9 @@ protected:
 	void UpdateProgressWidget();
 	/** 收集本机可做的菜品行：MachineID>0 时按菜品表的 MachineID 过滤（菜品 MachineID=0 视为通用）；
 	 *  MachineID<=0 或菜品表未就绪时退回手填的 MenuIDsArray */
-	void CollectCandidateMenus(TArray<FMenuData>& OutMenus) const;
+	void CollectCandidateMenus(TArray<FMenuData>& OutMenus, bool bLockedOnly = false) const;
 	bool FindMatchMenu(int32 FoodMaterialID, FMenuData& matchMenuData);
-	bool CheckMenu(int32 FoodMaterialID, FMenuData& matchMenuData);
+	bool CheckMenu(int32 FoodMaterialID, FMenuData& matchMenuData, bool bLockedOnly = false);
 
 	/** 烹饪完成后生成成品 Actor（受 bSpawnOnCookingFinish 开关控制） */
 	void SpawnCookedActor();

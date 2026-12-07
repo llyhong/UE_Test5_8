@@ -350,14 +350,14 @@ bool ATutorialTaskManager::ResolveIngredientRoute(int32 ItemID, bool bMustStore,
 	{
 		FocusHint = FText::FromString(bMustStore
 			? FString::Printf(TEXT("%s已在背包中。到仓库/冰箱按 E 打开，再存入食材。"), Name)
-			: FString::Printf(TEXT("%s已在背包中，按 B 打开背包，选中它取到手上，再继续当前操作。"), Name));
+			: FString::Printf(TEXT("%s已在背包中，可去现场重新采集一个继续当前操作。"), Name));
 		return bMustStore ? Point(Warehouse()) : true;
 	}
 	if (bMustStore)
 		if (const AItemActor* Held = Player->GetPickingItem())
 			if (!Cast<AOutdoorBasket>(Held) && Held->GetItemID() == ItemID)
 			{
-				FocusHint = FText::FromString(TEXT("先按 B 将手上的食材收进背包，再到仓库/冰箱存入。"));
+				FocusHint = FText::FromString(TEXT("把手上的食材带到仓库/冰箱，按 E 存入。"));
 				return Point(Warehouse());
 			}
 	if (!Source) Source = FindIngredientSource(ItemID, bMustStore);

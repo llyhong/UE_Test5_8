@@ -169,6 +169,9 @@ public:
 	 *  未配置时菜品成品图标仍可用（菜品表 MenuIcon），但食材图标取不到。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Gameplay")
 	TObjectPtr<UDataTable> ItemInfoTable = nullptr;
+	/** MenuDataTable row IDs: lettuce salad, tomato juice, fresh vegetable juice. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Shoot|Fridge", meta=(DisplayName="冷藏后可直接上桌的菜品 ID"))
+	TSet<int32> ChilledServingFoodIDs = {1010, 1011, 1012};
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Gameplay")
 	TObjectPtr<UFoodSystem> foodSystem;
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Gameplay")

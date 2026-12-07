@@ -1,6 +1,8 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "Game/OrderSystem.h"
+#include "Game/MenuShopping.h"
+#include "Game/EconomySystem.h"
 #include "Game/BaseLevelBP.h"
 
 #include "BaseGameInstance.h"
@@ -460,6 +462,29 @@ TArray<int32> AOrderSystem::GetAvailableDailyDishes() const
 	return Result;
 }
 
+bool AOrderSystem::CanPrepareDishToday(int32 FoodID) const
+{
+	return PreparationIssue(FoodID).IsEmpty();
+}
+
+FString AOrderSystem::PreparationIssue(int32 FoodID) const
+{
+	auto* GI = GetGameInstance<UBaseGameInstance>();
+	if (!GI || !GI->foodSystem || !GI->IsRecipeUnlocked(FoodID)) return TEXT("尚未解锁菜谱");
+	const FMenuData Menu = GI->foodSystem->GetMenuData(FoodID);
+	if (Menu.UnlockDay > GetCurrentBusinessDay()) return FString::Printf(TEXT("第 %d 天开放"), Menu.UnlockDay);
+	FString Reason;
+	if (!IsMenuMachinePresent(FoodID, CachedAvailableMachineIDs, Reason)) return Reason;
+	if (CachedPreparedFoodIDs.Contains(FoodID)) return {};
+	for (const auto& Item : Menu.MenuItems)
+	{
+		const int32 Missing = Item.Value - MenuShopping::Stock(GetWorld(), Item.Key);
+		if (Missing > 0)
+			return FString::Printf(TEXT("缺 %d 个%s"), Missing, *GI->foodSystem->GetItemDisplayName(Item.Key));
+	}
+	return {};
+}
+
 TArray<int32> AOrderSystem::GetTeachingOrderFoodIDs(int32 Day) const
 {
 	const FOrderData* Sequence = orderCfg ? orderCfg->DayFoodSequences.Find(Day) : nullptr;
@@ -500,6 +525,7 @@ void AOrderSystem::RefreshDailyMenu()
 	for (int32 ID : Available)
 	{
 		if (DailyMenuIDs.Num() >= Capacity) break;
+		if (GI && GI->foodSystem && GI->foodSystem->GetMenuData(ID).MachineID == EconomyShopItemIDs::Juicer) continue;
 		if (bNeedsDefault || (bDailyMenuInitialized && !KnownAvailableDishes.Contains(ID)))
 			DailyMenuIDs.AddUnique(ID);
 	}
@@ -509,7 +535,7 @@ void AOrderSystem::RefreshDailyMenu()
 
 bool AOrderSystem::ToggleDailyMenuDish(int32 FoodID)
 {
-	if (!IsDailyMenuEditable() || !GetAvailableDailyDishes().Contains(FoodID)) return false;
+	if (!IsDailyMenuEditable()) return false;
 	if (DailyMenuIDs.Contains(FoodID))
 	{
 		if (DailyMenuIDs.Num() <= 1) return false;
@@ -517,7 +543,8 @@ bool AOrderSystem::ToggleDailyMenuDish(int32 FoodID)
 	}
 	else
 	{
-		if (DailyMenuIDs.Num() >= FMath::Max(1, orderCfg->DailyMenuCapacity)) return false;
+		if (!CanPrepareDishToday(FoodID) || !GetAvailableDailyDishes().Contains(FoodID)
+			|| DailyMenuIDs.Num() >= FMath::Max(1, orderCfg->DailyMenuCapacity)) return false;
 		DailyMenuIDs.Add(FoodID);
 	}
 	SaveDailyMenu();
@@ -525,7 +552,7 @@ bool AOrderSystem::ToggleDailyMenuDish(int32 FoodID)
 	return true;
 }
 
-bool AOrderSystem::TryBuildTastingOrder(FOrderData& OutOrder)
+bool AOrderSystem::TryBuildTastingOrder(FOrderData& OutOrder, bool bJuiceOnly)
 {
 	if (!orderCfg || !orderCfg->bEnableDailyMenu
 		|| GetCurrentBusinessDay() <= orderCfg->FixedTutorialThroughDay) return false;
@@ -536,7 +563,9 @@ bool AOrderSystem::TryBuildTastingOrder(FOrderData& OutOrder)
 	for (int32 ID : Candidates)
 	{
 		if (!DailyMenuIDs.Contains(ID) || GI->curSaveGameData->TastedFoodIDs.Contains(ID)) continue;
-		if (ID == LastDailyMenuDish && OrderPool.Num() > 1) continue;
+		if (bJuiceOnly && (!GI->foodSystem || GI->foodSystem->GetMenuData(ID).MachineID != EconomyShopItemIDs::Juicer
+			|| !CanPrepareDishToday(ID))) continue;
+		if (!bJuiceOnly && ID == LastDailyMenuDish && OrderPool.Num() > 1) continue;
 		FString Reason;
 		if (!IsMenuServable(ID, CachedSuppliedItemIDs, Reason)
 			|| !IsMenuMachinePresent(ID, CachedAvailableMachineIDs, Reason)) continue;
@@ -746,6 +775,19 @@ bool AOrderSystem::IsMenuMachinePresent(int32 FoodID, const TSet<int32>& Availab
 
 	// MachineID=0 表示通用，任何机器都能做
 	const int32 MachineID = FS->GetMenuData(FoodID).MachineID;
+	if (MachineID == EconomyShopItemIDs::Juicer)
+	{
+		if (!GI->economySystem || !GI->economySystem->GetOwnedItemCount(MachineID))
+		{
+			OutReason = TEXT("需要榨汁机");
+			return false;
+		}
+		if (GI->curSaveGameData && GetCurrentBusinessDay() < GI->curSaveGameData->JuicerMenuDay)
+		{
+			OutReason = TEXT("榨汁机已安装，明天可上架");
+			return false;
+		}
+	}
 	if (MachineID > 0 && !AvailableMachineIDs.Contains(MachineID))
 	{
 		OutReason = FString::Printf(TEXT("本关没有 MachineID=%d 的加工机器"), MachineID);
@@ -1173,9 +1215,9 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 
 	// 新手引导按天覆盖的前 N 单顺序（ULevelOrderCfg::DayFoodSequences）：
 	// 优先于常规出单逻辑，依次发放；序列发完后当天剩余订单走随机池（该天不再用配置顺序单）
-	bool bTutorialOrder = false;
+	bool bTutorialOrder = TryBuildTastingOrder(OrderData, true);
 	const FOrderData* DaySeq = orderCfg ? orderCfg->DayFoodSequences.Find(Today) : nullptr;
-	if (DaySeq)
+	if (DaySeq && !bTutorialOrder)
 	{
 		// The first-day lesson replenishes lost ingredients until all three plates are served.
 		const bool bFirstDayEggLesson = GetRemainingFirstDayEggOrders() > 0;
@@ -1343,7 +1385,7 @@ bool AOrderSystem::CancelOrderForGuest(AGuestCharacter* Guest)
 	return false;
 }
 
-bool AOrderSystem::PushFoods(const TArray<int>& FoodIDs, bool bPremiumDish)
+bool AOrderSystem::PushFoods(const TArray<int>& FoodIDs, bool bPremiumDish, bool bOverReheated)
 {
 	if (!IsStarted)
 	{
@@ -1409,6 +1451,7 @@ bool AOrderSystem::PushFoods(const TArray<int>& FoodIDs, bool bPremiumDish)
 	// 3. 完成该订单
 	// 先取出绑定客人，避免移除句柄后访问
 	AGuestCharacter* OrderedGuest = BestHandle->Guest;
+	BestHandle->bOverReheated = bOverReheated;
 
 	ABaseLevelBP::AddScore(this, BestHandle->GetOrderSettlementPrice());
 	RecordOrderTiming(*BestHandle);
@@ -1421,13 +1464,13 @@ bool AOrderSystem::PushFoods(const TArray<int>& FoodIDs, bool bPremiumDish)
 	LastServedGuest = OrderedGuest;
 	if (OrderedGuest)
 	{
-		OrderedGuest->OnOrderServed(BestHandle->GetOrderSettlementPrice());
+		OrderedGuest->OnOrderServed(BestHandle->GetOrderSettlementPrice(), bOverReheated);
 	}
 	RecordFirstDayOrderServed();
 	return true;
 }
 
-bool AOrderSystem::PushFoodsForGuest(const TArray<int>& FoodIDs, AGuestCharacter* TargetGuest, bool bPremiumDish)
+bool AOrderSystem::PushFoodsForGuest(const TArray<int>& FoodIDs, AGuestCharacter* TargetGuest, bool bPremiumDish, bool bOverReheated)
 {
 	if (!IsStarted)
 	{
@@ -1497,6 +1540,7 @@ bool AOrderSystem::PushFoodsForGuest(const TArray<int>& FoodIDs, AGuestCharacter
 
 	// 3. 完成该订单
 	AGuestCharacter* OrderedGuest = BestHandle->Guest;
+	BestHandle->bOverReheated = bOverReheated;
 
 	ABaseLevelBP::AddScore(this, BestHandle->GetOrderSettlementPrice());
 	RecordOrderTiming(*BestHandle);
@@ -1509,7 +1553,7 @@ bool AOrderSystem::PushFoodsForGuest(const TArray<int>& FoodIDs, AGuestCharacter
 	LastServedGuest = OrderedGuest;
 	if (OrderedGuest)
 	{
-		OrderedGuest->OnOrderServed(BestHandle->GetOrderSettlementPrice());
+		OrderedGuest->OnOrderServed(BestHandle->GetOrderSettlementPrice(), bOverReheated);
 	}
 	RecordFirstDayOrderServed();
 	return true;

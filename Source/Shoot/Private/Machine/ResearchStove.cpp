@@ -129,6 +129,7 @@ void AResearchStove::Tick(float DeltaTime)
 
 bool AResearchStove::AddFood(AItemActor* Food)
 {
+	if (Food && Food->bNeedsReheating) return false;
 	if (!Food)
 	{
 		OnResearchFailed(TEXT("NoFood"));

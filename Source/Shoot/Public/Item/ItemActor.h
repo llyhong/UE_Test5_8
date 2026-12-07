@@ -178,6 +178,15 @@ public:
 	bool ReserveServingPlate(APlateSystem& PlateSystem);
 	bool TryPrepareServingPlate();
 	bool HasReservedServingPlate() const { return ReservedPlateSystem.IsValid(); }
+	bool IsFinishedMeal() const { return !bIsEmptyPlate && !bIsDirtyPlate && (GetMenuFoodID() >= 0 || !FoodIdArray.IsEmpty()); }
+	bool CanServeChilled() const;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category = "Shoot|Meal")
+	bool bNeedsReheating = false;
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Shoot|Meal")
+	int32 ReheatCount = 0;
+	bool IsOverReheated() const { return ReheatCount >= 3; }
+	float GetTastePercent() const { return 100.f * FMath::Pow(.85f, ReheatCount); }
+	bool bAwaitingReheatPickup = false;
 	bool ReturnServingPlate();
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Item")

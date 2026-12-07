@@ -124,6 +124,13 @@ void AGuestCharacter::RestorePulledChair()
 	PulledChair.Reset();
 }
 
+void AGuestCharacter::RequestReheating()
+{
+	if (GuestState != EGuestState::WaitingFood) return;
+	SeatSpeech->SetLabel(NSLOCTEXT("GuestDining", "Reheat", "这道菜凉了，麻烦用微波炉热一下吧！"), true);
+	GetWorldTimerManager().SetTimer(SeatReplyTimer, this, &AGuestCharacter::HideSeatSpeech, 4.f);
+}
+
 void AGuestCharacter::HideSeatSpeech()
 {
 	GetWorldTimerManager().ClearTimer(SeatReplyTimer);

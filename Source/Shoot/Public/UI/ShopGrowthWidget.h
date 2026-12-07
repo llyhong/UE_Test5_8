@@ -4,6 +4,7 @@
 #include "ShopGrowthWidget.generated.h"
 
 class UBorder;
+class UButton;
 class UImage;
 class UTextBlock;
 class UEditableTextBox;
@@ -22,6 +23,19 @@ public:
 	static void CloseForPlayer(APlayerController* Player);
 	static bool IsOpenForPlayer(const APlayerController* Player);
 
+	/** 找到该玩家当前存在的小店成长簿实例（由关卡 HUD 创建），没有则返回 nullptr */
+	static UShopGrowthWidget* FindForPlayer(const APlayerController* Player);
+
+	/** 托管给统一菜单（PlayerMenuWidget）：隐藏自带背景/关闭按钮，输入模式与显隐都由菜单管 */
+	void SetHostedMode(bool bInHosted);
+	bool IsHostedMode() const { return bHosted; }
+
+	/** 托管模式下的关闭请求回调 */
+	void SetHostCloseHandler(TFunction<void()> InHandler) { HostCloseHandler = MoveTemp(InHandler); }
+
+	/** 托管模式下由菜单切换本页显隐（不动输入模式） */
+	void SetHostedVisible(bool bVisible);
+
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
@@ -36,6 +50,12 @@ protected:
 private:
 	void Refresh();
 	void MoveRoute(int32 Direction);
+
+	/** 面板固定为商城同款位置 / 尺寸（1600x900 设计坐标系里的 100,170 / 1400x656） */
+	void ApplyPanelAnchors();
+
+	/** 按 bHosted 切换自带背景 / 关闭按钮的可见性 */
+	void ApplyHostedChrome();
 	UFUNCTION()
 	void ShowRoute();
 	UFUNCTION()
@@ -115,10 +135,16 @@ private:
 	TArray<TObjectPtr<UTextBlock>> ChapterRewardTexts;
 	UPROPERTY()
 	TObjectPtr<UEditableTextBox> NameBox;
+	UPROPERTY()
+	TObjectPtr<UButton> CloseButton;
 	TArray<FText> PendingStamps;
 	float StampSeconds = 0;
 	float RefreshSeconds = 0;
 	bool bOpen = false;
+	/** 是否由统一菜单（PlayerMenuWidget）托管 */
+	bool bHosted = false;
+	/** 托管模式下的关闭请求回调 */
+	TFunction<void()> HostCloseHandler;
 	bool bPreviousCursor = false;
 	bool bLocateChapter = false;
 	bool bDragging = false;

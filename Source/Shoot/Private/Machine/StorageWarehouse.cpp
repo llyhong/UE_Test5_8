@@ -29,6 +29,12 @@ bool AStorageWarehouse::IsLockedWhileOpen() const
 
 AStorageWarehouse::AStorageWarehouse()
 {
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Original(TEXT("/Game/_LOCAL/Props_Whitebox/SM_Fridge"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Case(TEXT("/Game/_LOCAL/Props_Whitebox/SM_FridgeCase"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> Door(TEXT("/Game/_LOCAL/Props_Whitebox/SM_FridgeDoor"));
+	FridgeReferenceMesh = Original.Object;
+	FridgeCaseMesh = Case.Object;
+	FridgeDoorMesh = Door.Object;
 	PrimaryActorTick.bCanEverTick = false;
 
 	// 外观模型作为根组件，交互球挂在其上
@@ -86,6 +92,48 @@ void AStorageWarehouse::OnConstruction(const FTransform& Transform)
 
 	// 编辑器视口预览：改 InteractionRadius 立刻反映到组件上
 	ApplyInteractionScale();
+}
+
+bool AStorageWarehouse::StoreMeal(AShootCharacter& Player)
+{
+	AItemActor* Meal = Player.GetPickingItem();
+	if (!IsValid(Meal) || !Meal->IsFinishedMeal() || ChilledMeals.Contains(Meal)) return false;
+	if (!Meal->bNeedsReheating && !Meal->TryPrepareServingPlate()) return false;
+	ShelveMeal(*Meal);
+	Player.ClearHeldItemState();
+	ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::RefrigerateMeal, Meal->GetMenuFoodID(), this);
+	OnWarehouseChanged.Broadcast();
+	return true;
+}
+
+void AStorageWarehouse::ShelveMeal(AItemActor& Meal)
+{
+	Meal.bNeedsReheating = !Meal.CanServeChilled();
+	Meal.DeAttachMeshToSocket();
+	Meal.AttachMeshToSocket(WarehouseMesh, NAME_None);
+	Meal.SetActorEnableCollision(false);
+	Meal.SetActorHiddenInGame(true);
+	Meal.SetItemState(EItemState::EIS_Equipped);
+	ChilledMeals.AddUnique(&Meal);
+}
+
+void AStorageWarehouse::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (Reason == EEndPlayReason::Destroyed)
+		for (AItemActor* Meal : ChilledMeals)
+			if (IsValid(Meal)) Meal->Destroy();
+	Super::EndPlay(Reason);
+}
+
+bool AStorageWarehouse::TakeMeal(AShootCharacter& Player, AItemActor* Meal)
+{
+	if (Player.GetPickingItem() || !IsValid(Meal) || !ChilledMeals.RemoveSingle(Meal)) return false;
+	Meal->SetActorHiddenInGame(false);
+	Player.HoldItemInHand(Meal);
+	Meal->SetActorEnableCollision(true);
+	ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::RetrieveMeal, Meal->GetMenuFoodID(), this);
+	OnWarehouseChanged.Broadcast();
+	return true;
 }
 
 void AStorageWarehouse::ApplyInteractionScale()
@@ -349,6 +397,7 @@ bool AStorageWarehouse::ConsumeOne(TSubclassOf<AItemActor> ItemClass)
 		FInventorySlot& Slot = StoredItems[i];
 		if (Slot.ItemClass == ItemClass)
 		{
+			const FString ConsumedName = Slot.DisplayName;
 			Slot.Quantity--;
 			if (Slot.Quantity <= 0)
 			{
@@ -358,7 +407,7 @@ bool AStorageWarehouse::ConsumeOne(TSubclassOf<AItemActor> ItemClass)
 			if (GEngine)
 			{
 				GEngine->AddOnScreenDebugMessage(-1, 2.f, FColor::Yellow,
-					FString::Printf(TEXT("[仓库] 消耗 %s，剩余 %d 种"), *Slot.DisplayName, StoredItems.Num()));
+					FString::Printf(TEXT("[仓库] 消耗 %s，剩余 %d 种"), *ConsumedName, StoredItems.Num()));
 			}
 			return true;
 		}

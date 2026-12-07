@@ -20,7 +20,8 @@ namespace EconomyShopItemIDs
 	constexpr int32 TrayMedium = 2002; // 托盘·中：一次收纳 6 个空碟
 	constexpr int32 TrayLarge = 2003;  // 托盘·大：一次收纳 8 个空碟
 	constexpr int32 PanUpgrade = 2004; // 煎锅升级：每级所有灶台烹饪速度 +10%（可买 3 次）
-	constexpr int32 Juicer = 2005;     // 榨汁机：解锁榨汁机设备与果汁菜品
+	constexpr int32 Juicer = 2005;
+	constexpr int32 JuicerPrice = 600;
 }
 
 /**
@@ -169,7 +170,8 @@ public:
 	/** 订单完成：增加声誉 + 获得金钱（Money 由 OrderPrice 换算），并扣除食材成本。
 	 *  返回本次实际入账的金钱（不含食材成本扣除），供结算飘字等反馈直接用真实收益。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Economy")
-	int32 OnOrderCompleted(int32 OrderPrice, bool bWildOrder = false);
+	int32 OnOrderCompleted(int32 OrderPrice, bool bWildOrder = false, bool bOverReheated = false);
+	int32 SettleDishes(int32 OrderPrice, bool bWildOrder, bool bOverReheated, const TArray<int32>& FoodIDs);
 
 	/** 订单失败：扣除声誉 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Economy")
@@ -201,6 +203,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Economy")
 	int32 GetOwnedItemCount(int32 ItemID) const;
 
+	/** Record ingredient units bought with cash. Their order cost is already paid. */
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Economy")
+	void RecordIngredientPurchase(const TMap<int32, int32>& ItemQuantities);
+
 	/** 直接增减（调试/外部调用） */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Economy")
 	void AddReputation(int32 Delta);
@@ -225,6 +231,7 @@ private:
 	int32 Reputation = 0;
 	int32 Money = 0;
 	TMap<int32, int32> OwnedProps;
+	TMap<int32, int32> PaidIngredientUnits;
 
 	/** 当日未付账单累计（不写档；由赛季日结取走） */
 	int32 UnpaidBills = 0;

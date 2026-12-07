@@ -21,6 +21,11 @@ struct FTutorialItemSave
 	UPROPERTY() FTransform Transform;
 	UPROPERTY() int32 MenuID = -1;
 	UPROPERTY() int32 Holder = INDEX_NONE;
+	UPROPERTY() FName Appliance;
+	UPROPERTY() bool bCold = false;
+	UPROPERTY() float HeatRemaining = 0.f;
+	UPROPERTY() int32 ReheatCount = 0;
+	UPROPERTY() EIngredientQuality Quality = EIngredientQuality::Normal;
 };
 
 USTRUCT()

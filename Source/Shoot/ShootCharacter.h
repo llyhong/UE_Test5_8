@@ -23,7 +23,6 @@ class ADesk;
 class AFoodSpawnOther;
 class ACookingMachine;
 class UHUDWidget;
-class UInventoryWidget;
 class AAnimalCharacter;
 class UShootAnimInstance;
 class APlant;
@@ -218,14 +217,6 @@ private:
 	UPROPERTY(EditAnywhere, Category = "Shoot|Inventory")
 	int32 InventoryCapacity = 0;
 
-	// 背包界面 Widget 类(蓝图继承 UInventoryWidget)
-	UPROPERTY(EditAnywhere, Category = "Shoot|Inventory")
-	TSubclassOf<UUserWidget> InventoryWidgetClass;
-
-	// 当前打开的背包 Widget 实例(仅持有一个，关闭时不销毁，再次打开复用)
-	UPROPERTY()
-	TObjectPtr<UInventoryWidget> InventoryWidget;
-
 	UPROPERTY(EditAnywhere, Category = "Shoot|Weapon")
 	AWeapon* EquippedWeapon;
 
@@ -303,25 +294,13 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Shoot|Input")
 	UInputAction* WheelAction;//
 
-	/** 放入背包 Input Action (Q 键) */
-	UPROPERTY(EditAnywhere, Category = "Shoot|Input")
-	UInputAction* StoreToInventoryAction;
-
-	/** 从背包取出(生成到手上) Input Action */
-	UPROPERTY(EditAnywhere, Category = "Shoot|Input")
-	UInputAction* TakeOutInventoryAction;
-
-	/** 打开/关闭背包界面 Input Action (B 键) */
-	UPROPERTY(EditAnywhere, Category = "Shoot|Input")
-	UInputAction* OpenInventoryAction;
-
-	/** 打开/关闭商店界面 Input Action (P 键) */
-	UPROPERTY(EditAnywhere, Category = "Shoot|Input")
-	UInputAction* OpenShopAction;
-
 	/** 冲刺 Input Action (LeftShift)：按住加速移动，松开恢复 */
 	UPROPERTY(EditAnywhere, Category = "Shoot|Input")
 	UInputAction* RushAction;
+
+	/** 打开/关闭统一界面 Input Action (Tab)：商城 / 小店成长簿 等页签的入口，键位在 IMC 里配置 */
+	UPROPERTY(EditAnywhere, Category = "Shoot|Input")
+	UInputAction* ToggleMenuAction;
 
 	// ============ 冲刺 / 速度 ============
 	/** 常规行走速度（RushEnd 恢复到此值） */
@@ -754,23 +733,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Inventory")
 	bool IsInventoryFull() const;
 
-	// 把当前手上的物品(PickingItem)记录进背包并销毁之(手上无物品则无效)。
-	UFUNCTION(BlueprintCallable, Category = "Shoot|Inventory")
-	void StoreHeldItemToInventory();
-
-	// 从背包取出指定槽位物品：按记录的类型在手上重新生成 Actor 并作为 PickingItem 持有。
-	// 取出成功后该槽位从背包移除并广播 OnInventoryChanged。返回生成的 Actor(失败返回 nullptr)。
-	UFUNCTION(BlueprintCallable, Category = "Shoot|Inventory")
-	AItemActor* TakeOutInventoryItem(int32 SlotIndex);
-
-	// 取出背包中第一个物品(快捷键用)
-	UFUNCTION(BlueprintCallable, Category = "Shoot|Inventory")
-	void TakeOutFirstInventoryItem();
-
-	// 打开/关闭背包界面(B 键触发)；已打开则关闭，否则创建并刷新。
-	UFUNCTION(BlueprintCallable, Category = "Shoot|Inventory")
-	void ToggleInventory();
-
 	// 背包变化事件(物品增删时广播)
 	UPROPERTY(BlueprintAssignable, Category = "Shoot|Inventory")
 	FOnInventoryChanged OnInventoryChanged;
@@ -827,6 +789,22 @@ protected:
 
 	/** E 键松开：结束"按住范围拾取"状态 */
 	void PickReleased(const FInputActionValue& Value);
+	void CancelFridgePress();
+	void BeginFridgePress();
+	void OpenFridge();
+	friend class UKitchenFridgeWidget;
+	friend class FKitchenFridgeFlowTest;
+	bool CanUseFridge() const;
+	bool IsFacingFridgeForStorage() const;
+	bool TakeFridgeIngredient(TSubclassOf<AItemActor> Ingredient);
+	void CloseFridge();
+	TWeakObjectPtr<AStorageWarehouse> ActiveFridge;
+	UPROPERTY(Transient)
+	TObjectPtr<class UKitchenFridgeWidget> FridgeWidget;
+	UPROPERTY(Transient)
+	TSubclassOf<AItemActor> LastFridgeIngredient;
+	FString LastFridgeIngredientName;
+	FTimerHandle FridgeHoldTimer;
 
 	// ============ 交互动画期间的输入缓冲 ============
 	/** 交互动画（拾取/采集/浇水）播放中按下的 E 会被记下，动画结束后在 PickBufferWindow 内补执行一次。
@@ -883,7 +861,7 @@ protected:
 	
 	void PushFoodComplete(const FInputActionValue& Value);
 	
-	/** 打开/关闭商店界面 (P 键) */
+	/** 打开/关闭商店界面（统一界面里的“商城”页签） */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Shop")
 	void ToggleShop();
 
@@ -1179,6 +1157,9 @@ private:
 	// —— 食物箱剩余数量 HUD 提示 ——
 	/** 懒获取本关卡常驻 HUD（从 ABaseLevelBP 取，缓存以避免每帧查找） */
 	UHUDWidget* GetHUDWidget();
+	/** 打开/关闭统一界面（Tab 键）：商城 / 小店成长簿 等页签的入口 */
+	void TogglePlayerMenu();
+	/** 打开/关闭统一界面的“小店成长簿”页签 */
 	void ToggleShopGrowth();
 
 	/** 缓存的 HUD 指针 */

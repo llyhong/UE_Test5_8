@@ -19,6 +19,7 @@
 #include "Item/HarvestBasketArea.h"
 #include "Machine/ResearchStove.h"
 #include "Machine/StorageWarehouse.h"
+#include "Machine/Microwave.h"
 #include "Machine/CookingMachine.h"
 #include "Machine/GateCounter.h"
 #include "Machine/Dishwasher.h"
@@ -469,6 +470,28 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 	if (bNewSave) RestoreTutorialState();
 	if (Day == 2)
 	{
+		// Use the soup already prepared for the first day-two customer.
+		const FActiveTask* Soup = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
+		{
+			return Task.Row.TaskType == ETutorialTaskType::CollectDish && Task.Row.TargetItemID == 1002;
+		});
+		if (Soup && UGameplayStatics::GetActorOfClass(this, AStorageWarehouse::StaticClass())
+			&& UGameplayStatics::GetActorOfClass(this, AMicrowave::StaticClass()))
+		{
+			auto AddLesson = [&](int32 Key, ETutorialTaskType Type, const TCHAR* Title, const TCHAR* Hint)
+			{
+				auto& Row = ActiveTasks.AddDefaulted_GetRef().Row;
+				Row.Day = 2;
+				Row.StepOrder = Key;
+				Row.TaskType = Type;
+				Row.TargetItemID = 1002;
+				Row.Description = FText::FromString(Title);
+				Row.HintText = FText::FromString(Hint);
+			};
+			AddLesson(201, ETutorialTaskType::RefrigerateMeal, TEXT("把番茄汤连盘冷藏"), TEXT("端着番茄汤走近冰箱，面向冰箱按 E 存入。这盘汤会继续占用一只碟子。"));
+			AddLesson(202, ETutorialTaskType::RetrieveMeal, TEXT("从冰箱取出番茄汤"), TEXT("空手面向冰箱按 E 打开面板，选择标有“待加热”的番茄汤。开启快捷取料时请长按 E。"));
+			AddLesson(203, ETutorialTaskType::CollectReheatedMeal, TEXT("用微波炉复热并取回番茄汤"), TEXT("端着汤在微波炉旁按 E 就能离开。进度条走完后，汤会自动放到出餐托板上，回来按 E 端走。"));
+		}
 		for (int32 ID : {0, 2})
 		{
 			FActiveTask Supply;
@@ -484,7 +507,11 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 	ActiveTasks.Sort([](const FActiveTask& A, const FActiveTask& B)
 	{
 		// Keep the existing day-two save keys for harvest and service.
-		const auto SortKey = [](int32 Step) { return Step >= 101 && Step <= 107 ? 50 + Step - 100 : Step * 10; };
+		const auto SortKey = [](int32 Step)
+		{
+			if (Step >= 201 && Step <= 203) return 110 + Step - 200;
+			return Step >= 101 && Step <= 107 ? 50 + Step - 100 : Step * 10;
+		};
 		return SortKey(A.Row.StepOrder) < SortKey(B.Row.StepOrder);
 	});
 	if (Day == 2)
@@ -935,6 +962,13 @@ AActor* ATutorialTaskManager::FindTargetActor(const FActiveTask& Task) const
 	case ETutorialTaskType::EquipBasket:
 		for (TActorIterator<AOutdoorBasket> It(World); It; ++It)
 			if (!It->GetAttachParentActor()) Best = Better(Best, *It);
+		break;
+	case ETutorialTaskType::RefrigerateMeal:
+	case ETutorialTaskType::RetrieveMeal:
+		for (TActorIterator<AStorageWarehouse> It(World); It; ++It) Best = Better(Best, *It);
+		break;
+	case ETutorialTaskType::CollectReheatedMeal:
+		for (TActorIterator<AMicrowave> It(World); It; ++It) Best = Better(Best, *It);
 		break;
 	case ETutorialTaskType::OpenBusiness:
 		for (TActorIterator<AGateCounter> It(World); It; ++It) Best = Better(Best, *It);

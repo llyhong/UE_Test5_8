@@ -30,6 +30,11 @@ class SHOOT_API UMySaveGame : public USaveGame
 	TArray<int> Achievement;
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Basic")
 	TMap<int,int> PropMap; // 道具表 , <ID,数量>
+	/** Ingredient units already paid for in the shop and not yet consumed by an order. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Economy")
+	TMap<int32, int32> PaidIngredientUnits;
+	UPROPERTY(SaveGame)
+	int32 JuicerMenuDay = 0;
 
 	// —— 开罗式经营模拟（UBusinessSimulation）持久化字段 ——
 	/** 游戏内日期（年 / 月 / 日） */

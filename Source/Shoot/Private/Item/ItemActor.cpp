@@ -466,8 +466,19 @@ bool AItemActor::ReserveServingPlate(APlateSystem& PlateSystem)
 	return true;
 }
 
+bool AItemActor::CanServeChilled() const
+{
+	const auto* GI = GetGameInstance<UBaseGameInstance>();
+	if (!GI) return false;
+	if (FoodIdArray.IsEmpty()) return GI->ChilledServingFoodIDs.Contains(GetMenuFoodID());
+	for (int32 ID : FoodIdArray)
+		if (!GI->ChilledServingFoodIDs.Contains(ID)) return false;
+	return true;
+}
+
 bool AItemActor::TryPrepareServingPlate()
 {
+	if (bNeedsReheating) return false;
 	if (HasReservedServingPlate() || UGameplayStatics::GetCurrentLevelName(this) != TEXT("Kitchen_New")) return true;
 	const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
 	APlateSystem* Plates = GI && GI->curLevelBP ? GI->curLevelBP->PlateSystem.Get() : nullptr;

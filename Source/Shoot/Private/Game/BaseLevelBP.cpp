@@ -28,11 +28,20 @@
 #include "UI/SeasonDailyCardWidget.h"
 #include "UI/SeasonWarningWidget.h"
 #include "UI/SeasonEndingWidget.h"
+#include "UI/PlayerMenuWidget.h"
+#include "ShootCharacter.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Paths.h"
+#include "Misc/FileHelper.h"
+#include "UnrealClient.h"
+#include "Containers/Ticker.h"
+#include "Blueprint/WidgetTree.h"
 #include "Game/BusinessTime.h"
 #include "Game/BusinessSimulation.h"
 #include "Engine/DirectionalLight.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
+#include "Item/Plant.h"
 #include "UObject/ConstructorHelpers.h"
 #include "Machine/Dishwasher.h"
 
@@ -59,6 +68,21 @@ void ABaseLevelBP::BeginPlay()
 {
     Cast<UBaseGameInstance>(GetGameInstance())->curLevelBP = this;
 	Super::BeginPlay();
+	// 调试：命令行带 -AutoUIShot 时自动开合统一界面并截图（不依赖角色，关卡蓝图一定存在）
+	if (FString(FCommandLine::Get()).Contains(TEXT("AutoUIShot")))
+	{
+		// 选角界面挂在 ZOrder 200，会盖住统一界面，截图模式下直接关掉选角流程
+		if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
+		{
+			GI->bEnableCharacterSelect = false;
+			UE_LOG(LogTemp, Log, TEXT("[AutoUIShot] 已关闭选角流程"));
+			ScheduleAutoUIShots();
+		}
+		else
+		{
+			ScheduleAutoUIShots();
+		}
+	}
 	if (ShopGrowth::IsKitchen(this))
 		GetWorldTimerManager().SetTimer(GrowthRefreshTimer, this, &ABaseLevelBP::RefreshShopGrowth, 0.25f, true);
 
@@ -305,6 +329,221 @@ else
 			TS->UpdateSun();
 		}
 	}
+}
+
+void ABaseLevelBP::ScheduleAutoUIShots()
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return;
+	}
+
+	UE_LOG(LogTemp, Log, TEXT("[AutoUIShot] 调度开始（World paused=%d）"), World->IsPaused() ? 1 : 0);
+
+	auto Shot = [](const TCHAR* Name)
+	{
+		const FString Dir = FPaths::Combine(FPaths::ProjectSavedDir(), TEXT("Screenshots"));
+		IFileManager::Get().MakeDirectory(*Dir, true);
+		FScreenshotRequest::RequestScreenshot(FPaths::Combine(Dir, FString(Name)), true, false);
+		UE_LOG(LogTemp, Log, TEXT("[AutoUIShot] %s"), Name);
+	};
+
+	auto OpenMenu = [this](int32 Tab)
+	{
+		for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (APlayerController* PC = It->Get(); PC && PC->IsLocalController())
+			{
+				UPlayerMenuWidget::ToggleForPlayer(PC, Cast<AShootCharacter>(PC->GetPawn()), Tab);
+				break;
+			}
+		}
+	};
+
+	auto CloseMenu = [this]()
+	{
+		for (auto It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			if (APlayerController* PC = It->Get(); PC && PC->IsLocalController())
+			{
+				UPlayerMenuWidget::CloseForPlayer(PC);
+				break;
+			}
+		}
+	};
+
+	// 关卡开始可能处于暂停 / 等待状态，Game 计时器不会推进，这里用真实时间的 Core Ticker
+	TWeakObjectPtr<ABaseLevelBP> WeakThis(this);
+	TSharedPtr<float> Elapsed = MakeShared<float>(0.f);
+	TSharedPtr<int32> Step = MakeShared<int32>(0);
+	TSharedPtr<bool> bSelectSkipped = MakeShared<bool>(false);
+	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
+		[WeakThis, Elapsed, Step, bSelectSkipped, Shot, OpenMenu, CloseMenu](float Delta) -> bool
+	{
+		if (!WeakThis.IsValid())
+		{
+			return false;
+		}
+		*Elapsed += Delta;
+
+		// 兜底：万一选角界面还是弹出来了，直接按第一个可选角色确认掉
+		if (!*bSelectSkipped && *Elapsed >= 2.f)
+		{
+			*bSelectSkipped = true;
+			if (ABaseLevelBP* Self = WeakThis.Get())
+			{
+				if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(Self->GetGameInstance()))
+				{
+					if (GI->CharacterSelectWidget)
+					{
+						const TArray<int32> IDs = GI->GetSelectableRoleIDs();
+						GI->ConfirmRoleSelection(IDs.Num() > 0 ? IDs[0] : GI->SelectedRoleID);
+						UE_LOG(LogTemp, Log, TEXT("[AutoUIShot] 兜底确认选角"));
+					}
+				}
+			}
+		}
+
+		if (*Step == 0 && *Elapsed >= 3.f)
+		{
+			*Step = 1;
+			// 诊断：界面未打开时，成长簿各背景层必须都是 Collapsed(1)
+			if (ABaseLevelBP* Self = WeakThis.Get())
+			{
+				if (APlayerController* PC = Self->GetWorld()->GetFirstPlayerController())
+				{
+					if (UShopGrowthWidget* Book = UShopGrowthWidget::FindForPlayer(PC))
+					{
+						auto Vis = [](UWidget* W) { return W ? static_cast<int32>(W->GetVisibility()) : -1; };
+						UWidgetTree* Tree = Book->WidgetTree;
+						UE_LOG(LogTemp, Log, TEXT("[AutoUIShot] Growth widget=%d Blur=%d Shadow=%d Backdrop=%d"),
+							static_cast<int32>(Book->GetVisibility()),
+							Vis(Tree ? Tree->FindWidget(TEXT("GrowthBackdropBlur")) : nullptr),
+							Vis(Tree ? Tree->FindWidget(TEXT("GrowthPanelShadow")) : nullptr),
+							-1);
+					}
+					else
+					{
+						UE_LOG(LogTemp, Log, TEXT("[AutoUIShot] 未找到成长簿控件"));
+					}
+				}
+			}
+			Shot(TEXT("Menu_Closed.png"));
+		}
+		else if (*Step == 1 && *Elapsed >= 4.f)
+		{
+			*Step = 2;
+			OpenMenu(static_cast<int32>(EPlayerMenuTab::Shop));
+		}
+		else if (*Step == 2 && *Elapsed >= 5.5f)
+		{
+			*Step = 3;
+			Shot(TEXT("Menu_Shop.png"));
+		}
+		else if (*Step == 3 && *Elapsed >= 6.5f)
+		{
+			*Step = 4;
+			OpenMenu(static_cast<int32>(EPlayerMenuTab::Growth));
+		}
+		else if (*Step == 4 && *Elapsed >= 8.f)
+		{
+			*Step = 5;
+			Shot(TEXT("Menu_Growth.png"));
+		}
+		else if (*Step == 5 && *Elapsed >= 9.f)
+		{
+			*Step = 6;
+			CloseMenu();
+		}
+		else if (*Step == 6 && *Elapsed >= 10.f)
+		{
+			*Step = 7;
+			Shot(TEXT("Menu_ClosedAfter.png"));
+		}
+		else if (*Step == 7 && *Elapsed >= 10.5f)
+		{
+			*Step = 8;
+			// 验证植被名牌：把本地玩家挪到最近一株植被旁边并转向它
+			if (ABaseLevelBP* Self = WeakThis.Get())
+			{
+				UWorld* World = Self->GetWorld();
+				TArray<AActor*> Plants;
+				UGameplayStatics::GetAllActorsOfClass(World, APlant::StaticClass(), Plants);
+				APlayerController* PC = World ? World->GetFirstPlayerController() : nullptr;
+				APawn* Pawn = PC ? PC->GetPawn() : nullptr;
+				APlant* Best = nullptr;
+				float BestDist = TNumericLimits<float>::Max();
+				for (AActor* Actor : Plants)
+				{
+					APlant* Plant = Cast<APlant>(Actor);
+					if (!IsValid(Plant) || !Pawn)
+					{
+						continue;
+					}
+					// 优先挑能解析出果实物品名的植株（这样名牌能显示中文名，验证才有效）
+					if (Plant->GetFruitItemID() < 0)
+					{
+						continue;
+					}
+					const float Dist = FVector::DistSquared(Plant->GetActorLocation(), Pawn->GetActorLocation());
+					if (Dist < BestDist)
+					{
+						BestDist = Dist;
+						Best = Plant;
+					}
+				}
+				UE_LOG(LogTemp, Log, TEXT("[AutoUIShot] 场景植被数量=%d，选中=%s"),
+					Plants.Num(), Best ? *Best->GetName() : TEXT("无"));
+				if (Best && Pawn)
+				{
+					// 从玩家当前所在的一侧靠近植株，避免传送到围栏/箱子里
+					const FVector PlantLoc = Best->GetActorLocation();
+					FVector Dir = Pawn->GetActorLocation() - PlantLoc;
+					Dir.Z = 0.f;
+					Dir = Dir.GetSafeNormal();
+					if (Dir.IsNearlyZero())
+					{
+						Dir = FVector(-1.f, 0.f, 0.f);
+					}
+					// 植被交互球只有 64cm 半径，站太远不会触发重叠，这里贴到 50cm
+					const FVector Dest = PlantLoc + Dir * 50.f + FVector(0.f, 0.f, 90.f);
+					Pawn->SetActorLocation(Dest, false, nullptr, ETeleportType::TeleportPhysics);
+					FRotator Look = (PlantLoc + FVector(0.f, 0.f, 30.f) - Dest).Rotation();
+					Look.Pitch = FMath::Clamp(Look.Pitch, -25.f, 5.f);
+					PC->SetControlRotation(Look);
+					Pawn->SetActorRotation(FRotator(0.f, Look.Yaw, 0.f));
+				}
+			}
+		}
+		else if (*Step == 8 && *Elapsed >= 13.f)
+		{
+			*Step = 9;
+			// 采掉当前这株，验证“重新长成”时的倒计时名牌（此时角色已在范围内，InteractingCharacter 才有效）
+			if (ABaseLevelBP* Self = WeakThis.Get())
+			{
+				APlayerController* PC = Self->GetWorld() ? Self->GetWorld()->GetFirstPlayerController() : nullptr;
+				AShootCharacter* Character = PC ? Cast<AShootCharacter>(PC->GetPawn()) : nullptr;
+				APlant* Overlapping = Character ? Character->GetOverlappingPlant() : nullptr;
+				const bool bHarvested = Overlapping ? Overlapping->HarvestForCharacter(Character) : false;
+				UE_LOG(LogTemp, Log, TEXT("[AutoUIShot] 重叠植被=%s 采摘=%d 剩余恢复=%.1f 秒"),
+					Overlapping ? *Overlapping->GetName() : TEXT("无"), bHarvested ? 1 : 0,
+					Overlapping ? Overlapping->GetWildRegrowRemaining() : 0.f);
+			}
+		}
+		else if (*Step == 9 && *Elapsed >= 14.6f)
+		{
+			*Step = 10;
+			// 采下果实后自然弹出的右侧「食材获得」卡（打烊期间直接到手，会走提示）
+			Shot(TEXT("Food_Toast.png"));
+		}
+		else if (*Step == 10 && *Elapsed >= 16.5f)
+		{
+			*Step = 12;
+			Shot(TEXT("Plant_Tag.png"));
+		}
+		return *Step < 12;
+	}));
 }
 
 void ABaseLevelBP::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -1133,11 +1372,12 @@ void ABaseLevelBP::SettleTableOrder(const UOrderHandle* Handle, const FOrderData
 		if (GI->economySystem)
 		{
 			const int32 SalesBefore = GI->businessSimulation ? GI->businessSimulation->TodaySales : 0;
-			Gain = GI->economySystem->OnOrderCompleted(Price, bWild);
+			const bool bOverReheated = Handle && Handle->bOverReheated;
+			Gain = GI->economySystem->SettleDishes(Price, bWild, bOverReheated, Order.FoodIDs);
 			ShopGrowth::RecordSale(*GI, Order, GI->businessSimulation && GI->businessSimulation->TodaySales > SalesBefore);
 
 			// 准时完成给小费：单独入账，让“手快”直接变成可见收益
-			if (bOnTime && TipRateOnTime > 0.f && Price > 0)
+			if (!bOverReheated && bOnTime && TipRateOnTime > 0.f && Price > 0)
 			{
 				const float Satisfaction = IsValid(Handle->Guest) ? Handle->Guest->Satisfaction : 1.f;
 				const float BaseTip = Price * FMath::Clamp(TipRateOnTime, 0.f, 1.f);
@@ -1155,7 +1395,7 @@ void ABaseLevelBP::SettleTableOrder(const UOrderHandle* Handle, const FOrderData
 
 			// 窗边满意奖励：独立于“准时”，只要把想坐窗边的客人安排到窗边座位就发放。
 			// 单独入账并单独飘字，玩家能明确看到“安排窗边 = 多赚钱”，安排与否不再无所谓。
-			if (Handle && Handle->Guest && Handle->Guest->IsWindowRequestFulfilled()
+			if (!bOverReheated && Handle && Handle->Guest && Handle->Guest->IsWindowRequestFulfilled()
 				&& WindowSeatBonusRate > 0.f && Price > 0)
 			{
 				WindowBonus = FMath::Max(1, FMath::RoundToInt(Price * FMath::Clamp(WindowSeatBonusRate, 0.f, 1.f)));

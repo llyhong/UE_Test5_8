@@ -84,8 +84,19 @@ public:
 	/** 打开/关闭某位本地玩家的商店（每位玩家独立一份） */
 	static void ToggleForPlayer(APlayerController* PC, AShootCharacter* Character);
 
+	/** 取得（没有则创建）该玩家的商店实例，不改变可见性；统一菜单用它在页签里托管商店页 */
+	static UShopScreenWidget* GetOrCreateForPlayer(APlayerController* PC, AShootCharacter* Character);
+
+	/** 托管模式：由统一菜单负责背景与输入模式，隐藏自带的标题/背景/关闭按钮 */
+	void SetHostedMode(bool bInHosted);
+	bool IsHostedMode() const { return bHosted; }
+
+	/** 托管模式下用户要求关闭（点关闭按钮等）时回调统一菜单 */
+	void SetHostCloseHandler(TFunction<void()> InHandler) { HostCloseHandler = MoveTemp(InHandler); }
+
 	/** 刷新金钱显示与当前页签内容 */
 	void Refresh();
+	static int32 GetIngredientPrice(int32 ItemID, bool& bOutAvailable);
 
 	/** 购买设备（卡片按钮回调） */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Shop")
@@ -126,13 +137,14 @@ private:
 	void CloseSelf();
 
 	void GatherIngredientSources();
-	int32 GetIngredientPrice(int32 ItemID, bool& bOutAvailable) const;
+
 	FString GetItemDisplayNameSafe(int32 ItemID) const;
 
 	class UWidget* BuildOfferCard(int32 OfferIndex, int32 Level, const FString& StatusText,
 		bool bButtonEnabled, const FString& ButtonLabel);
 	class UWidget* BuildIngredientCard(int32 ItemID, const FString& ItemName, class UTexture2D* Icon,
 		bool bWildOnly, int32 Price, bool bAffordable);
+
 
 	UPROPERTY()
 	TObjectPtr<UCanvasPanel> ContentHost = nullptr;
@@ -151,7 +163,6 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UButton> TabEquipmentButton = nullptr;
-
 	UPROPERTY()
 	TObjectPtr<UButton> TabIngredientButton = nullptr;
 
@@ -161,14 +172,29 @@ private:
 	UPROPERTY()
 	TObjectPtr<UTextBlock> TabIngredientText = nullptr;
 
-	UPROPERTY()
-	TObjectPtr<UDataTable> IngredientTable = nullptr;
+
 
 	UPROPERTY()
 	TObjectPtr<USoundBase> BuySound = nullptr;
 
 	UPROPERTY()
 	TObjectPtr<USoundBase> FailSound = nullptr;
+
+	/** 自带外观（背景模糊 / 薄纱 / 标题与装饰 / 关闭按钮），托管模式下整体隐藏 */
+	UPROPERTY()
+	TObjectPtr<class UBackgroundBlur> OwnBackdropBlur = nullptr;
+
+	UPROPERTY()
+	TObjectPtr<UBorder> OwnVeil = nullptr;
+
+	UPROPERTY()
+	TObjectPtr<UCanvasPanel> OwnChrome = nullptr;
+
+	UPROPERTY()
+	TObjectPtr<UButton> OwnCloseButton = nullptr;
+
+	/** 按 bHosted 切换自带外观的可见性 */
+	void ApplyHostedChrome();
 
 	TWeakObjectPtr<APlayerController> OwnerController;
 	TWeakObjectPtr<AShootCharacter> OwnerPawn;
@@ -177,8 +203,14 @@ private:
 	TMap<int32, TSubclassOf<class AItemActor>> IngredientClasses;
 	TMap<int32, FDataTableRowHandle> IngredientRows;
 	bool bGatheredIngredients = false;
-	bool bTriedLoadIngredientTable = false;
+
 	bool bBoundMoney = false;
+
+	/** 是否由统一菜单（PlayerMenuWidget）托管 */
+	bool bHosted = false;
+
+	/** 托管模式下的关闭请求回调 */
+	TFunction<void()> HostCloseHandler;
 
 	bool bEquipmentTab = true;
 	FTimerHandle ToastTimer;

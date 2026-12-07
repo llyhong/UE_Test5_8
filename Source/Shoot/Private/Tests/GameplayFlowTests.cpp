@@ -467,6 +467,23 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 
 #if WITH_EDITOR
 #include "UI/PlateSupplyWidget.h"
+#include "UI/KitchenFridgeWidget.h"
+#include "Machine/Microwave.h"
+#include "Machine/CookingMachine.h"
+#include "UI/SeatingLabelComponent.h"
+#include "Game/BaseLevelBP.h"
+#include "NPC/GuestCharacter.h"
+#include "Game/PlateSystem.h"
+#include "NPC/ChairSeat.h"
+#include "Components/ScrollBox.h"
+#include "AssetCompilingManager.h"
+#include "Item/FoodSpawner.h"
+#include "Machine/StorageWarehouse.h"
+#include "Machine/FridgeStock.h"
+#include "Game/MenuShopping.h"
+#include "UI/RecipeBookWidget.h"
+#include "UI/ShopScreenWidget.h"
+#include "InputActionValue.h"
 #include "UI/SeasonDailyCardWidget.h"
 #include "UI/ShopGrowthWidget.h"
 #include "UI/TutorialGuideWidget.h"
@@ -879,6 +896,470 @@ static FAutoConsoleCommand ValidateGrowthUiCommand(
 		}
 		UE_LOG(LogTemp, Display, TEXT("[GrowthUIValidation] Success=%d Errors=%d"), bSuccess, Info.GetErrorTotal());
 	}));
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMenuShoppingTest, "Shoot.Gameplay.MenuShopping",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FMenuShoppingTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture;
+	auto* GI = Fixture.Instance;
+	GI->bUseTemporaryKitchenProgress = true;
+	GI->curSaveGameData = NewObject<UMySaveGame>(GI);
+	GI->foodSystem = NewObject<UFoodSystem>(GI);
+	GI->foodSystem->InitMenuData(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/MenuDataTable.MenuDataTable")));
+	GI->economySystem = NewObject<UEconomySystem>(GI);
+	auto* Economy = GI->economySystem.Get();
+	Economy->DefaultConfig.IngredientCostRate = .2f;
+	Economy->Init();
+	GI->businessSimulation = NewObject<UBusinessSimulation>(GI);
+	GI->businessSimulation->Init(Economy);
+	auto* Time = GI->businessSimulation->TimeSystem.Get();
+	Time->SetTickableTickType(ETickableTickType::Never);
+	Time->bAutoOpenBusiness = false;
+	Time->CloseBusiness();
+	Time->Day = 2;
+	GI->bLinkSpawnerToWarehouse = false;
+	auto* Box = Fixture.World->SpawnActor<AFoodSpawner>();
+	Box->SpawnItemActorClass = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/BP_Tomato.BP_Tomato_C"));
+	Box->RemainingCount = 0;
+	auto* Fridge = Fixture.World->SpawnActor<AStorageWarehouse>();
+	auto* Pan = Fixture.World->SpawnActor<ACookingMachine>();
+	Pan->MachineID = 1002;
+	auto* EggPan = Fixture.World->SpawnActor<ACookingMachine>();
+	EggPan->MachineID = 1001;
+	auto* EggBox = Fixture.World->SpawnActor<AFoodSpawner>();
+	EggBox->SpawnItemActorClass = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/BP_Egg.BP_Egg_C"));
+	EggBox->RemainingCount = 5;
+	auto* Juicer = Fixture.World->SpawnActor<ACookingMachine>();
+	Juicer->MachineID = Juicer->RequiredShopItemID = EconomyShopItemIDs::Juicer;
+	auto* Corn = Fixture.World->SpawnActor<AFoodSpawner>();
+	Corn->SpawnItemActorClass = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/BP_Yumi.BP_Yumi_C"));
+	Corn->RemainingCount = 2;
+	auto* Orders = Fixture.World->SpawnActor<AOrderSystem>();
+	auto* Cfg = NewObject<ULevelOrderCfg>(GI);
+	Cfg->bEnableDailyMenu = true;
+	Cfg->FixedTutorialThroughDay = 2;
+	Cfg->DailyMenuCapacity = 4;
+	Orders->InitCfg(Cfg);
+	TestEqual(TEXT("No purchase prompt on day two"), MenuShopping::TomatoesMissing(*Orders), 0);
+	Time->Day = 3;
+	Orders->RebuildOrderPool();
+	TestFalse(TEXT("Empty box cannot prepare soup"), Orders->CanPrepareDishToday(MenuShopping::TomatoSoup));
+	TestEqual(TEXT("Two bowls need two tomatoes"), MenuShopping::TomatoesMissing(*Orders), 2);
+	Box->RemainingCount = 1;
+	TestEqual(TEXT("One in stock reduces the quote"), MenuShopping::TomatoesMissing(*Orders), 1);
+	Box->RemainingCount = 0;
+	bool bAvailable = false;
+	const int32 Price = UShopScreenWidget::GetIngredientPrice(0, bAvailable);
+	FString Message;
+	GI->curSaveGameData->Money = 0;
+	Economy->Load();
+	TestFalse(TEXT("No cash leaves the fridge empty"), MenuShopping::BuyTomatoes(*Orders, Message));
+	Economy->AddMoney(1000, EMoneySource::Debug);
+	auto* Level = Fixture.World->SpawnActor<ABaseLevelBP>();
+	GI->curLevelBP = Level;
+	Level->orderSystem = Orders;
+	auto* PC = Fixture.AddPlayer();
+	auto* Book = CreateWidget<URecipeBookWidget>(PC);
+	Book->TakeWidget();
+	Book->Refresh();
+	UButton* BuyButton = nullptr;
+	bool bCanPick = false;
+	Book->WidgetTree->ForEachWidget([&](UWidget* Widget)
+	{
+		auto* Button = Cast<UButton>(Widget);
+		const auto* Label = Button ? Cast<UTextBlock>(Button->GetContent()) : nullptr;
+		if (!Label) return;
+		const FString Text = Label->GetText().ToString();
+		if (Text == TEXT("去田里摘")) bCanPick = Button->GetIsEnabled();
+		if (Text == FString::Printf(TEXT("买齐 2 个 · %d 金币"), 2 * Price)) BuyButton = Button;
+	});
+	TestTrue(TEXT("Picking remains available on the soup card"), bCanPick);
+	if (!TestNotNull(TEXT("The card quotes two tomatoes at the shop price"), BuyButton)) return false;
+	BuyButton->OnClicked.Broadcast();
+	TestEqual(TEXT("Fridge receives both tomatoes"), Fridge->GetStoredQuantity(Box->SpawnItemActorClass), 2);
+	TestEqual(TEXT("One charge at the displayed unit price"), Economy->GetMoney(), 1000 - Price * 2);
+	TestTrue(TEXT("Soup immediately ready"), Orders->CanPrepareDishToday(MenuShopping::TomatoSoup));
+	TestFalse(TEXT("Repeat click spends nothing"), MenuShopping::BuyTomatoes(*Orders, Message));
+	Economy->Load();
+	const int32 Before = Economy->GetMoney();
+	const int32 Sale = Economy->SettleDishes(100, false, false, {1002, 1002});
+	TestEqual(TEXT("Both prepaid units cover two soups after reload"), Economy->GetMoney() - Before, Sale);
+	const int32 After = Economy->GetMoney();
+	const int32 NextSale = Economy->SettleDishes(50, false, false, {1002});
+	TestEqual(TEXT("Later soup uses normal cost once"), Economy->GetMoney() - After, NextSale - 10);
+	TestTrue(TEXT("Purchase the juicer"), Economy->BuyItem(EconomyShopItemIDs::Juicer, EconomyShopItemIDs::JuicerPrice));
+	Orders->RebuildOrderPool();
+	TestFalse(TEXT("Purchase day excludes juice"), Orders->GetAvailableDailyDishes().Contains(1013));
+	Time->Day = 4;
+	Orders->RebuildOrderPool();
+	TestTrue(TEXT("Juice available tomorrow"), Orders->GetAvailableDailyDishes().Contains(1013));
+	TestFalse(TEXT("Owner chooses whether to list it"), Orders->GetDailyMenu().Contains(1013));
+	TestTrue(TEXT("Write juice on the board"), Orders->ToggleDailyMenuDish(1013));
+	Orders->StartSystem();
+	auto* GuestType = LoadClass<AGuestCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Guest/BP_Guest.BP_Guest_C"));
+	auto* Guest = Fixture.World->SpawnActor<AGuestCharacter>(GuestType, FVector(1200, 0, 0), FRotator::ZeroRotator);
+	const auto* Order = Orders->RequestOrderForGuest(Guest);
+	TestTrue(TEXT("First customer orders the listed juice"), Order && Order->OrderData.FoodIDs == TArray<int32>{1013});
+	GI->businessSimulation->Shutdown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FKitchenFridgeFlowTest, "Shoot.Gameplay.KitchenFridge",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FKitchenFridgeFlowTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture(TEXT("Kitchen_New"));
+	auto* PC = Fixture.AddPlayer();
+	auto* CookClass = LoadClass<AShootCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Character/BP_RobotCharacter.BP_RobotCharacter_C"));
+	auto* Egg = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/BP_Egg.BP_Egg_C"));
+	if (!TestNotNull(TEXT("Kitchen character"), CookClass) || !TestNotNull(TEXT("Kitchen ingredient"), Egg)) return false;
+	auto* Cook = Fixture.World->SpawnActor<AShootCharacter>(CookClass);
+	auto* Fridge = Fixture.World->SpawnActor<AStorageWarehouse>();
+	auto* Box = Fixture.World->SpawnActor<AFoodSpawner>();
+	PC->Possess(Cook);
+	Box->SpawnItemActorClass = Egg;
+	Box->RemainingCount = 2;
+	Cook->AddOverlappingWarehouse(Fridge);
+	const FInputActionValue Press(true);
+	Fridge->WarehouseMesh->SetStaticMesh(Fridge->FridgeReferenceMesh);
+	AActor* OriginalView = PC->GetViewTarget();
+	auto Arrive = [&] { Cook->FridgeWidget->AdvancePresentation(.5f); };
+	auto FinishExit = [&]
+	{
+		Cook->FridgeWidget->AdvancePresentation(.3f);
+		TestFalse(TEXT("Cook revealed before return"), PC->HiddenActors.Contains(Cook));
+		Cook->FridgeWidget->AdvancePresentation(.25f);
+		TestTrue(TEXT("Gameplay view restored"), PC->GetViewTarget() == OriginalView);
+	};
+	TestFalse(TEXT("Remember ingredient defaults off"), Fridge->bRememberLastFridgeIngredient);
+	Cook->Pick(Press);
+	if (!TestNotNull(TEXT("First E opens fridge"), Cook->FridgeWidget.Get())) return false;
+	TestFalse(TEXT("Fridge claims held E from range pickup"), Cook->bPickHeld);
+	Cook->PickReleased(Press);
+	TestEqual(TEXT("Opening spends nothing"), Box->RemainingCount, 2);
+	TestTrue(TEXT("Starts a camera move"), PC->GetViewTarget() != OriginalView);
+	TestFalse(TEXT("Cook visible during approach"), PC->HiddenActors.Contains(Cook));
+	Cook->FridgeWidget->Select(Egg);
+	TestNull(TEXT("Cannot take food before arrival"), Cook->GetPickingItem());
+	Arrive();
+	TestTrue(TEXT("Cook hidden at fridge"), PC->HiddenActors.Contains(Cook));
+	TestTrue(TEXT("Fridge hidden at selection"), PC->HiddenActors.Contains(Fridge));
+	if (FApp::CanEverRender() && !FParse::Param(FCommandLine::Get(), TEXT("nullrhi")))
+	{
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		TestTrue(TEXT("Selection preview"), SaveTestWidget(Cook->FridgeWidget, FVector2D(1280,720), TEXT("FridgeShelves.png"), 2));
+	}
+	Cook->FridgeWidget->Select(Egg);
+	if (!TestNotNull(TEXT("Selected egg in hand"), Cook->GetPickingItem())) return false;
+	TestTrue(TEXT("Normal holding state"), Cook->GetCharacterState() == ECharacterState::ECS_Holding);
+	TestTrue(TEXT("Ingredient type retained for cooking"), Cook->GetPickingItem()->IsA(Egg));
+	TestTrue(TEXT("Cook still hidden while door closes"), PC->HiddenActors.Contains(Cook));
+	FinishExit();
+	TestNull(TEXT("Selection closes menu"), Cook->FridgeWidget.Get());
+	TestEqual(TEXT("One serving charged"), Box->RemainingCount, 1);
+	auto* Recipes = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/MenuDataTable.MenuDataTable"));
+	if (!TestNotNull(TEXT("Kitchen menu is available"), Recipes)) return false;
+	for (const FName RowName : Recipes->GetRowNames())
+	{
+		const auto* Recipe = Recipes->FindRow<FMenuData>(RowName, TEXT("Kitchen ingredients"));
+		TestTrue(*FString::Printf(TEXT("Recipe %s has ingredients"), *RowName.ToString()), Recipe && !Recipe->MenuItems.IsEmpty());
+	}
+	Fixture.Instance->foodSystem = NewObject<UFoodSystem>(Fixture.Instance);
+	Fixture.Instance->foodSystem->InitMenuData(Recipes);
+	auto* Pan = Fixture.World->SpawnActor<ACookingMachine>(Cook->GetActorLocation() + Cook->GetActorForwardVector() * 160.f, FRotator::ZeroRotator);
+	Pan->MachineID = 1001;
+	TestFalse(TEXT("First-day pan rejects tomato before research"), Pan->CanReceiveToss(0));
+	TestTrue(TEXT("Pan rejection identifies the locked recipe and research stove"),
+		Pan->GetIngredientRejectionHint(0).Contains(TEXT("番茄炒蛋")) && Pan->GetIngredientRejectionHint(0).Contains(TEXT("研究炉")));
+	AItemActor* FridgeEgg = Cook->GetPickingItem();
+	Cook->PushFoodStart(Press);
+	Cook->PushFoodComplete(Press);
+	if (!TestNull(TEXT("Throw releases fridge egg toward pan"), Cook->GetPickingItem())) return false;
+	FridgeEgg->Tick(.5f);
+	TestTrue(TEXT("Egg lands in pan and starts fried egg recipe"), Pan->FoodMaterial.FindRef(2) == 1 && Pan->TargetMenuData.FoodID == 1001 && Pan->IsCooking);
+	FridgeEgg->Destroy();
+	Pan->Destroy();
+	Cook->Pick(Press);
+	if (!TestNotNull(TEXT("Default repeat E immediately opens selector"), Cook->FridgeWidget.Get())) return false;
+	Cook->PickReleased(Press);
+	TestNull(TEXT("Default release leaves hands empty"), Cook->GetPickingItem());
+	TestEqual(TEXT("Reopening spends nothing"), Box->RemainingCount, 1);
+	Fridge->bRememberLastFridgeIngredient = true;
+	Box->RemainingCount = 2;
+	Arrive();
+	Cook->FridgeWidget->Select(Egg);
+	if (!TestNotNull(TEXT("Selection with memory enabled equips egg"), Cook->GetPickingItem())) return false;
+	FinishExit();
+	Cook->GetPickingItem()->Destroy();
+	Cook->ClearHeldItemState();
+	Fridge->bRememberLastFridgeIngredient = false;
+	Cook->Pick(Press);
+	if (!TestNotNull(TEXT("Disabling memory overrides previous choice"), Cook->FridgeWidget.Get())) return false;
+	Cook->PickReleased(Press);
+	Cook->CloseFridge();
+	Fridge->bRememberLastFridgeIngredient = true;
+	Cook->Pick(Press);
+	TestNull(TEXT("Repeat press waits for release or hold"), Cook->FridgeWidget.Get());
+	// UE activates newly queued timers at the end of the first timer tick.
+	Fixture.World->GetTimerManager().Tick(0.f);
+	{
+		TGuardValue<uint64> NextFrame(GFrameCounter, GFrameCounter + 1);
+		Fixture.World->GetTimerManager().Tick(0.5f);
+	}
+	if (!TestNotNull(TEXT("Hold reopens selector"), Cook->FridgeWidget.Get())) return false;
+	Cook->PickReleased(Press);
+	TestEqual(TEXT("Releasing long press does not take food"), Box->RemainingCount, 1);
+	Arrive();
+	Cook->FridgeWidget->RequestClose();
+	FinishExit();
+	Cook->Pick(Press);
+	Cook->PickReleased(Press);
+	if (!TestNotNull(TEXT("Short press equips last ingredient"), Cook->GetPickingItem())) return false;
+	TestEqual(TEXT("Last serving charged once"), Box->RemainingCount, 0);
+	Cook->GetPickingItem()->Destroy();
+	Cook->ClearHeldItemState();
+	Cook->Pick(Press);
+	Cook->PickReleased(Press);
+	TestNotNull(TEXT("Sold-out quick pick opens alternatives"), Cook->FridgeWidget.Get());
+	TestNull(TEXT("Sold-out food never equipped"), Cook->GetPickingItem());
+	Cook->CloseFridge();
+	// Depositing a harvest can fill both a box and the warehouse mirror.
+	// Only the available box units should be offered in this supply mode.
+	auto* SecondBox = Fixture.World->SpawnActor<AFoodSpawner>();
+	SecondBox->SpawnItemActorClass = Egg;
+	SecondBox->RemainingCount = 2;
+	Box->RemainingCount = 1;
+	FInventorySlot Slot;
+	Slot.ItemClass = Egg;
+	Slot.Quantity = 3;
+	Fridge->StoredItems.Add(Slot);
+	const auto Stock = FridgeStock::Read(*Fridge);
+	if (!TestEqual(TEXT("One tile for both boxes"), Stock.Num(), 1)) return false;
+	TestEqual(TEXT("Mirrored warehouse stock not counted twice"), Stock[0].Quantity, 3);
+	// Pre-cook the only available plate before an order exists.
+	auto* Plates = Fixture.World->SpawnActor<APlateSystem>();
+	Plates->SetTotalCount(1, true);
+	constexpr int32 CornJuiceID = 1013;
+	const auto* Juice = Recipes->FindRow<FMenuData>(TEXT("1013"), TEXT("Hot corn juice"));
+	if (!TestNotNull(TEXT("Corn juice recipe saved"), Juice)) return false;
+	TestTrue(TEXT("Juicer uses two corn per cup"), Juice->MachineID == 2005 && Juice->MenuItems.FindRef(1) == 2 && Juice->GetNumOfItems() == 2);
+	auto* Meal = Fixture.World->SpawnActor<AItemActor>(Juice->CookedActorClass.Get());
+	if (!TestNotNull(TEXT("Corn juice serving cup"), Meal)) return false;
+	Meal->SetMenuFoodID(CornJuiceID);
+	Meal->SetIngredientQuality(EIngredientQuality::Premium);
+	TestTrue(TEXT("Cooked meal occupies last plate"), Meal->ReserveServingPlate(*Plates));
+	Cook->HoldItemInHand(Meal);
+	const FVector InitialFridgeLocation = Fridge->GetActorLocation();
+	const FVector ToFridge = Cook->GetActorForwardVector() * 80.f;
+	Fridge->SetActorLocation(InitialFridgeLocation + Cook->GetActorLocation() - Fridge->WarehouseMesh->Bounds.Origin - ToFridge);
+	TestFalse(TEXT("Facing away does not target cold storage"), Cook->IsFacingFridgeForStorage());
+	Fridge->AddActorWorldOffset(2.f * ToFridge);
+	TestTrue(TEXT("Facing fridge targets cold storage"), Cook->IsFacingFridgeForStorage());
+	Cook->RefreshInteractionPromptTarget();
+	TestTrue(TEXT("Entering fridge range leaves plate in hand"), Cook->GetPickingItem() == Meal && Fridge->ChilledMeals.IsEmpty());
+	{
+		TGuardValue<bool> Buffered(Cook->bConsumingBufferedPick, true);
+		Cook->Pick(Press);
+		TestTrue(TEXT("Buffered pickup cannot shelve a plate"), Cook->GetPickingItem() == Meal && Fridge->ChilledMeals.IsEmpty());
+	}
+	Cook->Pick(Press);
+	Cook->PickReleased(Press);
+	if (!TestTrue(TEXT("E refrigerates the held meal"), Fridge->ChilledMeals.Contains(Meal))) return false;
+	Fridge->SetActorLocation(InitialFridgeLocation);
+	TestNull(TEXT("Hands freed by storage"), Cook->GetPickingItem());
+	TestEqual(TEXT("Chilled meal keeps the plate"), Plates->GetAvailablePlates(), 0);
+	auto* Orders = Fixture.World->SpawnActor<AOrderSystem>();
+	TMap<int32,int32> Prepared;
+	Orders->CollectPreparedFoodPortions(Prepared);
+	TestEqual(TEXT("Stored meal is available once for a future order"), Prepared.FindRef(CornJuiceID), 1);
+	auto* Level = Fixture.World->SpawnActor<ABaseLevelBP>();
+	Fixture.Instance->curLevelBP = Level;
+	Level->PlateSystem = Plates;
+	Level->orderSystem = Orders;
+	Orders->IsStarted = true;
+	auto* GuestClass = LoadClass<AGuestCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Guest/BP_Guest.BP_Guest_C"));
+	if (!TestNotNull(TEXT("Kitchen guest class"), GuestClass)) return false;
+	auto* Guest = Fixture.World->SpawnActor<AGuestCharacter>(GuestClass, FVector(1200,0,0), FRotator::ZeroRotator);
+	if (!TestNotNull(TEXT("Guest with a later order"), Guest)) return false;
+	auto* Seat = Fixture.World->SpawnActor<AChairSeat>(FVector(1200,0,0), FRotator::ZeroRotator);
+	auto* Order = NewObject<UOrderHandle>(Orders);
+	Order->OrderData.FoodIDs.Add(CornJuiceID);
+	Order->Guest = Guest;
+	Orders->waitList.Add(Order);
+	Seat->Occupant = Guest;
+	Guest->SeatActor = Seat;
+	Guest->GuestState = EGuestState::WaitingFood;
+	Guest->CurrentOrder = Order;
+	Seat->BindOrder(Order);
+	Fridge->bRememberLastFridgeIngredient = false;
+	Cook->Pick(Press);
+	Cook->PickReleased(Press);
+	if (!TestNotNull(TEXT("Reopen fridge to select meal"), Cook->FridgeWidget.Get())) return false;
+	Arrive();
+	UFridgeIngredientButton* MealCell = nullptr;
+	Cook->FridgeWidget->WidgetTree->ForEachWidget([&](UWidget* Widget)
+	{
+		if (auto* Cell = Cast<UFridgeIngredientButton>(Widget); Cell && Cell->PreparedMeal.Get() == Meal) MealCell = Cell;
+	});
+	if (!TestNotNull(TEXT("Plate appears in fridge grid"), MealCell)) return false;
+	MealCell->OnClicked.Broadcast();
+	FinishExit();
+	TestTrue(TEXT("Fridge gives back original plate"), Cook->GetPickingItem() == Meal);
+	TestFalse(TEXT("Cold meal cannot be served"), Meal->TryPrepareServingPlate());
+	TestTrue(TEXT("Cold meal cannot satisfy chair order"), AChairSeat::GetDishFoodIDs(Meal).IsEmpty());
+	Cook->RemoveOverlappingWarehouse(Fridge);
+	Cook->SetOverlappingChairSeat(Seat);
+	Cook->Pick(Press);
+	Cook->PickReleased(Press);
+	auto* Speech = Guest->FindComponentByClass<USeatingLabelComponent>();
+	TestTrue(TEXT("E makes waiting guest request reheating"), Speech && Speech->IsVisible());
+	TestTrue(TEXT("Cold rejection preserves hand and order"), Cook->GetPickingItem() == Meal && Orders->waitList.Contains(Order));
+	Cook->SetOverlappingChairSeat(nullptr);
+	auto* Oven = Fixture.World->SpawnActor<AMicrowave>(FVector(80,0,-80), FRotator::ZeroRotator);
+	Cook->Pick(Press);
+	Cook->PickReleased(Press);
+	if (!TestTrue(TEXT("E loads one cold meal"), Oven->Meal == Meal && !Cook->GetPickingItem())) return false;
+	TestFalse(TEXT("Cannot collect before heating finishes"), Oven->Interact(*Cook));
+	const FVector AtOven = Cook->GetActorLocation();
+	Cook->SetActorLocation(AtOven + FVector(700,0,0));
+	Fixture.World->GetTimerManager().Tick(0.f);
+	{
+		TGuardValue<uint64> NextFrame(GFrameCounter, GFrameCounter + 1);
+		Fixture.World->GetTimerManager().Tick(Oven->HeatSeconds + .1f);
+	}
+	TestTrue(TEXT("Dish appears on shelf without player present"), Oven->GetReadyMeal() == Meal && !Oven->Meal && !Meal->IsHidden() && !Cook->GetPickingItem());
+	Cook->SetActorLocation(AtOven);
+	Cook->Pick(Press);
+	Cook->PickReleased(Press);
+	TestTrue(TEXT("E collects the same reheated meal"), Cook->GetPickingItem() == Meal && !Oven->Meal);
+	TestTrue(TEXT("Hot meal matches its dish again"), AChairSeat::GetDishFoodIDs(Meal).Contains(CornJuiceID));
+	TestTrue(TEXT("Serving works even with no free plates"), Meal->TryPrepareServingPlate());
+	TestTrue(TEXT("First heating lowers quality and preserves eligibility for tips"), Meal->GetIngredientQuality() == EIngredientQuality::Normal && !Meal->IsOverReheated() && Meal->ReheatCount == 1);
+	for (int32 Cycle = 2; Cycle <= 3; ++Cycle)
+	{
+		const float PriorTaste = Meal->GetTastePercent();
+		if (!TestTrue(TEXT("Same plate can be chilled, retrieved and heated again"),
+			Fridge->StoreMeal(*Cook) && Fridge->TakeMeal(*Cook, Meal) && Oven->Interact(*Cook))) return false;
+		{
+			TGuardValue<uint64> Frame(GFrameCounter, GFrameCounter + Cycle * 2);
+			Fixture.World->GetTimerManager().Tick(0.f);
+			++GFrameCounter;
+			Fixture.World->GetTimerManager().Tick(Oven->HeatSeconds + .1f);
+		}
+		TestTrue(TEXT("Every finished cycle lowers taste once"), Meal->ReheatCount == Cycle && FMath::IsNearlyEqual(Meal->GetTastePercent(), PriorTaste * .85f, .01f));
+		TestEqual(TEXT("Complaint threshold"), Meal->IsOverReheated(), Cycle == 3);
+		if (!TestTrue(TEXT("Collecting ready plate"), Oven->Interact(*Cook))) return false;
+	}
+	TestEqual(TEXT("One plate remains occupied through heating"), Plates->GetAvailablePlates(), 0);
+	TestTrue(TEXT("Serve reheated dish to the guest that ordered it"), Seat->TryServeDishByPlayer(Cook, Meal));
+	TestTrue(TEXT("Guest receives original plate and order is completed"), Seat->PlateOnSeat == Meal && Orders->waitList.IsEmpty());
+	TestTrue(TEXT("Overheated plate receives a visible bad review"), Order->bOverReheated && Guest->bDislikedReheatedDish && Speech && Speech->IsVisible());
+	auto* Economy = NewObject<UEconomySystem>(Fixture.Instance);
+	Fixture.Instance->economySystem = Economy;
+	Economy->DefaultConfig.IngredientCostRate = 0.f;
+	Economy->DefaultConfig.MoneyPerOrder = 0;
+	Economy->DefaultConfig.MoneyPriceMultiplier = 1.f;
+	Economy->Init();
+	Economy->AddReputation(10);
+	const int32 ReputationBefore = Economy->GetReputation();
+	const int32 CashBefore = Economy->GetMoney();
+	const int32 Price = Order->GetOrderSettlementPrice();
+	TestTrue(TEXT("Real menu price"), Price > 0);
+	Level->SettleTableOrder(Order, Order->OrderData, 1);
+	TestEqual(TEXT("Pays full price without any tip"), Economy->GetMoney() - CashBefore, Price);
+	TestEqual(TEXT("Bad review costs one reputation"), Economy->GetReputation(), ReputationBefore - 1);
+	TestEqual(TEXT("Plate still in use at the table"), Plates->GetAvailablePlates(), 0);
+	TestTrue(TEXT("Plate returned once"), Meal->ReturnServingPlate());
+	TestFalse(TEXT("Plate cannot be refunded twice"), Meal->ReturnServingPlate());
+	TestEqual(TEXT("Available plates restored"), Plates->GetAvailablePlates(), 1);
+	Cook->ClearHeldItemState();
+	Meal->Destroy();
+	auto* Salad = Fixture.World->SpawnActor<AItemActor>(Egg);
+	for (int32 ColdID : {1010, 1011, 1012})
+	{
+		Salad->SetMenuFoodID(ColdID);
+		TestTrue(TEXT("Salad and juices may be served chilled"), Salad->CanServeChilled());
+	}
+	Salad->SetMenuFoodID(1010);
+	Salad->FoodIdArray = {1010, 1002};
+	TestFalse(TEXT("Plate including soup must be reheated"), Salad->CanServeChilled());
+	Salad->FoodIdArray.Reset();
+	Cook->HoldItemInHand(Salad);
+	TestTrue(TEXT("Store salad on the available plate"), Fridge->StoreMeal(*Cook));
+	TestTrue(TEXT("Take cold salad ready to serve"), Fridge->TakeMeal(*Cook, Salad) && !Salad->bNeedsReheating);
+	TestFalse(TEXT("Microwave skips salad"), Oven->Interact(*Cook));
+	auto* SaladSeat = Fixture.World->SpawnActor<AChairSeat>(FVector(1500,0,0), FRotator::ZeroRotator);
+	Order->OrderData.FoodIDs = {1010};
+	Guest->CurrentOrder = Order;
+	Guest->GuestState = EGuestState::WaitingFood;
+	Guest->SeatActor = SaladSeat;
+	SaladSeat->Occupant = Guest;
+	Orders->waitList.Add(Order);
+	SaladSeat->BindOrder(Order);
+	TestTrue(TEXT("Guest accepts refrigerated salad directly"), SaladSeat->TryServeDishByPlayer(Cook, Salad));
+	TestTrue(TEXT("Salad served with original plate and no heating prompt"), SaladSeat->PlateOnSeat == Salad && Orders->waitList.IsEmpty() && Speech && !Speech->IsVisible());
+	Oven->Destroy();
+	Cook->AddOverlappingWarehouse(Fridge);
+	if (FApp::CanEverRender() && !FParse::Param(FCommandLine::Get(), TEXT("nullrhi")))
+	{
+		const TCHAR* ExtraItems[] = {
+			TEXT("BP_Beef"), TEXT("BP_Bread"), TEXT("BP_ChickenLeg"), TEXT("BP_Yumi"), TEXT("BP_Tomato"),
+			TEXT("BP_RawMushroom"), TEXT("BP_Lettuce"), TEXT("BP_Mushroom"), TEXT("BP_Luolei"),
+			TEXT("FriedState/BP_Yumi_Fried"), TEXT("FriedState/BP_Shala_Fried"), TEXT("FriedState/BP_Mushroom_Fried"),
+			TEXT("FriedState/BP_fried_egg"), TEXT("FriedState/BP_Fanqie_Fried"), TEXT("FriedState/BP_Beef_Fried")
+		};
+		for (const TCHAR* Relative : ExtraItems)
+		{
+			const FString Path = FString::Printf(TEXT("/Game/_Demo/Blueprints/Pickable/%s.%s_C"),
+				Relative, *FPaths::GetCleanFilename(Relative));
+			auto* Type = LoadClass<AItemActor>(nullptr, *Path);
+			if (!TestNotNull(*Path, Type)) return false;
+			auto* Extra = Fixture.World->SpawnActor<AFoodSpawner>();
+			Extra->SpawnItemActorClass = Type;
+			Extra->RemainingCount = 8;
+			Extra->bAllowWildOnlyItems = true;
+		}
+		const auto FullStock = FridgeStock::Read(*Fridge);
+		if (!TestEqual(TEXT("Sixteen distinct stock entries"), FullStock.Num(), 16)) return false;
+		Fridge->bRememberLastFridgeIngredient = false;
+		Cook->Pick(Press);
+		if (!TestNotNull(TEXT("Open full fridge"), Cook->FridgeWidget.Get())) return false;
+		Arrive();
+		auto* Menu = Cook->FridgeWidget.Get();
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		auto Render = [&](const TCHAR* Filename)
+		{
+			return SaveTestWidget(Menu, FVector2D(1280,720), Filename, 8);
+		};
+		TestTrue(TEXT("Render first fifteen slots"), Render(TEXT("FridgeGridFirst.png")));
+		UScrollBox* Scroll = nullptr;
+		UFridgeIngredientButton* Sixteenth = nullptr;
+		Menu->WidgetTree->ForEachWidget([&](UWidget* Widget)
+		{
+			if (auto* List = Cast<UScrollBox>(Widget)) Scroll = List;
+			if (auto* Cell = Cast<UFridgeIngredientButton>(Widget); Cell && Cell->Ingredient == FullStock.Last().ItemClass)
+				Sixteenth = Cell;
+		});
+		if (!TestNotNull(TEXT("Scrollable stock"), Scroll) || !TestNotNull(TEXT("Fourth-row item"), Sixteenth)) return false;
+		const float ScrollHeight = Scroll->GetCachedGeometry().GetLocalSize().Y;
+		TestTrue(TEXT("Fourth row adds one third of the visible list height"),
+			ScrollHeight > 0 && FMath::IsNearlyEqual(Scroll->GetScrollOffsetOfEnd(), ScrollHeight / 3.f, 2.f));
+		Scroll->SetScrollOffset(Scroll->GetScrollOffsetOfEnd());
+		TestTrue(TEXT("Render fourth row"), Render(TEXT("FridgeGridScrolled.png")));
+		const auto& Window = Scroll->GetCachedGeometry();
+		const auto& Cell = Sixteenth->GetCachedGeometry();
+		const auto Center = Window.AbsoluteToLocal(Cell.LocalToAbsolute(Cell.GetLocalSize() * .5f));
+		TestTrue(TEXT("Sixteenth ingredient scrolls into bottom left slot"),
+			Center.Y > ScrollHeight * .66f && Center.Y < ScrollHeight && Center.X < Window.GetLocalSize().X / 5.f);
+		Sixteenth->OnClicked.Broadcast();
+		TestTrue(TEXT("Clicking fourth row takes the correct ingredient"),
+			Cook->GetPickingItem() && Cook->GetPickingItem()->IsA(FullStock.Last().ItemClass));
+		FinishExit();
+	}
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlateSupplyUiRenderTest, "Shoot.UI.PlateSupply",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

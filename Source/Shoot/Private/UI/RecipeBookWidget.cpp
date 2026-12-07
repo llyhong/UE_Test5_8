@@ -23,6 +23,9 @@
 #include "Game/FoodSystem.h"
 #include "Game/BaseLevelBP.h"
 #include "Game/OrderSystem.h"
+#include "Game/MenuShopping.h"
+#include "Game/EconomySystem.h"
+#include "UI/ShopScreenWidget.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
 #include "Styling/CoreStyle.h"
@@ -31,7 +34,7 @@ namespace
 {
 	constexpr int32 RecipeBookZOrder = 80;
 	constexpr float CardWidth = 430.f;
-	constexpr float CardHeight = 218.f;
+	constexpr float CardHeight = 268.f;
 	constexpr float CardGap = 12.f;
 	constexpr int32 MaxCardsPerRow = 3;
 	constexpr float PanelWidth = 1380.f;
@@ -436,16 +439,39 @@ UWidget* URecipeBookWidget::CreateCard(const FMenuData& Menu, int32 FoodID, bool
 		if (Orders && Orders->orderCfg && Orders->orderCfg->bEnableDailyMenu)
 		{
 			const bool bSelected = Orders->GetDailyMenu().Contains(FoodID);
-			const bool bAvailable = Orders->GetAvailableDailyDishes().Contains(FoodID);
+			const FString Issue = Orders->PreparationIssue(FoodID);
+			const bool bAvailable = Issue.IsEmpty();
+			UTextBlock* PreparationText = MakeText(WidgetTree, bAvailable ? TEXT("可以备餐") : Issue, 13,
+				bAvailable ? FLinearColor(0.5f, 0.9f, 0.6f) : AccentGold, true);
+			if (UVerticalBoxSlot* PreparationSlot = Info->AddChildToVerticalBox(PreparationText))
+				PreparationSlot->SetPadding(FMargin(0.f, 5.f, 0.f, 0.f));
+			const int32 Missing = FoodID == MenuShopping::TomatoSoup ? MenuShopping::TomatoesMissing(*Orders) : 0;
+			if (Missing > 0)
+			{
+				auto* Choices = WidgetTree->ConstructWidget<UHorizontalBox>();
+				PreparationText->SetText(FText::FromString(FString::Printf(TEXT("%s · 缺 %d 个番茄"),
+					bAvailable ? TEXT("可以备餐，备足两份") : TEXT("首批两份"), Missing)));
+				Info->AddChildToVerticalBox(Choices)->SetPadding(FMargin(0.f, 5.f));
+				auto* Pick = WidgetTree->ConstructWidget<UButton>();
+				Pick->SetContent(MakeText(WidgetTree, TEXT("去田里摘"), 12, FLinearColor::Black));
+				Pick->OnClicked.AddDynamic(this, &URecipeBookWidget::HandleCloseButtonClicked);
+				Choices->AddChildToHorizontalBox(Pick);
+				bool bOnSale = false;
+				const int32 Cost = Missing * UShopScreenWidget::GetIngredientPrice(MenuShopping::Tomato, bOnSale);
+				auto* Buy = WidgetTree->ConstructWidget<UButton>();
+				Buy->SetIsEnabled(bOnSale && GI->economySystem && GI->economySystem->GetMoney() >= Cost);
+				Buy->SetContent(MakeText(WidgetTree, FString::Printf(TEXT("买齐 %d 个 · %d 金币"), Missing, Cost), 12, FLinearColor::Black));
+				Buy->OnClicked.AddDynamic(this, &URecipeBookWidget::BuyMissingTomatoes);
+				Choices->AddChildToHorizontalBox(Buy)->SetPadding(FMargin(6.f, 0.f));
+			}
 			UDailyMenuButton* Button = WidgetTree->ConstructWidget<UDailyMenuButton>();
 			Button->Configure(this, Orders, FoodID);
-			Button->SetIsEnabled(Orders->IsDailyMenuEditable() && bAvailable
+			Button->SetIsEnabled(Orders->IsDailyMenuEditable() && !Menu.bRequiresWildIngredient && (bSelected || (bAvailable && Menu.Price > 0 && Menu.Probabilitys > 0))
 				&& (bSelected ? Orders->GetDailyMenu().Num() > 1
 					: Orders->GetDailyMenu().Num() < Orders->orderCfg->DailyMenuCapacity));
 			Button->SetBackgroundColor(bSelected ? FLinearColor(0.16f, 0.42f, 0.25f) : FLinearColor(0.25f, 0.22f, 0.14f));
 			const FString Label = Menu.bRequiresWildIngredient ? TEXT("野味委托 · 备料时段提供")
-				: !bAvailable ? TEXT("尚缺设备、食材或未到开放日")
-				: bSelected ? TEXT("今日菜单 ✓ · 点击移除") : TEXT("加入今日菜单");
+				: bSelected ? TEXT("今日菜单 · 点击移出") : bAvailable ? TEXT("加入今日菜单") : TEXT("暂不能备餐");
 			Button->SetContent(MakeText(WidgetTree, Label, 12, TextPrimary));
 			Button->SetToolTipText(FText::FromString(TEXT("开门前选择 1～4 道菜；营业期间菜单锁定")));
 			if (UVerticalBoxSlot* ButtonSlot = Info->AddChildToVerticalBox(Button))
@@ -469,6 +495,18 @@ UWidget* URecipeBookWidget::CreateCard(const FMenuData& Menu, int32 FoodID, bool
 	}
 
 	return CardSize;
+}
+
+void URecipeBookWidget::BuyMissingTomatoes()
+{
+	auto* GI = GetGameInstance<UBaseGameInstance>();
+	if (!GI || !GI->curLevelBP || !GI->curLevelBP->orderSystem) return;
+	FString Message;
+	MenuShopping::BuyTomatoes(*GI->curLevelBP->orderSystem, Message);
+	const float Offset = ScrollBox ? ScrollBox->GetScrollOffset() : 0.f;
+	Refresh();
+	if (ScrollBox) ScrollBox->SetScrollOffset(Offset);
+	if (FooterText) FooterText->SetText(FText::FromString(Message));
 }
 
 FReply URecipeBookWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)

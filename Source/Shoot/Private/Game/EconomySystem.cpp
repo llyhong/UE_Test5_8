@@ -3,6 +3,8 @@
 #include "Game/EconomySystem.h"
 #include "Game/BaseGameInstance.h"
 #include "MySaveGame.h"
+#include "Game/FoodSystem.h"
+#include "Game/ShopGrowth.h"
 
 void UEconomySystem::Init()
 {
@@ -26,6 +28,7 @@ void UEconomySystem::Load()
 			Money = GI->curSaveGameData->Money;
 			Reputation = GI->curSaveGameData->Reputation;
 			OwnedProps = GI->curSaveGameData->PropMap;
+			PaidIngredientUnits = GI->curSaveGameData->PaidIngredientUnits;
 		}
 	}
 }
@@ -39,22 +42,55 @@ void UEconomySystem::Save()
 			GI->curSaveGameData->Money = Money;
 			GI->curSaveGameData->Reputation = Reputation;
 			GI->curSaveGameData->PropMap = OwnedProps;
+			GI->curSaveGameData->PaidIngredientUnits = PaidIngredientUnits;
 			GI->SaveGameData();
 		}
 	}
 }
 
-int32 UEconomySystem::OnOrderCompleted(int32 OrderPrice, bool bWildOrder)
+int32 UEconomySystem::OnOrderCompleted(int32 OrderPrice, bool bWildOrder, bool bOverReheated)
 {
-	AddReputation(ResolvedConfig.ReputationGainOnComplete);
+	return SettleDishes(OrderPrice, bWildOrder, bOverReheated, {});
+}
+
+int32 UEconomySystem::SettleDishes(int32 OrderPrice, bool bWildOrder, bool bOverReheated,
+	const TArray<int32>& FoodIDs)
+{
+	AddReputation(bOverReheated ? -1 : ResolvedConfig.ReputationGainOnComplete);
 
 	int32 Gain = ResolvedConfig.MoneyPerOrder + FMath::RoundToInt(OrderPrice * ResolvedConfig.MoneyPriceMultiplier);
 	Gain = FMath::Max(Gain, ResolvedConfig.MinMoneyOnComplete);
-	AddMoney(Gain, EMoneySource::OrderComplete);
 
-	// 食材成本：付得起就扣，付不起记未付账单（赛季据此判定连续入不敷出）
+
+	// The shop already charged purchased units. Charge only the ratio that used free/wild stock.
+	float UnpaidRatio = 1.f;
+	if (const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetOuter()); GI && GI->foodSystem && !FoodIDs.IsEmpty())
+	{
+		int32 RequiredUnits = 0;
+		int32 PaidUnits = 0;
+		for (const int32 FoodID : FoodIDs)
+		{
+			for (const TPair<int32, int32>& Ingredient : GI->foodSystem->GetMenuData(FoodID).MenuItems)
+			{
+				const int32 Quantity = FMath::Max(0, Ingredient.Value);
+				RequiredUnits += Quantity;
+				if (int32* Paid = PaidIngredientUnits.Find(Ingredient.Key))
+				{
+					const int32 Used = FMath::Min(*Paid, Quantity);
+					PaidUnits += Used;
+					*Paid -= Used;
+					if (*Paid == 0) PaidIngredientUnits.Remove(Ingredient.Key);
+				}
+			}
+		}
+		if (RequiredUnits > 0)
+		{
+			UnpaidRatio = FMath::Clamp(1.f - float(PaidUnits) / RequiredUnits, 0.f, 1.f);
+		}
+	}
 	const float Rate = bWildOrder ? ResolvedConfig.WildIngredientCostRate : ResolvedConfig.IngredientCostRate;
-	const int32 Cost = FMath::RoundToInt(FMath::Max(0, OrderPrice) * FMath::Clamp(Rate, 0.f, 1.f));
+	const int32 Cost = FMath::RoundToInt(FMath::Max(0, OrderPrice) * FMath::Clamp(Rate, 0.f, 1.f) * UnpaidRatio);
+	AddMoney(Gain, EMoneySource::OrderComplete);
 	if (Cost > 0 && !SpendMoney(Cost, EMoneySource::IngredientCost))
 	{
 		AddUnpaidBill(Cost);
@@ -125,6 +161,9 @@ bool UEconomySystem::BuyItem(int32 ItemID, int32 Cost)
 		return false;
 	}
 	OwnedProps.FindOrAdd(ItemID)++;
+	if (ItemID == EconomyShopItemIDs::Juicer)
+		if (auto* GI = Cast<UBaseGameInstance>(GetOuter()); GI && GI->curSaveGameData)
+			GI->curSaveGameData->JuicerMenuDay = ShopGrowth::CurrentDay(*GI) + 1;
 	Save();
 	return true;
 }
@@ -133,6 +172,18 @@ int32 UEconomySystem::GetOwnedItemCount(int32 ItemID) const
 {
 	const int32* p = OwnedProps.Find(ItemID);
 	return p ? *p : 0;
+}
+
+void UEconomySystem::RecordIngredientPurchase(const TMap<int32, int32>& ItemQuantities)
+{
+	for (const TPair<int32, int32>& Entry : ItemQuantities)
+	{
+		if (Entry.Key >= 0 && Entry.Value > 0)
+		{
+			PaidIngredientUnits.FindOrAdd(Entry.Key) += Entry.Value;
+		}
+	}
+	Save();
 }
 
 TArray<FEconomyShopItem> UEconomySystem::GetShopItems() const

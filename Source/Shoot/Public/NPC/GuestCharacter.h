@@ -275,6 +275,7 @@ public:
 	/** 玩家端菜走到面前按 E：把菜品摆到桌上并完成该客人的订单（开始进食）。返回是否上菜成功 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Guest")
 	bool TryServeDish(AShootCharacter* Player, AItemActor* Dish);
+	void RequestReheating();
 
 	/** 进食结束：把桌上菜品转为空碟占据座位，随后离座（方案B） */
 	void FinishEating();
@@ -301,7 +302,9 @@ public:
 	/** 订单被完成（上菜成功）时的回调：开始进食（由订单系统调用）。
 	 *  OrderPrice 为结算价，用于按菜品价位分级庆祝特效（默认 0 = 不放大）。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Guest|Order")
-	void OnOrderServed(int32 OrderPrice = 0);
+	void OnOrderServed(int32 OrderPrice = 0, bool bOverReheated = false);
+	UPROPERTY(BlueprintReadOnly, Category="Shoot|Guest")
+	bool bDislikedReheatedDish = false;
 
 	/** 关卡在上菜结算时记下本单收益：客人吃完起身离场时再播放飘字 / 金币等即时反馈
 	 *  （金钱与声誉仍在上菜时入账，这里只推迟表现时机）。 */

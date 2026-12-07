@@ -26,6 +26,8 @@
 #include "Styling/CoreStyle.h"
 #include "Game/BaseGameInstance.h"
 #include "Game/ShopGrowth.h"
+#include "Game/EconomySystem.h"
+#include "MySaveGame.h"
 #include "Game/BaseLevelBP.h"
 #include "Game/OrderSystem.h"
 #include "Game/BusinessSimulation.h"
@@ -222,9 +224,19 @@ namespace
 	{
 		const auto* GI = Season ? Season->GetTypedOuter<UBaseGameInstance>() : nullptr;
 		const FShopGrowth* Growth = ShopGrowth::Read(GI);
-		if (Growth && Growth->LastRatedDay == ShopGrowth::CurrentDay(*GI))
-			return ShopGrowth::NextGoal(*GI, true);
-		return Fallback;
+		FString Goal = Growth && Growth->LastRatedDay == ShopGrowth::CurrentDay(*GI) ? ShopGrowth::NextGoal(*GI, true) : Fallback;
+		if (GI && GI->economySystem && ShopGrowth::CurrentDay(*GI) >= 3)
+		{
+			const auto* Economy = GI->economySystem.Get();
+			if (!Economy->GetOwnedItemCount(EconomyShopItemIDs::Juicer))
+			{
+				const int32 Gap = EconomyShopItemIDs::JuicerPrice - Economy->GetMoney();
+				Goal += Gap > 0 ? FString::Printf(TEXT("  ·  离榨汁机还差 %d 金币"), Gap) : TEXT("  ·  已攒够一台榨汁机");
+			}
+			else if (GI->curSaveGameData && GI->curSaveGameData->JuicerMenuDay == ShopGrowth::CurrentDay(*GI) + 1)
+				Goal += TEXT("  ·  明天可以把果汁写上黑板");
+		}
+		return Goal;
 	}
 
 	/** 取某档星的配置：数据表优先，缺行回退内置 */

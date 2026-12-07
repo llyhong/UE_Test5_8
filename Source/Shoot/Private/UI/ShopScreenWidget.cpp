@@ -34,6 +34,7 @@
 #include "Item/PlateCollectionTray.h"
 #include "Kismet/GameplayStatics.h"
 #include "Machine/CookingMachine.h"
+#include "Game/ShopGrowth.h"
 #include "Misc/PackageName.h"
 #include "ShootCharacter.h"
 #include "Sound/SoundBase.h"
@@ -150,7 +151,7 @@ namespace
 		{EconomyShopItemIDs::TrayMedium, TEXT("托盘 · 中"), TEXT("一次可收纳 6 个空碟，收桌更省来回。"), 220, 1, EShopOfferKind::Tray, 1},
 		{EconomyShopItemIDs::TrayLarge, TEXT("托盘 · 大"), TEXT("一次可收纳 8 个空碟，忙时也能一趟收完。"), 480, 1, EShopOfferKind::Tray, 2},
 		{EconomyShopItemIDs::PanUpgrade, TEXT("煎锅升级"), TEXT("每级让所有灶台烹饪速度 +10%（最多 3 级）。"), 260, 3, EShopOfferKind::Pan, 0},
-		{EconomyShopItemIDs::Juicer, TEXT("榨汁机"), TEXT("在厨房安装榨汁机，并解锁现榨果汁菜品。"), 600, 1, EShopOfferKind::Juicer, 0},
+		{EconomyShopItemIDs::Juicer, TEXT("榨汁机"), TEXT("明天起可将果汁写上黑板。"), EconomyShopItemIDs::JuicerPrice, 1, EShopOfferKind::Juicer, 0},
 	};
 
 	const FShopOffer* FindOffer(int32 ItemID)
@@ -226,11 +227,11 @@ UShopScreenWidget::UShopScreenWidget(const FObjectInitializer& ObjectInitializer
 	FailSound = FailFinder.Object;
 }
 
-void UShopScreenWidget::ToggleForPlayer(APlayerController* PC, AShootCharacter* Character)
+UShopScreenWidget* UShopScreenWidget::GetOrCreateForPlayer(APlayerController* PC, AShootCharacter* Character)
 {
 	if (!PC || !PC->IsLocalController())
 	{
-		return;
+		return nullptr;
 	}
 
 	UShopScreenWidget* Screen = nullptr;
@@ -239,19 +240,12 @@ void UShopScreenWidget::ToggleForPlayer(APlayerController* PC, AShootCharacter* 
 		Screen = Found->Get();
 	}
 
-	// 已打开：再按一次关闭
-	if (IsValid(Screen) && Screen->IsInViewport())
-	{
-		Screen->CloseSelf();
-		return;
-	}
-
 	if (!IsValid(Screen))
 	{
 		Screen = CreateWidget<UShopScreenWidget>(PC, UShopScreenWidget::StaticClass());
 		if (!Screen)
 		{
-			return;
+			return nullptr;
 		}
 		Screen->OwnerController = PC;
 		Screen->OwnerPawn = Character;
@@ -265,6 +259,39 @@ void UShopScreenWidget::ToggleForPlayer(APlayerController* PC, AShootCharacter* 
 	{
 		Screen->OwnerPawn = Character;
 	}
+	return Screen;
+}
+
+void UShopScreenWidget::SetHostedMode(bool bInHosted)
+{
+	if (bHosted == bInHosted)
+	{
+		return;
+	}
+	// 必须在加入视口前设置时才能真正少建自带外观；运行中切换也靠 ApplyHostedChrome 兜底
+	bHosted = bInHosted;
+	ApplyHostedChrome();
+}
+
+void UShopScreenWidget::ToggleForPlayer(APlayerController* PC, AShootCharacter* Character)
+{
+	if (!PC || !PC->IsLocalController())
+	{
+		return;
+	}
+
+	UShopScreenWidget* Screen = GetOrCreateForPlayer(PC, Character);
+	if (!Screen)
+	{
+		return;
+	}
+
+	// 已打开：再按一次关闭
+	if (Screen->IsInViewport())
+	{
+		Screen->CloseSelf();
+		return;
+	}
 
 	Screen->AddToViewport(20);
 	Screen->HideToast();
@@ -275,6 +302,8 @@ void UShopScreenWidget::ToggleForPlayer(APlayerController* PC, AShootCharacter* 
 TSharedRef<SWidget> UShopScreenWidget::RebuildWidget()
 {
 	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("ShopRoot"));
+	// 自身不参与命中测试（子控件照常可点）：托管在统一菜单里时，空白处的点击要能穿到菜单的页签 / 箭头按钮
+	Root->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	WidgetTree->RootWidget = Root;
 
 	// 背景：实时模糊 + 奶油薄纱，不额外使用背景图
@@ -309,23 +338,32 @@ TSharedRef<SWidget> UShopScreenWidget::RebuildWidget()
 	UCanvasPanel* Design = WidgetTree->ConstructWidget<UCanvasPanel>();
 	DesignSize->SetContent(Design);
 
+	// 自带外观（标题 / 装饰 / 副标题）：托管给统一菜单时整组隐藏，避免与菜单页签重复
+	UCanvasPanel* Chrome = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("OwnChrome"));
+	Chrome->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	ShopPlace(Design, Chrome, FVector2D::ZeroVector, FVector2D(1600.f, 900.f));
+
 	// 标题与装饰
 	UTextBlock* Title = ShopText(WidgetTree, TEXT("Title"), FText::FromString(TEXT("田园杂货铺")), 62, ShopColor(TEXT("B87712")), 7);
 	Title->SetJustification(ETextJustify::Center);
 	Title->SetShadowOffset(FVector2D(0.f, 5.f));
 	Title->SetShadowColorAndOpacity(ShopColor(TEXT("BE985C")));
-	ShopPlace(Design, Title, FVector2D(430.f, 24.f), FVector2D(740.f, 96.f));
-	ShopLeaf(WidgetTree, Design, FVector2D(482.f, 42.f), -32.f, ShopColor(TEXT("98B53B")));
-	ShopLeaf(WidgetTree, Design, FVector2D(468.f, 69.f), -65.f, ShopColor(TEXT("AFCA56")));
-	ShopLeaf(WidgetTree, Design, FVector2D(1090.f, 66.f), 36.f, ShopColor(TEXT("98B53B")));
-	ShopLeaf(WidgetTree, Design, FVector2D(1108.f, 81.f), 63.f, ShopColor(TEXT("AFCA56")));
+	ShopPlace(Chrome, Title, FVector2D(430.f, 24.f), FVector2D(740.f, 96.f));
+	ShopLeaf(WidgetTree, Chrome, FVector2D(482.f, 42.f), -32.f, ShopColor(TEXT("98B53B")));
+	ShopLeaf(WidgetTree, Chrome, FVector2D(468.f, 69.f), -65.f, ShopColor(TEXT("AFCA56")));
+	ShopLeaf(WidgetTree, Chrome, FVector2D(1090.f, 66.f), 36.f, ShopColor(TEXT("98B53B")));
+	ShopLeaf(WidgetTree, Chrome, FVector2D(1108.f, 81.f), 63.f, ShopColor(TEXT("AFCA56")));
 
 	UBorder* SubtitlePanel = ShopPanel(WidgetTree, ShopColor(TEXT("FFF0CE")), 19.f, ShopColor(TEXT("EBC995")), 2.f);
 	SubtitlePanel->SetHorizontalAlignment(HAlign_Center);
 	SubtitlePanel->SetVerticalAlignment(VAlign_Center);
 	SubtitlePanel->SetContent(ShopText(WidgetTree, TEXT("Subtitle"),
 		FText::FromString(TEXT("把辛苦赚来的钱，换成更顺手的设备与新鲜食材吧！")), 19, ShopColor(TEXT("75512C"))));
-	ShopPlace(Design, SubtitlePanel, FVector2D(520.f, 112.f), FVector2D(560.f, 40.f));
+	ShopPlace(Chrome, SubtitlePanel, FVector2D(520.f, 112.f), FVector2D(560.f, 40.f));
+
+	OwnChrome = Chrome;
+	OwnBackdropBlur = BackdropBlur;
+	OwnVeil = Veil;
 
 	// 金币胶囊
 	UBorder* MoneyCapsule = ShopPanel(WidgetTree, ShopColor(TEXT("FFF7DF")), 31.f, ShopColor(TEXT("EDBD76")), 2.5f);
@@ -385,11 +423,40 @@ TSharedRef<SWidget> UShopScreenWidget::RebuildWidget()
 	CloseButton->SetContent(CloseText);
 	CloseButton->OnClicked.AddDynamic(this, &UShopScreenWidget::OnCloseClicked);
 	ShopPlace(InnerCanvas, CloseButton, FVector2D(1124.f, 566.f), FVector2D(196.f, 62.f));
+	OwnCloseButton = CloseButton;
 
-	ShopLeaf(WidgetTree, Design, FVector2D(132.f, 766.f), 26.f, ShopColor(TEXT("A4BD49")));
-	ShopLeaf(WidgetTree, Design, FVector2D(148.f, 784.f), 58.f, ShopColor(TEXT("A4BD49")));
+	ShopLeaf(WidgetTree, Chrome, FVector2D(132.f, 766.f), 26.f, ShopColor(TEXT("A4BD49")));
+	ShopLeaf(WidgetTree, Chrome, FVector2D(148.f, 784.f), 58.f, ShopColor(TEXT("A4BD49")));
+
+	ApplyHostedChrome();
 
 	return Root->TakeWidget();
+}
+
+void UShopScreenWidget::ApplyHostedChrome()
+{
+	const ESlateVisibility ChromeVisibility = bHosted ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible;
+	if (OwnChrome)
+	{
+		OwnChrome->SetVisibility(ChromeVisibility);
+	}
+	if (OwnBackdropBlur)
+	{
+		// 背景模糊由页面自己提供（菜单只浮在页签条那一小块），托管时也必须保留
+		OwnBackdropBlur->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	if (OwnVeil)
+	{
+		OwnVeil->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	if (OwnCloseButton)
+	{
+		OwnCloseButton->SetVisibility(bHosted ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+	}
+	if (InventoryHintText)
+	{
+		InventoryHintText->SetVisibility(bHosted ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
 }
 
 void UShopScreenWidget::NativeConstruct()
@@ -401,7 +468,9 @@ void UShopScreenWidget::NativeConstruct()
 		Economy->OnMoneyChanged.AddUniqueDynamic(this, &UShopScreenWidget::HandleMoneyChangedInternal);
 		bBoundMoney = true;
 	}
-	SetUIInputEnabled(true);
+	ApplyHostedChrome();
+	// 托管模式下输入模式由统一菜单负责，这里不再抢输入
+	SetUIInputEnabled(!bHosted);
 }
 
 void UShopScreenWidget::NativeDestruct()
@@ -415,12 +484,20 @@ void UShopScreenWidget::NativeDestruct()
 	{
 		W->GetTimerManager().ClearTimer(ToastTimer);
 	}
-	SetUIInputEnabled(false);
+	if (!bHosted)
+	{
+		SetUIInputEnabled(false);
+	}
 	Super::NativeDestruct();
 }
 
 FReply UShopScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
 {
+	// 托管模式下 Tab / Esc 由统一菜单统一处理
+	if (bHosted)
+	{
+		return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
+	}
 	const FKey Key = InKeyEvent.GetKey();
 	if (Key == EKeys::P || Key == EKeys::Escape)
 	{
@@ -491,7 +568,7 @@ void UShopScreenWidget::UpdateMoneyText()
 			? FString::Printf(TEXT("背包 %d 件"), Player->GetInventoryCount())
 			: FString(TEXT("NPC 未绑定"));
 		InventoryHintText->SetText(FText::FromString(
-			FString::Printf(TEXT("%s · 点击卡片按钮购买 · P / Esc 关闭"), *PlayerPart)));
+			FString::Printf(TEXT("%s · 点击卡片按钮购买 · Tab 关闭界面"), *PlayerPart)));
 	}
 }
 
@@ -592,7 +669,19 @@ UWidget* UShopScreenWidget::BuildOfferCard(int32 OfferIndex, int32 Level, const 
 	Pill->SetContent(ShopText(WidgetTree, NAME_None, FText::FromString(StatusText), 13, Palette.Ink));
 	Header->AddChildToHorizontalBox(Pill);
 
-	UTextBlock* Desc = ShopText(WidgetTree, NAME_None, FText::FromString(Offer.Desc), 13, ShopColor(TEXT("645039")));
+	FString Description = Offer.Desc;
+	if (Offer.Kind == EShopOfferKind::Juicer)
+		if (const auto* GI = GetGameInstance<UBaseGameInstance>(); GI && GI->foodSystem)
+		{
+			TArray<FString> Names;
+			for (int32 ID : GI->foodSystem->GetFoodIDsByMachine(EconomyShopItemIDs::Juicer))
+			{
+				const FMenuData Dish = GI->foodSystem->GetMenuData(ID);
+				if (Dish.MachineID == EconomyShopItemIDs::Juicer && Dish.Price > 0) Names.Add(Dish.FoodName);
+			}
+			if (!Names.IsEmpty()) Description += FString::Join(Names, TEXT("、"));
+		}
+	UTextBlock* Desc = ShopText(WidgetTree, NAME_None, FText::FromString(Description), 13, ShopColor(TEXT("645039")));
 	Desc->SetAutoWrapText(true);
 	Desc->SetWrapTextAt(390.f);
 	if (UVerticalBoxSlot* DescSlot = Column->AddChildToVerticalBox(Desc))
@@ -754,6 +843,8 @@ UWidget* UShopScreenWidget::BuildIngredientCard(int32 ItemID, const FString& Ite
 	return Card;
 }
 
+
+
 void UShopScreenWidget::BuyEquipment(int32 ItemID)
 {
 	const FShopOffer* Offer = FindOffer(ItemID);
@@ -762,6 +853,11 @@ void UShopScreenWidget::BuyEquipment(int32 ItemID)
 		return;
 	}
 
+	if (const auto* GI = GetGameInstance<UBaseGameInstance>(); GI && ShopGrowth::IsKitchen(this) && ShopGrowth::CurrentDay(*GI) < 3)
+	{
+		ShowToast(TEXT("第三天开始采购"), false);
+		return;
+	}
 	const int32 Level = Economy->GetOwnedItemCount(ItemID);
 	if (Level >= Offer->MaxLevel)
 	{
@@ -820,6 +916,11 @@ void UShopScreenWidget::ApplyEquipmentEffect(int32 ItemID)
 
 void UShopScreenWidget::BuyIngredient(int32 ItemID)
 {
+	if (const auto* GI = GetGameInstance<UBaseGameInstance>(); GI && ShopGrowth::IsKitchen(this) && ShopGrowth::CurrentDay(*GI) < 3)
+	{
+		ShowToast(TEXT("第三天开始采购"), false);
+		return;
+	}
 	AShootCharacter* Player = OwnerPawn.Get();
 	if (!Player || !Economy)
 	{
@@ -844,12 +945,11 @@ void UShopScreenWidget::BuyIngredient(int32 ItemID)
 		return;
 	}
 
-	if (!Economy->SpendMoney(Price, EMoneySource::ShopPurchase))
+	if (Economy->GetMoney() < Price)
 	{
-		ShowToast(TEXT("金币不足，先去完成几单生意吧"), false);
+		ShowToast(TEXT("金币不足"), false);
 		return;
 	}
-
 	FInventorySlot NewSlot;
 	NewSlot.ItemClass = *ClassPtr;
 	NewSlot.ItemInfoRow = *RowPtr;
@@ -857,11 +957,12 @@ void UShopScreenWidget::BuyIngredient(int32 ItemID)
 	NewSlot.Quantity = 1;
 	if (!Player->AddSlotToInventory(NewSlot))
 	{
-		Economy->AddMoney(Price, EMoneySource::ShopPurchase);
 		ShowToast(TEXT("背包已满，先把东西放下或存进仓库吧"), false);
 		return;
 	}
 
+	Economy->SpendMoney(Price, EMoneySource::IngredientCost);
+	Economy->RecordIngredientPurchase({{ItemID, 1}});
 	ShowToast(FString::Printf(TEXT("已放入背包：%s ×1"), *NewSlot.DisplayName), true);
 	Refresh();
 }
@@ -876,15 +977,7 @@ void UShopScreenWidget::GatherIngredientSources()
 	IngredientClasses.Reset();
 	IngredientRows.Reset();
 
-	if (!bTriedLoadIngredientTable)
-	{
-		bTriedLoadIngredientTable = true;
-		const TCHAR* TablePath = TEXT("/Game/_Demo/Data/DT_ShopIngredients");
-		if (FPackageName::DoesPackageExist(TablePath))
-		{
-			IngredientTable = LoadObject<UDataTable>(nullptr, TablePath);
-		}
-	}
+
 
 	const UBaseGameInstance* GI = GetWorld() ? Cast<UBaseGameInstance>(GetWorld()->GetGameInstance()) : nullptr;
 	const UDataTable* ExpectedItemTable = GI && GI->foodSystem ? GI->foodSystem->ItemInfoTable.Get() : nullptr;
@@ -921,9 +1014,12 @@ void UShopScreenWidget::GatherIngredientSources()
 	}
 }
 
-int32 UShopScreenWidget::GetIngredientPrice(int32 ItemID, bool& bOutAvailable) const
+int32 UShopScreenWidget::GetIngredientPrice(int32 ItemID, bool& bOutAvailable)
 {
 	bOutAvailable = false;
+	static const TCHAR* Path = TEXT("/Game/_Demo/Data/DT_ShopIngredients");
+	static const bool bHasTable = FPackageName::DoesPackageExist(Path);
+	UDataTable* IngredientTable = bHasTable ? LoadObject<UDataTable>(nullptr, Path) : nullptr;
 
 	if (IngredientTable)
 	{
@@ -1006,6 +1102,11 @@ void UShopScreenWidget::HideToast()
 
 void UShopScreenWidget::SetUIInputEnabled(bool bEnabled)
 {
+	// 托管模式下统一菜单持有输入，本界面不再切换输入模式
+	if (bHosted)
+	{
+		return;
+	}
 	APlayerController* PC = OwnerController.Get();
 	if (!PC)
 	{
@@ -1028,6 +1129,14 @@ void UShopScreenWidget::SetUIInputEnabled(bool bEnabled)
 
 void UShopScreenWidget::CloseSelf()
 {
+	if (bHosted)
+	{
+		if (HostCloseHandler)
+		{
+			HostCloseHandler();
+			return;
+		}
+	}
 	SetUIInputEnabled(false);
 	RemoveFromParent();
 }

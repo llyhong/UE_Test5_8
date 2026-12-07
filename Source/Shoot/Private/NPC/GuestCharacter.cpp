@@ -233,7 +233,7 @@ void AGuestCharacter::SetGuestState(EGuestState NewState)
 
 	OnGuestStateChanged(NewState);
 
-	const bool bSatisfied = (NewState == EGuestState::Leaving && bHasEaten);
+	const bool bSatisfied = (NewState == EGuestState::Leaving && bHasEaten && !bDislikedReheatedDish);
 	OnGuestStatusUpdated.Broadcast(NewState, bSatisfied);
 }
 
@@ -722,8 +722,10 @@ bool AGuestCharacter::AcceptOrderByPlayer()
 	return true;
 }
 
-void AGuestCharacter::OnOrderServed(int32 OrderPrice)
+void AGuestCharacter::OnOrderServed(int32 OrderPrice, bool bOverReheated)
 {
+	bDislikedReheatedDish = bOverReheated;
+	HideSeatSpeech();
 	// 订单被完成（上菜成功）：清掉订单引用并开始进食
 	CurrentOrder = nullptr;
 
@@ -733,7 +735,7 @@ void AGuestCharacter::OnOrderServed(int32 OrderPrice)
 		: 1.f;
 
 	// 特殊客人：在 EconomySystem 完成订单的基础声誉之上，额外提升声誉
-	if (GuestType == EGuestType::Special && SpecialReputationBonus > 0)
+	if (!bOverReheated && GuestType == EGuestType::Special && SpecialReputationBonus > 0)
 	{
 		if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
 		{
@@ -753,6 +755,11 @@ void AGuestCharacter::OnOrderServed(int32 OrderPrice)
 	}
 
 	StartEating();
+	if (bOverReheated)
+	{
+		SeatSpeech->SetLabel(NSLOCTEXT("GuestDining", "OverReheated", "这道菜热了好几遍，口感真差……"), true);
+		GetWorldTimerManager().SetTimer(SeatReplyTimer, this, &AGuestCharacter::HideSeatSpeech, 5.f);
+	}
 }
 
 void AGuestCharacter::QueueSettlementFeedback(int32 Gain, int32 Tip, int32 Streak, bool bOnTime, int32 WindowBonus)
@@ -819,8 +826,8 @@ void AGuestCharacter::StartEating()
 	bIsEating = true;
 	bIsSitting = true;
 
-	BP_OnGuestHappy();
-	if (HappyEffectSystem && HappyNiagaraComponent && IsValid(SeatActor))
+	if (!bDislikedReheatedDish) BP_OnGuestHappy();
+	if (!bDislikedReheatedDish && HappyEffectSystem && HappyNiagaraComponent && IsValid(SeatActor))
 	{
 		const float PriceScale = FMath::Clamp(PendingHappyEffectScale, 0.85f, HappyEffectMaxPriceScale);
 		const float EffectWidth = FMath::Clamp(HappyEffectWidth * PriceScale, 20.f, 340.f);
@@ -851,6 +858,11 @@ bool AGuestCharacter::TryServeDish(AShootCharacter* Player, AItemActor* Dish)
 		return false;
 	}
 
+	if (Dish->bNeedsReheating)
+	{
+		RequestReheating();
+		return false;
+	}
 	// 订单系统未就绪：无法完成订单
 	UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
 	AOrderSystem* OS = (GI && GI->curLevelBP) ? GI->curLevelBP->orderSystem : nullptr;
@@ -872,7 +884,7 @@ bool AGuestCharacter::TryServeDish(AShootCharacter* Player, AItemActor* Dish)
 
 	// 仅完成“本客人”的订单（针对性上菜，而非最紧急的任意客人）
 	if (!Dish->TryPrepareServingPlate()) return false;
-	const bool bServed = OS->PushFoodsForGuest(FoodIDs, this, Dish->GetIngredientQuality() == EIngredientQuality::Premium);
+	const bool bServed = OS->PushFoodsForGuest(FoodIDs, this, Dish->GetIngredientQuality() == EIngredientQuality::Premium, Dish->IsOverReheated());
 	if (!bServed)
 	{
 		if (GEngine)

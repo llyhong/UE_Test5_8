@@ -33,6 +33,9 @@ enum class ETutorialTaskType : uint8
 	OpenBusiness UMETA(DisplayName = "开门营业"),
 	StockSupplies UMETA(DisplayName = "检查备料"),
 	ReturnPlate UMETA(DisplayName = "归还空碟"),
+	RefrigerateMeal UMETA(DisplayName = "冷藏成品"),
+	RetrieveMeal UMETA(DisplayName = "取出冷藏成品"),
+	CollectReheatedMeal UMETA(DisplayName = "取回复热成品"),
 };
 
 /**

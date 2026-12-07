@@ -213,7 +213,7 @@ APlateSystem* ACookingMachine::FindPlateSystem() const
 	}
 	return nullptr;
 }
-void ACookingMachine::CollectCandidateMenus(TArray<FMenuData>& OutMenus) const
+void ACookingMachine::CollectCandidateMenus(TArray<FMenuData>& OutMenus, bool bLockedOnly) const
 {
 	OutMenus.Reset();
 
@@ -229,7 +229,7 @@ void ACookingMachine::CollectCandidateMenus(TArray<FMenuData>& OutMenus) const
 		for (int32 FoodID : GI->foodSystem->GetFoodIDsByMachine(MachineID))
 		{
 			// 研究炉没解锁的菜谱不下锅：否则“研究解锁”只影响订单，玩家照样能直接做
-			if (!GI->IsRecipeUnlocked(FoodID))
+			if (GI->IsRecipeUnlocked(FoodID) == bLockedOnly)
 			{
 				continue;
 			}
@@ -262,7 +262,7 @@ void ACookingMachine::CollectCandidateMenus(TArray<FMenuData>& OutMenus) const
 		FMenuData Data = *Row;
 		// 行名约定为 FoodID：以行名为准，行名不是数字时退回行内字段
 		Data.FoodID = Row->ResolveFoodID(Handle.RowName);
-		if (GI && !GI->IsRecipeUnlocked(Data.FoodID))
+		if ((!GI || GI->IsRecipeUnlocked(Data.FoodID)) == bLockedOnly)
 		{
 			continue;
 		}
@@ -295,7 +295,7 @@ bool ACookingMachine::FindMatchMenu(int32 FoodMaterialID,FMenuData& matchMenuDat
 	return canFind;
 }
 
-bool ACookingMachine::CheckMenu(int32 FoodMaterialID,FMenuData& matchMenuData)
+bool ACookingMachine::CheckMenu(int32 FoodMaterialID,FMenuData& matchMenuData, bool bLockedOnly)
 {
 	bool canFind = false;
 	auto curFoodMaterialID = FoodMaterial;
@@ -307,7 +307,7 @@ bool ACookingMachine::CheckMenu(int32 FoodMaterialID,FMenuData& matchMenuData)
 	int minCookingMateiralCount = 10000;
 
 	TArray<FMenuData> CandidateMenus;
-	CollectCandidateMenus(CandidateMenus);
+	CollectCandidateMenus(CandidateMenus, bLockedOnly);
 
 	for (const FMenuData& menuData : CandidateMenus) //遍历可制作菜单
 	{
@@ -371,6 +371,18 @@ bool ACookingMachine::CanReceiveToss(int32 IngredientID)
 {
 	return IsTossPot() && !IsFinish && !bWaitingForPlate && !IsHidden()
 		&& IngredientID >= 0 && CanAddFoodMateral(IngredientID);
+}
+
+FString ACookingMachine::GetIngredientRejectionHint(int32 IngredientID)
+{
+	if (!IsShopUnlocked()) return TEXT("这台设备尚未解锁");
+	if (OnFire || Repairing) return TEXT("请先修好这口锅");
+	if (IsFinish || bWaitingForPlate) return TEXT("请先取出锅里的成品");
+	FMenuData LockedRecipe;
+	if (IngredientID >= 0 && CheckMenu(IngredientID, LockedRecipe, true))
+		return FString::Printf(TEXT("「%s」菜谱尚未解锁，请先到研究炉解锁"), *LockedRecipe.FoodName);
+	if (IsFull) return TEXT("锅里的食材已经齐了");
+	return TEXT("这口锅当前没有能加入该食材的配方");
 }
 
 bool ACookingMachine::CanAddFoodMateral(int32 FoodMaterialID)

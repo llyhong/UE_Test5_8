@@ -1,0 +1,545 @@
+#include "UI/PlayerMenuWidget.h"
+
+#include "Blueprint/WidgetTree.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Components/BackgroundBlur.h"
+#include "Components/Border.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
+#include "Components/ScaleBox.h"
+#include "Components/SizeBox.h"
+#include "Components/TextBlock.h"
+#include "GameFramework/PlayerController.h"
+#include "ShootCharacter.h"
+#include "Styling/CoreStyle.h"
+#include "UI/ShopGrowthWidget.h"
+#include "UI/ShopScreenWidget.h"
+
+namespace
+{
+	FLinearColor MenuColor(const TCHAR* Hex)
+	{
+		return FLinearColor::FromSRGBColor(FColor::FromHex(Hex));
+	}
+
+	const TCHAR* GetTabLabel(int32 TabIndex)
+	{
+		switch (static_cast<EPlayerMenuTab>(TabIndex))
+		{
+		case EPlayerMenuTab::Shop:   return TEXT("商城");
+		case EPlayerMenuTab::Growth: return TEXT("小店成长簿");
+		default:                     return TEXT("");
+		}
+	}
+
+	const int32 MenuTabCount = static_cast<int32>(EPlayerMenuTab::Count);
+
+	FButtonStyle MenuButtonStyle(FLinearColor Fill, FLinearColor Outline, float Radius)
+	{
+		FButtonStyle Style;
+		Style.SetNormal(FSlateRoundedBoxBrush(Fill, Radius, Outline, 3.f));
+		Style.SetHovered(FSlateRoundedBoxBrush(FMath::Lerp(Fill, FLinearColor::White, 0.25f), Radius, MenuColor(TEXT("FFF8DC")), 4.f));
+		Style.SetPressed(FSlateRoundedBoxBrush(Fill * 0.88f, Radius, Outline, 3.f));
+		Style.SetNormalPadding(FMargin(6.f));
+		Style.SetPressedPadding(FMargin(6.f, 8.f, 6.f, 4.f));
+		return Style;
+	}
+
+	UTextBlock* MenuText(UWidgetTree* Tree, const FString& Text, int32 Size, FLinearColor Ink, bool bBold = true)
+	{
+		UTextBlock* Block = Tree->ConstructWidget<UTextBlock>();
+		Block->SetText(FText::FromString(Text));
+		Block->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? "Bold" : "Regular", Size));
+		Block->SetColorAndOpacity(FSlateColor(Ink));
+		Block->SetJustification(ETextJustify::Center);
+		Block->SetVisibility(ESlateVisibility::HitTestInvisible);
+		return Block;
+	}
+
+	void MenuPlace(UCanvasPanel* Canvas, UWidget* Widget, FVector2D Position, FVector2D Size)
+	{
+		UCanvasPanelSlot* Slot = Canvas->AddChildToCanvas(Widget);
+		Slot->SetPosition(Position);
+		Slot->SetSize(Size);
+	}
+
+	/** 每位本地玩家一份统一界面（与商店 / 成长簿同一套多人隔离方式） */
+	TMap<TWeakObjectPtr<APlayerController>, TWeakObjectPtr<UPlayerMenuWidget>> PlayerMenus;
+
+	UPlayerMenuWidget* FindMenu(const APlayerController* PC)
+	{
+		const TWeakObjectPtr<UPlayerMenuWidget>* Found = PlayerMenus.Find(TWeakObjectPtr<APlayerController>(const_cast<APlayerController*>(PC)));
+		return Found ? Found->Get() : nullptr;
+	}
+}
+
+// ============================ UPlayerMenuButton ============================
+
+UPlayerMenuButton::UPlayerMenuButton()
+{
+	InitIsFocusable(false);
+}
+
+void UPlayerMenuButton::InitMenuButton(UPlayerMenuWidget* InOwner, int32 InTabIndex, int32 InStep)
+{
+	OwnerMenu = InOwner;
+	TabIndex = InTabIndex;
+	Step = InStep;
+	OnClicked.AddDynamic(this, &UPlayerMenuButton::HandleClicked);
+}
+
+void UPlayerMenuButton::HandleClicked()
+{
+	UPlayerMenuWidget* Owner = OwnerMenu.Get();
+	if (!Owner)
+	{
+		return;
+	}
+	if (Step != 0)
+	{
+		Owner->CycleTab(Step);
+	}
+	else if (TabIndex != INDEX_NONE)
+	{
+		Owner->SelectTab(TabIndex);
+	}
+}
+
+// ============================ UPlayerMenuWidget ============================
+
+void UPlayerMenuWidget::ToggleForPlayer(APlayerController* PC, AShootCharacter* Character, int32 DesiredTab)
+{
+	if (!PC || !PC->IsLocalController())
+	{
+		return;
+	}
+
+	UPlayerMenuWidget* Menu = FindMenu(PC);
+	if (Menu && Menu->IsMenuOpen())
+	{
+		// 已经在目标页签上（或没指定页签）→ 再按一次关闭
+		if (DesiredTab == INDEX_NONE || DesiredTab == Menu->GetCurrentTab())
+		{
+			Menu->Close();
+		}
+		else
+		{
+			Menu->SelectTab(DesiredTab);
+		}
+		return;
+	}
+
+	if (!Menu)
+	{
+		Menu = CreateWidget<UPlayerMenuWidget>(PC, UPlayerMenuWidget::StaticClass());
+		if (!Menu)
+		{
+			return;
+		}
+		PlayerMenus.Add(TWeakObjectPtr<APlayerController>(PC), Menu);
+	}
+	Menu->OwnerController = PC;
+	Menu->OwnerPawn = Character;
+	Menu->Open(DesiredTab);
+}
+
+void UPlayerMenuWidget::CloseForPlayer(APlayerController* PC)
+{
+	if (UPlayerMenuWidget* Menu = FindMenu(PC))
+	{
+		Menu->Close();
+	}
+}
+
+bool UPlayerMenuWidget::IsOpenForPlayer(const APlayerController* PC)
+{
+	const UPlayerMenuWidget* Menu = FindMenu(PC);
+	return Menu && Menu->IsMenuOpen();
+}
+
+void UPlayerMenuWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+	SetIsFocusable(true);
+}
+
+void UPlayerMenuWidget::NativeDestruct()
+{
+	// 注意：不要在这里清空页面的关闭回调——回调可能正在执行（页面关闭按钮 → 菜单关闭 → 析构）
+	if (UShopScreenWidget* Shop = ShopPage)
+	{
+		Shop->RemoveFromParent();
+	}
+	if (UShopGrowthWidget* Growth = GrowthPage)
+	{
+		Growth->SetHostedVisible(false);
+	}
+	SetMenuInputEnabled(false);
+	Super::NativeDestruct();
+}
+
+TSharedRef<SWidget> UPlayerMenuWidget::RebuildWidget()
+{
+	SetIsFocusable(true);
+
+	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("MenuRoot"));
+	Root->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	WidgetTree->RootWidget = Root;
+
+	// 背景模糊 / 薄纱由各托管页面自带（它们本身就是整屏界面）：
+	// 菜单只保留页签条、左右切换、关闭、提示这些浮在最上层的小件，
+	// 否则菜单自己铺满整屏就会挡住下面页面的按钮。
+
+	// 1600x900 设计尺寸，与各界面自身的设计尺寸一致，缩放后位置一一对应
+	UScaleBox* ScreenFit = WidgetTree->ConstructWidget<UScaleBox>();
+	ScreenFit->SetStretch(EStretch::ScaleToFit);
+	ScreenFit->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	UCanvasPanelSlot* FitSlot = Root->AddChildToCanvas(ScreenFit);
+	FitSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+	FitSlot->SetOffsets(FMargin(0.f));
+	USizeBox* DesignSize = WidgetTree->ConstructWidget<USizeBox>();
+	DesignSize->SetWidthOverride(1600.f);
+	DesignSize->SetHeightOverride(900.f);
+	DesignSize->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	ScreenFit->SetContent(DesignSize);
+	UCanvasPanel* Design = WidgetTree->ConstructWidget<UCanvasPanel>();
+	// 空白区域不参与命中：点击能落到下方页面的按钮上
+	Design->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	DesignSize->SetContent(Design);
+
+	// 顶部页签
+	const float TabWidth = 252.f;
+	const float TabGap = 14.f;
+	const float TabTotal = TabWidth * MenuTabCount + TabGap * (MenuTabCount - 1);
+	const float TabStartX = (1600.f - TabTotal) * 0.5f;
+
+	TabButtons.Reset();
+	TabTexts.Reset();
+	for (int32 Index = 0; Index < MenuTabCount; ++Index)
+	{
+		UPlayerMenuButton* TabButton = WidgetTree->ConstructWidget<UPlayerMenuButton>(UPlayerMenuButton::StaticClass(),
+			*FString::Printf(TEXT("MenuTab_%d"), Index));
+		TabButton->SetStyle(MenuButtonStyle(MenuColor(TEXT("F4E4C2")), MenuColor(TEXT("E3CFA5")), 22.f));
+		TabButton->InitMenuButton(this, Index, 0);
+
+		UTextBlock* TabText = MenuText(WidgetTree, GetTabLabel(Index), 26, MenuColor(TEXT("A7814E")));
+		TabButton->SetContent(TabText);
+
+		MenuPlace(Design, TabButton, FVector2D(TabStartX + Index * (TabWidth + TabGap), 20.f), FVector2D(TabWidth, 66.f));
+		TabButtons.Add(TabButton);
+		TabTexts.Add(TabText);
+	}
+
+	// 左右切换页签按钮（鼠标点击切换）
+	PrevButton = WidgetTree->ConstructWidget<UPlayerMenuButton>(UPlayerMenuButton::StaticClass(), TEXT("MenuPrev"));
+	PrevButton->SetStyle(MenuButtonStyle(MenuColor(TEXT("F4E4C2")), MenuColor(TEXT("E3CFA5")), 26.f));
+	PrevButton->InitMenuButton(this, INDEX_NONE, -1);
+	PrevButton->SetContent(MenuText(WidgetTree, TEXT("‹"), 54, MenuColor(TEXT("8D5817"))));
+	MenuPlace(Design, PrevButton, FVector2D(12.f, 388.f), FVector2D(78.f, 148.f));
+
+	NextButton = WidgetTree->ConstructWidget<UPlayerMenuButton>(UPlayerMenuButton::StaticClass(), TEXT("MenuNext"));
+	NextButton->SetStyle(MenuButtonStyle(MenuColor(TEXT("F4E4C2")), MenuColor(TEXT("E3CFA5")), 26.f));
+	NextButton->InitMenuButton(this, INDEX_NONE, 1);
+	NextButton->SetContent(MenuText(WidgetTree, TEXT("›"), 54, MenuColor(TEXT("8D5817"))));
+	MenuPlace(Design, NextButton, FVector2D(1510.f, 388.f), FVector2D(78.f, 148.f));
+
+	// 关闭
+	CloseButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("MenuClose"));
+	CloseButton->SetStyle(MenuButtonStyle(MenuColor(TEXT("F6C74E")), MenuColor(TEXT("FFF0AC")), 22.f));
+	CloseButton->SetContent(MenuText(WidgetTree, TEXT("关闭"), 22, MenuColor(TEXT("8D5817"))));
+	CloseButton->OnClicked.AddDynamic(this, &UPlayerMenuWidget::OnCloseClicked);
+	MenuPlace(Design, CloseButton, FVector2D(26.f, 20.f), FVector2D(176.f, 66.f));
+
+	// 操作提示
+	HintText = MenuText(WidgetTree, TEXT(""), 16, MenuColor(TEXT("8B6B3F")), false);
+	MenuPlace(Design, HintText, FVector2D(400.f, 92.f), FVector2D(800.f, 26.f));
+
+	// 装饰小叶
+	UImage* LeafA = WidgetTree->ConstructWidget<UImage>();
+	LeafA->SetBrush(FSlateRoundedBoxBrush(MenuColor(TEXT("A4BD49")), FVector4(2.f, 18.f, 2.f, 18.f)));
+	LeafA->SetVisibility(ESlateVisibility::HitTestInvisible);
+	LeafA->SetRenderTransformAngle(26.f);
+	MenuPlace(Design, LeafA, FVector2D(212.f, 40.f), FVector2D(19.f, 34.f));
+
+	UImage* LeafB = WidgetTree->ConstructWidget<UImage>();
+	LeafB->SetBrush(FSlateRoundedBoxBrush(MenuColor(TEXT("A4BD49")), FVector4(2.f, 18.f, 2.f, 18.f)));
+	LeafB->SetVisibility(ESlateVisibility::HitTestInvisible);
+	LeafB->SetRenderTransformAngle(58.f);
+	MenuPlace(Design, LeafB, FVector2D(228.f, 58.f), FVector2D(19.f, 34.f));
+
+	// 第一次构建时没有开着的页签，等 Open 再刷新
+	RefreshTabVisuals();
+
+	return Root->TakeWidget();
+}
+
+void UPlayerMenuWidget::Open(int32 TabIndex)
+{
+	CurrentTab = FMath::Clamp(TabIndex == INDEX_NONE ? CurrentTab : TabIndex, 0, MenuTabCount - 1);
+
+	EnsurePages();
+
+	if (!IsInViewport())
+	{
+		// 菜单自身只有页签条 / 箭头 / 关闭（空白处不拦点击），放在最上层保证这些按钮永远可点，
+		// 下面的点击继续落到托管页面的控件上
+		AddToViewport(120);
+	}
+	// 自身不参与命中测试：菜单只提供页签条 / 箭头 / 关闭这几个按钮，
+	// 空白处的点击必须能落到下面托管页面的控件上（商城里的设备 / 食材页签等）
+	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	bOpen = true;
+
+	ShowCurrentPage();
+	RefreshTabVisuals();
+
+	APlayerController* PC = OwnerController.Get();
+	if (PC)
+	{
+		bPreviousCursor = PC->bShowMouseCursor;
+	}
+	SetMenuInputEnabled(true);
+}
+
+void UPlayerMenuWidget::Close()
+{
+	if (!bOpen)
+	{
+		return;
+	}
+	bOpen = false;
+
+	if (UShopScreenWidget* Shop = ShopPage)
+	{
+		Shop->SetVisibility(ESlateVisibility::Collapsed);
+		Shop->RemoveFromParent();
+	}
+	if (UShopGrowthWidget* Growth = GrowthPage)
+	{
+		Growth->SetHostedVisible(false);
+	}
+
+	SetMenuInputEnabled(false);
+	RemoveFromParent();
+}
+
+void UPlayerMenuWidget::SelectTab(int32 TabIndex)
+{
+	if (!bOpen)
+	{
+		Open(TabIndex);
+		return;
+	}
+	const int32 NewTab = FMath::Clamp(TabIndex, 0, MenuTabCount - 1);
+	if (NewTab == CurrentTab)
+	{
+		return;
+	}
+	CurrentTab = NewTab;
+	ShowCurrentPage();
+	RefreshTabVisuals();
+}
+
+void UPlayerMenuWidget::CycleTab(int32 Direction)
+{
+	if (Direction == 0)
+	{
+		return;
+	}
+	SelectTab((CurrentTab + (Direction > 0 ? 1 : MenuTabCount - 1)) % MenuTabCount);
+}
+
+void UPlayerMenuWidget::EnsurePages()
+{
+	APlayerController* PC = OwnerController.Get();
+	if (!PC)
+	{
+		return;
+	}
+
+	if (!IsValid(ShopPage))
+	{
+		ShopPage = UShopScreenWidget::GetOrCreateForPlayer(PC, OwnerPawn.Get());
+		if (ShopPage)
+		{
+			ShopPage->SetHostedMode(true);
+			ShopPage->AddToViewport(20);
+			ShopPage->SetVisibility(ESlateVisibility::Collapsed);
+		}
+	}
+	if (ShopPage)
+	{
+		TWeakObjectPtr<UPlayerMenuWidget> WeakThis(this);
+		ShopPage->SetHostCloseHandler([WeakThis]()
+		{
+			if (UPlayerMenuWidget* Menu = WeakThis.Get())
+			{
+				Menu->Close();
+			}
+		});
+	}
+
+	if (!IsValid(GrowthPage))
+	{
+		GrowthPage = UShopGrowthWidget::FindForPlayer(PC);
+		if (!GrowthPage)
+		{
+			GrowthPage = CreateWidget<UShopGrowthWidget>(PC, UShopGrowthWidget::StaticClass());
+			if (GrowthPage)
+			{
+				GrowthPage->AddToViewport(20);
+			}
+		}
+		if (GrowthPage)
+		{
+			// 两个页签必须同一层级：成长簿原来由关卡蓝图挂在 100，
+			// 会把 HUD 的每日任务卡片（ZOrder 60）盖住，而商城页在 20 时卡片浮在上面，
+			// 切页签就出现“任务卡片不一样”。这里统一压到和商城同一个层级。
+			if (GrowthPage->IsInViewport())
+			{
+				GrowthPage->RemoveFromParent();
+				GrowthPage->AddToViewport(20);
+			}
+			GrowthPage->SetHostedMode(true);
+			GrowthPage->SetHostedVisible(false);
+		}
+	}
+	if (GrowthPage)
+	{
+		TWeakObjectPtr<UPlayerMenuWidget> WeakThis(this);
+		GrowthPage->SetHostCloseHandler([WeakThis]()
+		{
+			if (UPlayerMenuWidget* Menu = WeakThis.Get())
+			{
+				Menu->Close();
+			}
+		});
+	}
+}
+
+void UPlayerMenuWidget::ShowCurrentPage()
+{
+	const bool bShopTab = CurrentTab == static_cast<int32>(EPlayerMenuTab::Shop);
+
+	if (IsValid(ShopPage))
+	{
+		if (!ShopPage->IsInViewport())
+		{
+			ShopPage->AddToViewport(20);
+		}
+		ShopPage->SetVisibility(bShopTab ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		if (bShopTab)
+		{
+			ShopPage->Refresh();
+		}
+	}
+	if (IsValid(GrowthPage))
+	{
+		GrowthPage->SetHostedVisible(!bShopTab);
+	}
+
+	// 切页后把键盘焦点收回菜单：托管页面自己也是 Focusable，焦点若跑到页面上，
+	// Tab / Esc / 左右键就会被页面吃掉，菜单收不到关闭与翻页
+	if (bOpen)
+	{
+		if (APlayerController* PC = OwnerController.Get())
+		{
+			SetUserFocus(PC);
+		}
+	}
+}
+
+void UPlayerMenuWidget::RefreshTabVisuals()
+{
+	for (int32 Index = 0; Index < TabButtons.Num(); ++Index)
+	{
+		if (!TabButtons[Index])
+		{
+			continue;
+		}
+		const bool bActive = Index == CurrentTab;
+		TabButtons[Index]->SetStyle(bActive
+			? MenuButtonStyle(MenuColor(TEXT("F6C74E")), MenuColor(TEXT("FFF0AC")), 22.f)
+			: MenuButtonStyle(MenuColor(TEXT("F4E4C2")), MenuColor(TEXT("E3CFA5")), 22.f));
+		if (TabTexts.IsValidIndex(Index) && TabTexts[Index])
+		{
+			TabTexts[Index]->SetColorAndOpacity(FSlateColor(bActive ? MenuColor(TEXT("8D5817")) : MenuColor(TEXT("A7814E"))));
+		}
+	}
+	if (HintText)
+	{
+		HintText->SetText(FText::FromString(TEXT("点击上方页签或两侧 ‹ › 切换界面 · Tab / Esc 关闭")));
+	}
+}
+
+void UPlayerMenuWidget::SetMenuInputEnabled(bool bEnabled)
+{
+	APlayerController* PC = OwnerController.Get();
+	if (!PC)
+	{
+		return;
+	}
+	if (bEnabled)
+	{
+		FInputModeUIOnly Mode;
+		Mode.SetWidgetToFocus(TakeWidget());
+		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+		PC->SetInputMode(Mode);
+		PC->bShowMouseCursor = true;
+		SetUserFocus(PC);
+	}
+	else
+	{
+		PC->SetInputMode(FInputModeGameOnly());
+		PC->bShowMouseCursor = bPreviousCursor;
+	}
+}
+
+FReply UPlayerMenuWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	const FKey Key = InKeyEvent.GetKey();
+	if (Key == EKeys::Tab || Key == EKeys::Escape || Key == EKeys::Gamepad_FaceButton_Right)
+	{
+		Close();
+		return FReply::Handled();
+	}
+	// 方向键也能翻页（页面里需要方向键的地方会先吃掉事件，比如成长簿的路线滚动）
+	if (Key == EKeys::Right || Key == EKeys::Gamepad_DPad_Right)
+	{
+		CycleTab(1);
+		return FReply::Handled();
+	}
+	if (Key == EKeys::Left || Key == EKeys::Gamepad_DPad_Left)
+	{
+		CycleTab(-1);
+		return FReply::Handled();
+	}
+	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
+}
+
+void UPlayerMenuWidget::OnCloseClicked()
+{
+	Close();
+}
+
+UShopScreenWidget* UPlayerMenuWidget::GetShopPage()
+{
+	if (IsValid(ShopPage))
+	{
+		return ShopPage;
+	}
+	APlayerController* PC = OwnerController.Get();
+	return PC ? UShopScreenWidget::GetOrCreateForPlayer(PC, OwnerPawn.Get()) : nullptr;
+}
+
+UShopGrowthWidget* UPlayerMenuWidget::GetGrowthPage()
+{
+	APlayerController* PC = OwnerController.Get();
+	if (IsValid(GrowthPage) || !PC)
+	{
+		return GrowthPage;
+	}
+	GrowthPage = UShopGrowthWidget::FindForPlayer(PC);
+	return GrowthPage;
+}

@@ -427,7 +427,7 @@ bool AChairSeat::AreFoodIDsMatching(const TArray<int32>& A, const TArray<int32>&
 TArray<int32> AChairSeat::GetDishFoodIDs(AItemActor* Dish)
 {
 	TArray<int32> FoodIDs;
-	if (!Dish)
+	if (!Dish || Dish->bNeedsReheating)
 	{
 		return FoodIDs;
 	}
@@ -824,6 +824,11 @@ bool AChairSeat::TryServeDishByPlayer(AShootCharacter* Player, AItemActor* Dish)
 		return false;
 	}
 
+	if (Dish->bNeedsReheating)
+	{
+		if (IsValid(Occupant)) Occupant->RequestReheating();
+		return false;
+	}
 	// 脏碟 / 空碟不是菜，不能上
 	if (Dish->bIsDirtyPlate || Dish->bIsEmptyPlate)
 	{
@@ -879,7 +884,7 @@ bool AChairSeat::TryServeDishByPlayer(AShootCharacter* Player, AItemActor* Dish)
 		SeatMessage(TEXT("没有干净盘子了，请把空盘送回洗碗机"), FColor::Red);
 		return false;
 	}
-	if (!OS->PushFoodsForGuest(DishFoodIDs, Occupant, Dish->GetIngredientQuality() == EIngredientQuality::Premium))
+	if (!OS->PushFoodsForGuest(DishFoodIDs, Occupant, Dish->GetIngredientQuality() == EIngredientQuality::Premium, Dish->IsOverReheated()))
 	{
 		SeatMessage(TEXT("[餐桌] 上菜失败：订单已失效或菜品不匹配"), FColor::Red);
 		return false;

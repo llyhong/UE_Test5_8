@@ -63,6 +63,21 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Warehouse")
 	bool bLockWhileBusinessOpen = true;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Fridge", meta = (DisplayName = "记住上次选的食材", ToolTip = "关闭时，每次按 E 都打开选料面板。开启后，短按 E 再取一份上次选择的食材，长按 E 重新选料。"))
+	bool bRememberLastFridgeIngredient = false;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<AItemActor>> ChilledMeals;
+	bool StoreMeal(AShootCharacter& Player);
+	bool TakeMeal(AShootCharacter& Player, AItemActor* Meal);
+	void ShelveMeal(AItemActor& Meal);
+
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> FridgeReferenceMesh;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> FridgeCaseMesh;
+	UPROPERTY()
+	TObjectPtr<UStaticMesh> FridgeDoorMesh;
+
 	/** 当前是否处于营业锁定（bLockWhileBusinessOpen 且营业中）。蓝图提示文案 / UI 可用它区分营业与打烊。 */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Warehouse")
 	bool IsLockedWhileOpen() const;
@@ -126,6 +141,7 @@ public:
 
 protected:
 	virtual void BeginPlay() override;
+	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
 	UFUNCTION()
 	void OnInteractionOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,

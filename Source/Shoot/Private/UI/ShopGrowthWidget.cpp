@@ -5,6 +5,7 @@
 #include "Game/BusinessTime.h"
 #include "MySaveGame.h"
 #include "Blueprint/WidgetTree.h"
+#include "Components/BackgroundBlur.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
@@ -119,13 +120,96 @@ void UShopGrowthWidget::Toggle(APlayerController* Player)
 
 void UShopGrowthWidget::CloseForPlayer(APlayerController* Player)
 {
-	if (auto* Book = ForPlayer(Player); Book && Book->bOpen) Book->ToggleBook();
+	if (auto* Book = ForPlayer(Player); Book && Book->bOpen)
+	{
+		// 托管时连同统一菜单一起关掉
+		if (Book->bHosted)
+		{
+			if (Book->HostCloseHandler) Book->HostCloseHandler();
+		}
+		else
+		{
+			Book->ToggleBook();
+		}
+	}
 }
 
 bool UShopGrowthWidget::IsOpenForPlayer(const APlayerController* Player)
 {
 	const auto* Book = ForPlayer(Player);
 	return Book && Book->bOpen;
+}
+
+UShopGrowthWidget* UShopGrowthWidget::FindForPlayer(const APlayerController* Player)
+{
+	return ForPlayer(Player);
+}
+
+void UShopGrowthWidget::SetHostedMode(bool bInHosted)
+{
+	if (bHosted == bInHosted) return;
+	bHosted = bInHosted;
+	ApplyPanelAnchors();
+	ApplyHostedChrome();
+}
+
+void UShopGrowthWidget::ApplyHostedChrome()
+{
+	// 背景模糊 / 薄纱 / 面板投影都只在界面真正打开时出现（本控件在关卡开始就被挂进视口）
+	const ESlateVisibility BgVisibility = bOpen ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed;
+	if (WidgetTree)
+	{
+		// 模糊层 / 投影不单独存成员（避免动头文件反射布局），按名字在 WidgetTree 里取
+		if (UBackgroundBlur* Blur = Cast<UBackgroundBlur>(WidgetTree->FindWidget(TEXT("GrowthBackdropBlur"))))
+		{
+			Blur->SetVisibility(BgVisibility);
+		}
+		if (UBorder* Shadow = Cast<UBorder>(WidgetTree->FindWidget(TEXT("GrowthPanelShadow"))))
+		{
+			Shadow->SetVisibility(BgVisibility);
+		}
+	}
+	if (Backdrop) Backdrop->SetVisibility(BgVisibility);
+	if (Panel) Panel->SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	// 纪念章提示面板由打章流程自己控制显隐，关界面时统一收掉即可
+	if (StampPanel && !bOpen) StampPanel->SetVisibility(ESlateVisibility::Collapsed);
+	if (CloseButton) CloseButton->SetVisibility(bHosted ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+}
+
+void UShopGrowthWidget::ApplyPanelAnchors()
+{
+	if (!Panel) return;
+	if (auto* PanelSlot = Cast<UCanvasPanelSlot>(Panel->Slot))
+	{
+		// 固定成商城同款：1600x900 设计坐标系里的 (100,170) / 1400x656
+		PanelSlot->SetAnchors(FAnchors(0.f, 0.f));
+		PanelSlot->SetAlignment(FVector2D::ZeroVector);
+		PanelSlot->SetPosition(FVector2D(100.f, 170.f));
+		PanelSlot->SetSize(FVector2D(1400.f, 656.f));
+	}
+}
+
+void UShopGrowthWidget::SetHostedVisible(bool bVisible)
+{
+	if (!Panel) return;
+	if (!bVisible)
+	{
+		bOpen = false;
+		Panel->SetVisibility(ESlateVisibility::Collapsed);
+		ApplyHostedChrome();
+		return;
+	}
+	if (!ShopGrowth::Read(this)) return;
+	const auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
+	if (GI && GI->businessSimulation && GI->businessSimulation->TimeSystem &&
+		GI->businessSimulation->TimeSystem->IsEndOfDayReached()) return;
+	bOpen = true;
+	ShowRoute();
+	bLocateChapter = true;
+	bAnimateScroll = false;
+	Panel->SetVisibility(ESlateVisibility::Visible);
+	ApplyHostedChrome();
+	Refresh();
 }
 
 void UShopGrowthWidget::Stamp(UWorld* World, const FText& Title)
@@ -154,15 +238,25 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	auto* Root = WidgetTree->ConstructWidget<UCanvasPanel>();
 	WidgetTree->RootWidget = Root;
 
-	auto* Entry = WidgetTree->ConstructWidget<UButton>();
-	Entry->SetBackgroundColor(Green);
-	Entry->SetContent(Line(WidgetTree, TEXT("小店成长簿  [J]"), 15, Paper, true));
-	Entry->OnClicked.AddDynamic(this, &UShopGrowthWidget::ToggleBook);
-	auto* EntrySlot = Root->AddChildToCanvas(Entry);
-	EntrySlot->SetAnchors(FAnchors(0, 1));
-	EntrySlot->SetAlignment(FVector2D(0, 1));
-	EntrySlot->SetAutoSize(true);
-	EntrySlot->SetPosition(FVector2D(18, -22));
+	// 背景：与商城一致 —— 实时模糊 + 奶油薄纱（都放在最底层且不拦截点击）
+	UBackgroundBlur* Blur = WidgetTree->ConstructWidget<UBackgroundBlur>(UBackgroundBlur::StaticClass(), TEXT("GrowthBackdropBlur"));
+	Blur->SetBlurStrength(14.f);
+	Blur->SetApplyAlphaToBlur(false);
+	Blur->SetPadding(FMargin(0.f));
+	Blur->SetHorizontalAlignment(HAlign_Fill);
+	Blur->SetVerticalAlignment(VAlign_Fill);
+	// 默认关闭：本控件在关卡开始就被挂进视口，未打开界面时不能留下任何可见层
+	Blur->SetVisibility(ESlateVisibility::Collapsed);
+	auto* BlurSlot = Root->AddChildToCanvas(Blur);
+	BlurSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+	BlurSlot->SetOffsets(FMargin(0.f));
+
+	Backdrop = WidgetTree->ConstructWidget<UBorder>();
+	Backdrop->SetBrushColor(FLinearColor(0.99f, 0.94f, 0.83f, 0.30f));
+	Backdrop->SetVisibility(ESlateVisibility::Collapsed);
+	auto* BackdropSlot = Root->AddChildToCanvas(Backdrop);
+	BackdropSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+	BackdropSlot->SetOffsets(FMargin(0.f));
 
 	StampPanel = WidgetTree->ConstructWidget<UBorder>();
 	StampPanel->SetBrush(FSlateRoundedBoxBrush(Clay, 10.f, Gold, 2.f));
@@ -176,19 +270,31 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	StampSlot->SetPosition(FVector2D(18, -64));
 	StampPanel->SetVisibility(ESlateVisibility::Collapsed);
 
-	Backdrop = WidgetTree->ConstructWidget<UBorder>();
-	Backdrop->SetBrush(FSlateRoundedBoxBrush(FLinearColor(0.045f, 0.026f, 0.016f, 0.74f), 0));
-	Backdrop->SetVisibility(ESlateVisibility::Collapsed);
-	auto* BackdropSlot = Root->AddChildToCanvas(Backdrop);
-	BackdropSlot->SetAnchors(FAnchors(0, 0, 1, 1));
-	BackdropSlot->SetOffsets(FMargin(0));
+	// 与商城相同的 1600x900 设计坐标系，面板位置 / 大小也照抄商城
+	auto* ScreenFit = WidgetTree->ConstructWidget<UScaleBox>();
+	ScreenFit->SetStretch(EStretch::ScaleToFit);
+	auto* FitSlot = Root->AddChildToCanvas(ScreenFit);
+	FitSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
+	FitSlot->SetOffsets(FMargin(0.f));
+	auto* DesignSize = WidgetTree->ConstructWidget<USizeBox>();
+	DesignSize->SetWidthOverride(1600.f);
+	DesignSize->SetHeightOverride(900.f);
+	ScreenFit->SetContent(DesignSize);
+	auto* DesignCanvas = WidgetTree->ConstructWidget<UCanvasPanel>();
+	DesignSize->SetContent(DesignCanvas);
+
+	// 投影 + 面板：与商城主面板同一位置、同一尺寸
+	// 投影必须跟面板一起显隐，否则界面没打开时屏幕上会残留一块半透明矩形
+	auto* PanelShadow = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("GrowthPanelShadow"));
+	PanelShadow->SetBrush(FSlateRoundedBoxBrush(FLinearColor(0.651f, 0.506f, 0.310f).CopyWithNewOpacity(0.35f), 29.f));
+	PanelShadow->SetVisibility(ESlateVisibility::Collapsed);
+	Place(DesignCanvas, PanelShadow, FAnchors(0.f, 0.f), FVector2D(104.f, 178.f), FVector2D(1400.f, 656.f));
 
 	Panel = WidgetTree->ConstructWidget<UBorder>();
 	Panel->SetBrush(FSlateRoundedBoxBrush(Paper, 28.f, Gold, 3));
 	Panel->SetPadding(FMargin(8));
-	auto* PanelSlot = Root->AddChildToCanvas(Panel);
-	PanelSlot->SetAnchors(FAnchors(0.055f, 0.06f, 0.945f, 0.94f));
-	PanelSlot->SetOffsets(FMargin(0));
+	DesignCanvas->AddChildToCanvas(Panel);
+	ApplyPanelAnchors();
 	auto* Inset = WidgetTree->ConstructWidget<UBorder>();
 	Inset->SetBrush(FSlateRoundedBoxBrush(InnerPaper, 22, InnerRim, 1.5f));
 	Inset->SetPadding(FMargin(24, 12));
@@ -237,11 +343,11 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	CountBadge->SetContent(ChipRow);
 	Place(Header, CountBadge, FAnchors(1, 0.5f), FVector2D(-118, 0), FVector2D::ZeroVector, FVector2D(1, 0.5f))->SetAutoSize(true);
 
-	auto* Close = WidgetTree->ConstructWidget<UButton>();
-	StyleButton(Close, CardPaper, FMargin(12, 5));
-	Close->SetContent(Line(WidgetTree, TEXT("关闭  ×"), 16, Ink, true));
-	Close->OnClicked.AddDynamic(this, &UShopGrowthWidget::ToggleBook);
-	Place(Header, Close, FAnchors(1, 0.5f), FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D(1, 0.5f))->SetAutoSize(true);
+	CloseButton = WidgetTree->ConstructWidget<UButton>();
+	StyleButton(CloseButton, CardPaper, FMargin(12, 5));
+	CloseButton->SetContent(Line(WidgetTree, TEXT("关闭  ×"), 16, Ink, true));
+	CloseButton->OnClicked.AddDynamic(this, &UShopGrowthWidget::ToggleBook);
+	Place(Header, CloseButton, FAnchors(1, 0.5f), FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D(1, 0.5f))->SetAutoSize(true);
 
 	Summary = Line(WidgetTree, TEXT("每一颗星，都是小店走过的脚印"), 18, SubInk);
 	Summary->SetJustification(ETextJustify::Center);
@@ -487,6 +593,7 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	for (int32 Index = 0; Index < 3; ++Index) Achievements.Add(AddLine(TEXT(""), 15, Ink));
 
 	Panel->SetVisibility(ESlateVisibility::Collapsed);
+	ApplyHostedChrome();
 	ShowRoute();
 	return Super::RebuildWidget();
 }
@@ -495,12 +602,18 @@ void UShopGrowthWidget::ToggleBook()
 {
 	auto* Player = GetOwningPlayer();
 	if (!Panel || !Player || !ShopGrowth::Read(this)) return;
+	// 托管给统一菜单时，本页不再自己开关，统一交给菜单
+	if (bHosted)
+	{
+		if (HostCloseHandler) HostCloseHandler();
+		return;
+	}
 	const auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
 	if (!bOpen && GI && GI->businessSimulation && GI->businessSimulation->TimeSystem &&
 		GI->businessSimulation->TimeSystem->IsEndOfDayReached()) return;
 	bOpen = !bOpen;
 	Panel->SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-	Backdrop->SetVisibility(bOpen ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+	ApplyHostedChrome();
 	if (bOpen)
 	{
 		ShowRoute();

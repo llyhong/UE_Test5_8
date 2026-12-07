@@ -8,6 +8,7 @@
 #include "RecipeBookWidget.generated.h"
 
 class APlayerController;
+class AOrderSystem;
 class UButton;
 class UTextBlock;
 class UScrollBox;
@@ -15,9 +16,8 @@ class USizeBox;
 class UVerticalBox;
 class UWidget;
 
-struct FMenuData;
 class URecipeBookWidget;
-class AOrderSystem;
+struct FMenuData;
 
 /** 单张菜谱的菜单选择按钮，保留各自 FoodID，避免共享点击状态。 */
 UCLASS()
@@ -63,6 +63,8 @@ protected:
 private:
 	/** 单张菜品卡：bUnlocked=false 时只露剪影与线索 */
 	UWidget* CreateCard(const FMenuData& Menu, int32 FoodID, bool bUnlocked);
+	UFUNCTION()
+	void BuyMissingTomatoes();
 
 	void CloseSelf();
 	void SetUIInputEnabled(bool bEnabled);

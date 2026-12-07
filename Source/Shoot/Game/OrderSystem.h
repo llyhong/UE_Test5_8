@@ -18,6 +18,8 @@ class UOrderHandle : public UObject
 public:
 	/** 订单数据（按值保存副本，不依赖 ULevelOrderCfg 资产生命周期，避免悬空指针） */
 	FOrderData OrderData;
+	UPROPERTY(BlueprintReadOnly, Category="Shoot|Order")
+	bool bOverReheated = false;
 	UPROPERTY(EditAnywhere,BlueprintReadWrite, Category = "Shoot|Order")
 	float waitTime;
 	UPROPERTY(EditAnywhere,BlueprintReadWrite, Category = "Shoot|Order")
@@ -152,14 +154,14 @@ public:
 	 */
 	bool GetNextConfigOrder(FOrderData& OutOrder, bool* bOutNoneServable = nullptr);
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Order")
-	bool PushFoods(const TArray<int>& FoodIDs, bool bPremiumDish = false);
+	bool PushFoods(const TArray<int>& FoodIDs, bool bPremiumDish = false, bool bOverReheated = false);
 
 	/**
 	 * 针对性上菜：仅完成绑定到指定客人的、且菜品集合匹配的订单（方案B 玩家端菜走到客人面前上菜）。
 	 * @return 是否成功完成该客人的订单
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Order")
-	bool PushFoodsForGuest(const TArray<int>& FoodIDs, AGuestCharacter* TargetGuest, bool bPremiumDish = false);
+	bool PushFoodsForGuest(const TArray<int>& FoodIDs, AGuestCharacter* TargetGuest, bool bPremiumDish = false, bool bOverReheated = false);
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Order")
 	void InitCfg(ULevelOrderCfg* cfg);
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Order")
@@ -196,6 +198,10 @@ public:
 	TArray<int32> GetDailyMenu() const { return DailyMenuIDs; }
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
 	bool IsDailyMenuEditable() const;
+	/** True when every ingredient has a live source, even if today's dispenser is currently empty. */
+	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
+	bool CanPrepareDishToday(int32 FoodID) const;
+	FString PreparationIssue(int32 FoodID) const;
 	TArray<int32> GetTeachingOrderFoodIDs(int32 Day) const;
 	int32 GetRemainingFirstDayEggOrders() const;
 	void CollectPreparedFoodPortions(TMap<int32, int32>& OutPortions) const;
@@ -340,7 +346,7 @@ private:
 	bool bDailyMenuInitialized = false;
 	void RefreshDailyMenu();
 	void SaveDailyMenu() const;
-	bool TryBuildTastingOrder(FOrderData& OutOrder);
+	bool TryBuildTastingOrder(FOrderData& OutOrder, bool bJuiceOnly = false);
 	int32 LastDailyMenuDish = INDEX_NONE;
 	int32 FirstDayOrdersServed = 0;
 	void RecordFirstDayOrderServed();

@@ -13,7 +13,9 @@
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
+#include "Engine/DataTable.h"
 #include "Engine/Font.h"
+#include "Game/BaseGameInstance.h"
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
@@ -34,9 +36,19 @@ namespace
 	constexpr float HarvestHoldSeconds = 3.2f;
 	constexpr float HarvestSlideOutSeconds = 0.30f;
 	constexpr float HarvestSlideDistance = 460.f;
-	constexpr float HarvestHintSpacing = 118.f;
+	constexpr float HarvestHintSpacing = 154.f;
 	constexpr float HarvestHintRightMargin = 28.f;
 	const TCHAR* HintWidgetBlueprintPath = TEXT("/Game/_Demo/Blueprints/UI_2D/Tips/WBP_HarvestHintCard.WBP_HarvestHintCard_C");
+
+	// ===== 食材获得卡（对齐参考视频右侧「图鉴解锁」样式）配色 =====
+	// 暖奶油底 + 略深的表头带 + 深褐字 + 橙色小标签，整体半透明，压在场景之上
+	const FLinearColor FoodCardColor(0.973f, 0.945f, 0.867f, 0.95f);
+	const FLinearColor FoodHeaderColor(0.867f, 0.808f, 0.647f, 0.96f);
+	const FLinearColor FoodInkColor(0.243f, 0.192f, 0.106f, 1.f);
+	const FLinearColor FoodSubInkColor(0.361f, 0.302f, 0.149f, 1.f);
+	const FLinearColor FoodAccentColor(0.847f, 0.561f, 0.157f, 1.f);
+	const FLinearColor FoodDividerColor(0.784f, 0.667f, 0.404f, 0.45f);
+	const FLinearColor FoodIconCircleColor(1.f, 0.988f, 0.949f, 1.f);
 
 	/** 采摘提示音效直接复用金币拾取音（StackOBot 现成资源） */
 	USoundBase* GetHarvestHintSound()
@@ -53,6 +65,185 @@ namespace
 			CachedClass = LoadObject<UClass>(nullptr, HintWidgetBlueprintPath);
 		}
 		return CachedClass ? CachedClass : UDiscoveryToastWidget::StaticClass();
+	}
+
+	FSlateFontInfo MakeToastFont(const TCHAR* Typeface, int32 Size);
+
+	/** 食材图鉴进度文案：已发现数 / 物品表总条目数（无物品表时只显示已发现数） */
+	FString BuildFoodCodexCounter(APlayerController* PC)
+	{
+		UBaseGameInstance* GI = PC ? Cast<UBaseGameInstance>(PC->GetGameInstance()) : nullptr;
+		if (!GI)
+		{
+			return FString();
+		}
+		const int32 Found = GI->DiscoveredItemKeys.Num();
+		const int32 Total = GI->ItemInfoTable ? GI->ItemInfoTable->GetRowMap().Num() : 0;
+		if (Total <= 0)
+		{
+			return FString::Printf(TEXT("%d"), Found);
+		}
+		return FString::Printf(TEXT("%d/%d"), FMath::Min(Found, Total), Total);
+	}
+
+	/** 纯 C++ 构建「食材获得」卡：表头（图鉴名 + 进度）/ 圆形图标 / 橙色小标 / 大字名称 / 细分隔线。
+	 *  没有走 WBP 控件树，改完即时生效，不需要在 UMG 设计器里同步。 */
+	void BuildFoodPickupCard(UWidgetTree* Tree, UBorder*& OutCard, FSlateBrush& OutCardBrush,
+		USizeBox*& OutIconBox, UImage*& OutIcon, UTextBlock*& OutKicker, UTextBlock*& OutName)
+	{
+		if (!Tree)
+		{
+			return;
+		}
+
+		UCanvasPanel* Root = Tree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("Root"));
+		Tree->RootWidget = Root;
+
+		OutCardBrush = FSlateBrush();
+		OutCardBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
+		OutCardBrush.OutlineSettings.CornerRadii = FVector4(18.f, 18.f, 18.f, 18.f);
+		OutCardBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+		OutCardBrush.OutlineSettings.Width = 0.f;
+		OutCardBrush.OutlineSettings.Color = FSlateColor(FLinearColor(0.f, 0.f, 0.f, 0.f));
+
+		OutCard = Tree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Card"));
+		OutCard->SetPadding(FMargin(0.f));
+		OutCard->SetBrush(OutCardBrush);
+		OutCard->SetBrushColor(FoodCardColor);
+		if (UCanvasPanelSlot* CardSlot = Root->AddChildToCanvas(OutCard))
+		{
+			// 右侧偏上（参考视频约在屏幕高度 1/3 处），堆叠时向下排
+			CardSlot->SetAnchors(FAnchors(1.f, 0.34f));
+			CardSlot->SetAlignment(FVector2D(1.f, 0.5f));
+			CardSlot->SetPosition(FVector2D(-HarvestHintRightMargin, 0.f));
+			CardSlot->SetAutoSize(true);
+		}
+
+		USizeBox* CardSize = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("CardSize"));
+		CardSize->SetWidthOverride(468.f);
+		OutCard->SetContent(CardSize);
+
+		UVerticalBox* Column = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Column"));
+		CardSize->AddChild(Column);
+
+		// ---- 表头带：左侧图鉴名，右侧进度 ----
+		UBorder* Header = Tree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Header"));
+		Header->SetPadding(FMargin(18.f, 9.f, 18.f, 9.f));
+		FSlateBrush HeaderBrush;
+		HeaderBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
+		HeaderBrush.OutlineSettings.CornerRadii = FVector4(18.f, 18.f, 0.f, 0.f);
+		HeaderBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+		HeaderBrush.OutlineSettings.Width = 0.f;
+		Header->SetBrush(HeaderBrush);
+		Header->SetBrushColor(FoodHeaderColor);
+
+		UHorizontalBox* HeaderRow = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("HeaderRow"));
+		Header->SetContent(HeaderRow);
+
+		UTextBlock* HeaderTitle = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("HeaderTitle"));
+		HeaderTitle->SetFont(MakeToastFont(TEXT("Bold"), 15));
+		HeaderTitle->SetColorAndOpacity(FSlateColor(FoodSubInkColor));
+		HeaderTitle->SetText(FText::FromString(TEXT("食材图鉴")));
+		if (UHorizontalBoxSlot* TitleSlot = HeaderRow->AddChildToHorizontalBox(HeaderTitle))
+		{
+			TitleSlot->SetPadding(FMargin(0.f, 0.f, 10.f, 0.f));
+			TitleSlot->SetVerticalAlignment(VAlign_Center);
+		}
+
+		UTextBlock* HeaderCount = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("HeaderCount"));
+		HeaderCount->SetFont(MakeToastFont(TEXT("Bold"), 15));
+		HeaderCount->SetColorAndOpacity(FSlateColor(FoodSubInkColor));
+		HeaderCount->SetText(FText::GetEmpty());
+		if (UHorizontalBoxSlot* CountSlot = HeaderRow->AddChildToHorizontalBox(HeaderCount))
+		{
+			CountSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			CountSlot->SetHorizontalAlignment(HAlign_Right);
+			CountSlot->SetVerticalAlignment(VAlign_Center);
+		}
+
+		if (UVerticalBoxSlot* HeaderSlot = Column->AddChildToVerticalBox(Header))
+		{
+			HeaderSlot->SetHorizontalAlignment(HAlign_Fill);
+		}
+
+		// ---- 内容行：圆形图标 + 文案 ----
+		UBorder* Body = Tree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Body"));
+		Body->SetPadding(FMargin(18.f, 13.f, 20.f, 16.f));
+		Body->SetBrushColor(FLinearColor(1.f, 1.f, 1.f, 0.f));
+		if (UVerticalBoxSlot* BodySlot = Column->AddChildToVerticalBox(Body))
+		{
+			BodySlot->SetHorizontalAlignment(HAlign_Fill);
+		}
+
+		UHorizontalBox* BodyRow = Tree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("BodyRow"));
+		Body->SetContent(BodyRow);
+
+		OutIconBox = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("IconBox"));
+		OutIconBox->SetWidthOverride(76.f);
+		OutIconBox->SetHeightOverride(76.f);
+		if (UHorizontalBoxSlot* IconSlot = BodyRow->AddChildToHorizontalBox(OutIconBox))
+		{
+			IconSlot->SetPadding(FMargin(0.f, 0.f, 14.f, 0.f));
+			IconSlot->SetVerticalAlignment(VAlign_Center);
+		}
+
+		UBorder* IconCircle = Tree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("IconCircle"));
+		IconCircle->SetPadding(FMargin(6.f));
+		FSlateBrush CircleBrush;
+		CircleBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
+		CircleBrush.OutlineSettings.CornerRadii = FVector4(38.f, 38.f, 38.f, 38.f);
+		CircleBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+		CircleBrush.OutlineSettings.Width = 0.f;
+		IconCircle->SetBrush(CircleBrush);
+		IconCircle->SetBrushColor(FoodIconCircleColor);
+		OutIconBox->AddChild(IconCircle);
+
+		OutIcon = Tree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("Icon"));
+		OutIcon->SetColorAndOpacity(FLinearColor::White);
+		IconCircle->SetContent(OutIcon);
+
+		UVerticalBox* TextColumn = Tree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("TextColumn"));
+		if (UHorizontalBoxSlot* TextSlot = BodyRow->AddChildToHorizontalBox(TextColumn))
+		{
+			TextSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+			TextSlot->SetVerticalAlignment(VAlign_Center);
+		}
+
+		OutKicker = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Kicker"));
+		OutKicker->SetFont(MakeToastFont(TEXT("Bold"), 14));
+		OutKicker->SetColorAndOpacity(FSlateColor(FoodAccentColor));
+		if (UVerticalBoxSlot* KickerSlot = TextColumn->AddChildToVerticalBox(OutKicker))
+		{
+			KickerSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 2.f));
+		}
+
+		OutName = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("Name"));
+		OutName->SetFont(MakeToastFont(TEXT("Bold"), 26));
+		OutName->SetColorAndOpacity(FSlateColor(FoodInkColor));
+		if (UVerticalBoxSlot* NameSlot = TextColumn->AddChildToVerticalBox(OutName))
+		{
+			NameSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 8.f));
+		}
+
+		// 名称下的细分隔线（跟随列宽拉满）
+		USizeBox* DividerBox = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("DividerBox"));
+		DividerBox->SetHeightOverride(2.f);
+		if (UVerticalBoxSlot* DividerSlot = TextColumn->AddChildToVerticalBox(DividerBox))
+		{
+			DividerSlot->SetHorizontalAlignment(HAlign_Fill);
+		}
+
+		UBorder* Divider = Tree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Divider"));
+		Divider->SetPadding(FMargin(0.f));
+		FSlateBrush DividerBrush;
+		DividerBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
+		DividerBrush.OutlineSettings.CornerRadii = FVector4(1.f, 1.f, 1.f, 1.f);
+		DividerBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
+		DividerBrush.OutlineSettings.Width = 0.f;
+		Divider->SetBrush(DividerBrush);
+		Divider->SetBrushColor(FoodDividerColor);
+		DividerBox->AddChild(Divider);
+
 	}
 
 	/** FCoreStyle 默认复合字体在本卡里渲染 Bold 中文会变豆腐块，统一换成带中文回退的引擎字体资产 */
@@ -134,34 +325,10 @@ namespace
 
 void UDiscoveryToastWidget::ShowForPlayer(APlayerController* PC, const FDiscoveryInfo& Info)
 {
-	if (!PC)
-	{
-		return;
-	}
-
-	UDiscoveryToastWidget* Toast = nullptr;
-	if (const TWeakObjectPtr<UDiscoveryToastWidget>* Found = ActiveToasts.Find(TWeakObjectPtr<APlayerController>(PC)))
-	{
-		Toast = Found->Get();
-	}
-
-	if (!IsValid(Toast))
-	{
-		Toast = CreateWidget<UDiscoveryToastWidget>(PC, GetHintWidgetClass());
-		if (!Toast)
-		{
-			return;
-		}
-		Toast->OwnerController = PC;
-		Toast->AddToViewport(ToastZOrder);
-		ActiveToasts.Add(TWeakObjectPtr<APlayerController>(PC), Toast);
-	}
-
-	FDiscoveryToastEntry Entry;
-	Entry.Info = Info;
-	Entry.Accent = FLinearColor(0.95f, 0.78f, 0.35f, 1.f);
-	Entry.bDiscovery = true;
-	Toast->Enqueue(Entry);
+	// 「新发现」图鉴弹窗已按需求去掉：MarkItemDiscovered 仍会记录图鉴进度（表头 X/Y 计数用），
+	// 但不再弹卡，避免和右侧「食材获得」卡抢同一个位置。
+	(void)PC;
+	(void)Info;
 }
 
 void UDiscoveryToastWidget::ShowMessage(APlayerController* PC, const FString& Title, const FString& Body, FLinearColor Accent)
@@ -374,12 +541,28 @@ void UDiscoveryToastWidget::SetBagHintVisible(bool bVisible)
 	EnsureBagHint();
 	if (BagRow)
 	{
-		BagRow->SetVisibility(bVisible ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+		// 背包界面（B 键）已移除，这条按键指引不再显示
+		BagRow->SetVisibility(ESlateVisibility::Collapsed);
 	}
 }
 
 TSharedRef<SWidget> UDiscoveryToastWidget::RebuildWidget()
 {
+	const bool bFoodCard = GetToastStyle(this) == EToastStyle::HarvestRight;
+
+	// 食材获得卡改走纯 C++ 控件树：奶油底 + 表头带 + 圆形图标 + 大字名称，不再用 WBP 的墨绿横幅
+	if (bFoodCard)
+	{
+		SetIsFocusable(false);
+		SetVisibility(ESlateVisibility::HitTestInvisible);
+		BuildFoodPickupCard(WidgetTree, CardBorder, CardBrush, IconBox, IconImage, KickerText, NameText);
+		if (CardBorder)
+		{
+			CardBorder->SetVisibility(ESlateVisibility::Collapsed);
+		}
+		return Super::RebuildWidget();
+	}
+
 	if (WidgetTree && WidgetTree->RootWidget)
 	{
 		// 蓝图子类已有可视化控件树：按名字绑定，后续逻辑完全复用
@@ -545,16 +728,50 @@ void UDiscoveryToastWidget::ApplyVisual(const FDiscoveryToastEntry& Entry)
 
 	const bool bHarvestStyle = GetToastStyle(this) == EToastStyle::HarvestRight;
 
+	// ---- 食材获得卡：表头进度 / 橙色小标 / 深褐名称 / 圆形图标 ----
+	if (bHarvestStyle)
+	{
+		CardBorder->SetBrushColor(FoodCardColor);
+		if (WidgetTree)
+		{
+			if (UTextBlock* HeaderCount = WidgetTree->FindWidget<UTextBlock>(TEXT("HeaderCount")))
+			{
+				const FString Counter = BuildFoodCodexCounter(OwnerController.Get());
+				HeaderCount->SetText(FText::FromString(Counter));
+				HeaderCount->SetVisibility(Counter.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+			}
+		}
+		if (KickerText)
+		{
+			KickerText->SetText(FText::FromString(TEXT("获得食材")));
+			KickerText->SetColorAndOpacity(FSlateColor(FoodAccentColor));
+			KickerText->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		}
+		if (NameText)
+		{
+			NameText->SetText(FText::FromString(Entry.Info.DisplayName));
+			NameText->SetColorAndOpacity(FSlateColor(FoodInkColor));
+			NameText->SetVisibility(Entry.Info.DisplayName.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+		}
+		if (IconImage)
+		{
+			if (Entry.Info.Icon)
+			{
+				IconImage->SetBrushFromTexture(Entry.Info.Icon, false);
+			}
+			IconImage->SetColorAndOpacity(FLinearColor::White);
+			IconImage->SetVisibility(Entry.Info.Icon ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Hidden);
+		}
+		return;
+	}
+
 	// 卡片描边跟随本次提示的主色，让“新发现”和普通提示在视觉上可区分
 	CardBrush.OutlineSettings.Color = FSlateColor(Entry.Accent);
 	CardBorder->SetBrush(CardBrush);
-	// 采摘提示用半透明墨绿横幅，贴近参考视频里的炸弹花提示
-	CardBorder->SetBrushColor(bHarvestStyle
-		? FLinearColor(0.055f, 0.11f, 0.065f, 0.88f)
-		: FLinearColor(0.04f, 0.045f, 0.05f, 0.94f));
+	CardBorder->SetBrushColor(FLinearColor(0.04f, 0.045f, 0.05f, 0.94f));
 
-	// “打开背包 B”只在采摘提示上出现
-	SetBagHintVisible(bHarvestStyle);
+	// “打开背包 B”指引已随背包界面移除，这里始终收起
+	SetBagHintVisible(false);
 
 	if (KickerText)
 	{

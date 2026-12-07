@@ -60,6 +60,8 @@ protected:
 	UPROPERTY(Transient)
 	TObjectPtr<UWidgetComponent> GrowthMenuSign;
 	FTimerHandle GrowthRefreshTimer;
+	/** 调试用：命令行带 -AutoUIShot 时自动开合统一界面并截图（Saved/Screenshots） */
+	void ScheduleAutoUIShots();
 	// Called when the game starts or when spawned
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

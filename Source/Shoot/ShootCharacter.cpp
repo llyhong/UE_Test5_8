@@ -4,7 +4,7 @@
 #include "Game/TutorialTaskManager.h"
 #include "Engine/LocalPlayer.h"
 #include "UI/CheckoutHintWidget.h"
-#include "InventoryWidget.h"
+#include "UI/PlayerMenuWidget.h"
 #include "UI/ShopScreenWidget.h"
 #include "UI/ShopWidget.h"
 #include "Machine/CookingMachine.h"
@@ -40,9 +40,16 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/ShootAnimInstance.h"
 #include "Components/PostProcessComponent.h"
+#include "UnrealClient.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
 #include "Game/BaseGameInstance.h"
 #include "Game/BaseLevelBP.h"
 #include "Machine/StorageWarehouse.h"
+#include "Machine/Microwave.h"
+#include "Game/ShopGrowth.h"
+#include "UI/KitchenFridgeWidget.h"
 #include "Event/PestActor.h"
 #include "Dining/DiningMessActor.h"
 #include "Environment/FireflyAreaVolume.h"
@@ -64,6 +71,14 @@
 #include "Blueprint/AIBlueprintHelperLibrary.h"
 #include "Data/ItemActorInfo.h"
 #include "Interaction/InteractionConfig.h"
+#include "Game/FoodSystem.h"
+#include "Engine/GameViewportClient.h"
+#include "Widgets/SLeafWidget.h"
+#include "Rendering/DrawElements.h"
+#include "Styling/CoreStyle.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Fonts/FontMeasure.h"
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -297,7 +312,7 @@ bool AShootCharacter::IsSpawner()
 
  bool AShootCharacter::CanThrowToMachine()
  {
-	if (Cast<APlateCollectionTray>(PickingItem))
+	if ((PickingItem && PickingItem->bNeedsReheating) || Cast<APlateCollectionTray>(PickingItem))
 	{
 		return false;
 	}
@@ -400,6 +415,14 @@ bool AShootCharacter::NeedRepairMachine()
 		RushAction = RushActionFinder.Object;
 	}
 
+	// 统一界面(Tab) Input Action：默认复用 IA_OpenInventory（原背包入口已废弃，键位在 IMC_Default 里改成 Tab 即可）
+	// 与 Pick 一样走 Enhanced Input，蓝图里也可以覆盖这个属性
+	static ConstructorHelpers::FObjectFinder<UInputAction> ToggleMenuActionFinder(TEXT("/Game/Input/Actions/IA_OpenInventory"));
+	if (ToggleMenuActionFinder.Succeeded())
+	{
+		ToggleMenuAction = ToggleMenuActionFinder.Object;
+	}
+
 	static ConstructorHelpers::FObjectFinder<UNiagaraSystem> HarvestEffectFinder(TEXT("/Game/VFX/Pick/NS_Harvest"));
 	HarvestEffect = HarvestEffectFinder.Object;
 
@@ -447,6 +470,352 @@ bool AShootCharacter::NeedRepairMachine()
  
 }
 
+// ======================= 植被名牌（靠近植被时显示名称 + 引线） =======================
+// 名牌只是“跟着世界坐标走的文字 + 一条虚线”，不需要蓝图扩展，所以直接用原生 Slate 实现，
+// 不新增 UMG 控件类：少一个 UCLASS 就少一次反射注册，也省掉 WBP 资源维护。
+namespace PlantNameTag
+{
+	/** 物品表兜底：GameInstance 上没配 ItemInfoTable 时直接用工程里的 DT_FoodID */
+	const UDataTable* GetFallbackItemTable()
+	{
+		static bool bLoaded = false;
+		static TWeakObjectPtr<const UDataTable> Cached;
+		if (!bLoaded)
+		{
+			bLoaded = true;
+			Cached = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/DT_FoodID.DT_FoodID"));
+		}
+		return Cached.Get();
+	}
+
+	/** 在物品表里按 ItemID 找显示名（行名为纯数字即 ItemID）；没配 DisplayName 时退回 ItemDes */
+	FString FindNameInTable(const UDataTable* Table, int32 ItemID)
+	{
+		if (!Table || ItemID < 0)
+		{
+			return FString();
+		}
+		for (const FName& RowName : Table->GetRowNames())
+		{
+			const FItemActorInfo* Row = Table->FindRow<FItemActorInfo>(RowName, TEXT("PlantNameTag"), false);
+			if (!Row || Row->ResolveItemID(RowName) != ItemID)
+			{
+				continue;
+			}
+			if (!Row->DisplayName.IsEmpty())
+			{
+				return Row->DisplayName;
+			}
+			if (!Row->ItemDes.IsEmpty())
+			{
+				return Row->ItemDes;
+			}
+		}
+		return FString();
+	}
+
+	/** 物品显示名：UFoodSystem 索引优先，其次直接扫表（含兜底表） */
+	FString LookupItemName(UBaseGameInstance* GI, int32 ItemID)
+	{
+		if (!GI || ItemID < 0)
+		{
+			return FString();
+		}
+		if (GI->foodSystem)
+		{
+			const FString Name = GI->foodSystem->GetItemDisplayName(ItemID);
+			// 没配显示名时 GetItemDisplayName 会退回“食材#ID”这种占位名，不适合出现在名牌上
+			if (!Name.IsEmpty() && !Name.StartsWith(TEXT("食材")))
+			{
+				return Name;
+			}
+		}
+		FString Name = FindNameInTable(GI->ItemInfoTable, ItemID);
+		if (Name.IsEmpty())
+		{
+			Name = FindNameInTable(GetFallbackItemTable(), ItemID);
+		}
+		return Name;
+	}
+
+	/** 名牌文字：果实物品的显示名（中文）优先，取不到退回植株蓝图类名；OutBaseName 只含名称本身 */
+	FString MakeTagText(const APlant* Plant, FString& OutBaseName)
+	{
+		OutBaseName.Reset();
+		if (!IsValid(Plant))
+		{
+			return FString();
+		}
+
+		const int32 FruitItemID = Plant->GetFruitItemID();
+		UBaseGameInstance* GI = Cast<UBaseGameInstance>(Plant->GetGameInstance());
+		FString Name = LookupItemName(GI, FruitItemID);
+		if (Name.IsEmpty())
+		{
+			Name = Plant->GetClass()->GetName();
+			Name.RemoveFromStart(TEXT("BP_"));
+			Name.RemoveFromEnd(TEXT("_C"));
+		}
+		OutBaseName = Name;
+
+		const FName StageName = Plant->GetCurrentStageName();
+		if (!StageName.IsNone())
+		{
+			Name += FString::Printf(TEXT(" · %s"), *StageName.ToString());
+		}
+
+		UE_LOG(LogTemp, Verbose, TEXT("[PlantNameTag] %s FruitItemID=%d -> %s"), *Plant->GetName(), FruitItemID, *Name);
+		return Name;
+	}
+
+	/** 剩余时间文案：按最大的时间单位取整（2天 / 5小时 / 12分钟 / 30秒） */
+	FString FormatRemaining(int32 Seconds)
+	{
+		if (Seconds >= 86400)
+		{
+			return FString::Printf(TEXT("%d天"), FMath::DivideAndRoundUp(Seconds, 86400));
+		}
+		if (Seconds >= 3600)
+		{
+			return FString::Printf(TEXT("%d小时"), FMath::DivideAndRoundUp(Seconds, 3600));
+		}
+		if (Seconds >= 60)
+		{
+			return FString::Printf(TEXT("%d分钟"), FMath::DivideAndRoundUp(Seconds, 60));
+		}
+		return FString::Printf(TEXT("%d秒"), FMath::Max(Seconds, 1));
+	}
+
+	/** 植株顶点（引线落点）：只看网格，避开交互球 / 土壤贴花那种撑大的包围盒 */
+	FVector GetAnchorLocation(const APlant* Plant)
+	{
+		FBox Box(ForceInit);
+		TInlineComponentArray<UStaticMeshComponent*> Meshes(Plant);
+		for (const UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (IsValid(Mesh) && Mesh->IsVisible())
+			{
+				Box += Mesh->Bounds.GetBox();
+			}
+		}
+		if (!Box.IsValid)
+		{
+			return Plant->GetActorLocation() + FVector(0.f, 0.f, 60.f);
+		}
+		const FVector Center = Box.GetCenter();
+		return FVector(Center.X, Center.Y, Box.Max.Z - Box.GetExtent().Z * 0.12f);
+	}
+
+	/**
+	 * 植被名牌：把植株顶点投影到屏幕，在它旁边写名字，并用虚线把文字与植株连起来
+	 * （参考“黄向日葵花苞”这类样式）。玩家靠近时淡入，走开后淡出，同一时刻只显示最近一株。
+	 */
+	class SPlantNameTag : public SLeafWidget
+	{
+	public:
+		SLATE_BEGIN_ARGS(SPlantNameTag) {}
+			SLATE_ARGUMENT(TWeakObjectPtr<AShootCharacter>, Owner)
+		SLATE_END_ARGS()
+
+		void Construct(const FArguments& InArgs)
+		{
+			OwnerCharacter = InArgs._Owner;
+			// 只负责画，不能吃鼠标事件
+			SetVisibility(EVisibility::HitTestInvisible);
+		}
+
+		virtual FVector2D ComputeDesiredSize(float) const override { return FVector2D::ZeroVector; }
+
+		virtual void Tick(const FGeometry& AllottedGeometry, const double InCurrentTime, const float InDeltaTime) override
+		{
+			SLeafWidget::Tick(AllottedGeometry, InCurrentTime, InDeltaTime);
+			APlant* Plant = OwnerCharacter.IsValid() ? OwnerCharacter->GetOverlappingPlant() : nullptr;
+			// 名字只在换目标时解析一次（要查物品表），不用每帧做
+			if (CachedPlant.Get() != Plant)
+			{
+				CachedPlant = Plant;
+				CachedText = IsValid(Plant) ? MakeTagText(Plant, CachedBaseName) : FString();
+				CachedSeconds = -1;
+				if (IsValid(Plant))
+				{
+					UE_LOG(LogTemp, Log, TEXT("[PlantNameTag] %s FruitItemID=%d -> %s"),
+						*Plant->GetName(), Plant->GetFruitItemID(), *CachedText);
+				}
+			}
+
+			// 被采过、正在重新长成：显示剩余时间（秒级刷新，跨秒才重排文字）
+			const int32 Remaining = IsValid(Plant) ? FMath::CeilToInt(Plant->GetWildRegrowRemaining()) : 0;
+			if (Remaining != CachedSeconds)
+			{
+				CachedSeconds = Remaining;
+				Invalidate(EInvalidateWidgetReason::Paint);
+			}
+
+			// 已成熟（可采摘）时不显示名牌：此时植株上的 E 提示已经说明一切
+			const bool bHarvestable = IsValid(Plant) && Plant->CanHarvest();
+			const bool bHasTarget = IsValid(Plant) && !CachedText.IsEmpty() && !bHarvestable;
+			const float TargetAlpha = bHasTarget ? 1.f : 0.f;
+			Alpha = FMath::FInterpTo(Alpha, TargetAlpha, InDeltaTime, 12.f);
+			// 有目标时每帧重画（位置随相机变化）；淡出结束后停笔，避免空转
+			if (bHasTarget || Alpha > 0.01f)
+			{
+				Invalidate(EInvalidateWidgetReason::Paint);
+			}
+		}
+
+		virtual int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
+			FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle,
+			bool bParentEnabled) const override
+		{
+			if (Alpha <= 0.01f || !OwnerCharacter.IsValid())
+			{
+				return LayerId;
+			}
+
+			APlant* Plant = OwnerCharacter->GetOverlappingPlant();
+			APlayerController* PC = Cast<APlayerController>(OwnerCharacter->GetController());
+			if (!IsValid(Plant) || !IsValid(PC) || !PC->IsLocalController() || Plant->CanHarvest())
+			{
+				return LayerId;
+			}
+			ULocalPlayer* LP = PC->GetLocalPlayer();
+			if (!LP || !LP->ViewportClient || !LP->ViewportClient->Viewport)
+			{
+				return LayerId;
+			}
+
+			// 采过、正在重新长成时：第一行“时钟 + 剩余时间”，第二行才是名字
+			const bool bShowTimer = CachedSeconds > 0;
+			const FString NameText = bShowTimer ? CachedBaseName : CachedText;
+			if (NameText.IsEmpty())
+			{
+				return LayerId;
+			}
+
+			// 世界坐标 -> 屏幕像素 -> Slate 本地坐标（分屏/DPI 缩放靠这两个比例换算）
+			FVector2D ScreenPos = FVector2D::ZeroVector;
+			if (!UGameplayStatics::ProjectWorldToScreen(PC, GetAnchorLocation(Plant), ScreenPos, false))
+			{
+				return LayerId;
+			}
+			const FIntPoint ViewportPx = LP->ViewportClient->Viewport->GetSizeXY();
+			const FVector2D LocalSize = AllottedGeometry.GetLocalSize();
+			if (ViewportPx.X <= 1 || ViewportPx.Y <= 1)
+			{
+				return LayerId;
+			}
+			const FVector2D ViewScale(LocalSize.X / ViewportPx.X, LocalSize.Y / ViewportPx.Y);
+			const FVector2D Anchor = ScreenPos * ViewScale;
+			if (Anchor.X < 0.f || Anchor.Y < 0.f || Anchor.X > LocalSize.X || Anchor.Y > LocalSize.Y)
+			{
+				return LayerId;   // 植株出屏就不画
+			}
+
+			static const FSlateFontInfo NameFont = FCoreStyle::GetDefaultFontStyle("Bold", 21);
+			static const FSlateFontInfo TimeFont = FCoreStyle::GetDefaultFontStyle("Bold", 17);
+			const TSharedRef<FSlateFontMeasure> FontMeasure =
+				FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
+			const FVector2D NameSize = FontMeasure->Measure(NameText, NameFont);
+			const FString TimeText = bShowTimer ? FormatRemaining(CachedSeconds) : FString();
+			const FVector2D TimeSize = bShowTimer ? FontMeasure->Measure(TimeText, TimeFont) : FVector2D::ZeroVector;
+
+			// 时钟图标占位
+			const float ClockSize = 15.f;
+			const float TimeLineHeight = bShowTimer ? FMath::Max(TimeSize.Y, ClockSize) : 0.f;
+			const float LineGap = bShowTimer ? 4.f : 0.f;
+			const float BlockWidth = FMath::Max(NameSize.X, bShowTimer ? ClockSize + 6.f + TimeSize.X : 0.f);
+			const float BlockHeight = TimeLineHeight + LineGap + NameSize.Y;
+
+			// 整块放在植株右上方（抬高一点，避开植株上的 E 交互提示）；右边放不下时翻到左侧
+			FVector2D BlockPos = Anchor + FVector2D(38.f, -BlockHeight - 40.f);
+			if (BlockPos.X + BlockWidth > LocalSize.X - 16.f)
+			{
+				BlockPos.X = Anchor.X - 38.f - BlockWidth;
+			}
+			BlockPos.X = FMath::Max(BlockPos.X, 12.f);
+			BlockPos.Y = FMath::Max(BlockPos.Y, 12.f);
+
+			const FVector2D NamePos(BlockPos.X, BlockPos.Y + TimeLineHeight + LineGap);
+			const FVector2D TimePos(BlockPos.X + ClockSize + 6.f, BlockPos.Y + (TimeLineHeight - TimeSize.Y) * 0.5f);
+
+			// 引线：从植株顶端连到名字那一行最近的下角，不会穿过文字
+			const bool bTextOnRight = NamePos.X >= Anchor.X;
+			const FVector2D LineEnd(NamePos.X + (bTextOnRight ? 0.f : NameSize.X), NamePos.Y + NameSize.Y);
+
+			const float A = FMath::Clamp(Alpha, 0.f, 1.f);
+			const ESlateDrawEffect DrawEffects = ESlateDrawEffect::None;
+			auto ToVector2f = [](const FVector2D& V) { return FVector2f(static_cast<float>(V.X), static_cast<float>(V.Y)); };
+			const FLinearColor Gold(1.f, 0.87f, 0.36f, A);
+			const FLinearColor Shadow(0.12f, 0.09f, 0.05f, 0.55f * A);
+
+			// 虚线
+			TArray<FVector2f> Points;
+			Points.Add(ToVector2f(Anchor));
+			Points.Add(ToVector2f(LineEnd));
+			FSlateDrawElement::MakeDashedLines(OutDrawElements, LayerId + 1, AllottedGeometry.ToPaintGeometry(),
+				MoveTemp(Points), DrawEffects, FLinearColor(1.f, 1.f, 1.f, 0.92f * A), 2.f, 7.f, 0.f);
+
+			// 植株端点的小圆点（圆角画刷 + 正方形 = 圆）
+			static const FSlateRoundedBoxBrush DotBrush(FLinearColor::White, 4.5f);
+			const FVector2D DotSize(9.f, 9.f);
+			FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 2,
+				AllottedGeometry.ToPaintGeometry(DotSize, FSlateLayoutTransform(ToVector2f(Anchor - DotSize * 0.5f))),
+				&DotBrush, DrawEffects, FLinearColor(1.f, 1.f, 1.f, A));
+
+			if (bShowTimer)
+			{
+				// 时钟：金色圆盘 + 两根深色指针
+				static const FSlateRoundedBoxBrush ClockBrush(FLinearColor::White, 7.5f);
+				const FVector2D ClockPos(BlockPos.X, BlockPos.Y + (TimeLineHeight - ClockSize) * 0.5f);
+				FSlateDrawElement::MakeBox(OutDrawElements, LayerId + 2,
+					AllottedGeometry.ToPaintGeometry(FVector2D(ClockSize, ClockSize), FSlateLayoutTransform(ToVector2f(ClockPos))),
+					&ClockBrush, DrawEffects, Gold);
+
+				const FVector2D ClockCenter = ClockPos + FVector2D(ClockSize * 0.5f, ClockSize * 0.5f);
+				TArray<FVector2f> Hands;
+				Hands.Add(ToVector2f(ClockCenter));
+				Hands.Add(ToVector2f(ClockCenter + FVector2D(0.f, -4.4f)));
+				Hands.Add(ToVector2f(ClockCenter));
+				Hands.Add(ToVector2f(ClockCenter + FVector2D(3.2f, 1.2f)));
+				FSlateDrawElement::MakeLines(OutDrawElements, LayerId + 3, AllottedGeometry.ToPaintGeometry(),
+					Hands, DrawEffects, Shadow, true, 1.6f);
+
+				// 剩余时间
+				FSlateDrawElement::MakeText(OutDrawElements, LayerId + 2,
+					AllottedGeometry.ToPaintGeometry(TimeSize, FSlateLayoutTransform(ToVector2f(TimePos + FVector2D(1.2f, 2.f)))),
+					TimeText, TimeFont, DrawEffects, Shadow);
+				FSlateDrawElement::MakeText(OutDrawElements, LayerId + 3,
+					AllottedGeometry.ToPaintGeometry(TimeSize, FSlateLayoutTransform(ToVector2f(TimePos))),
+					TimeText, TimeFont, DrawEffects, Gold);
+			}
+
+			// 名字：先画一层深色投影，草地/田地上也能看清
+			FSlateDrawElement::MakeText(OutDrawElements, LayerId + 2,
+				AllottedGeometry.ToPaintGeometry(NameSize, FSlateLayoutTransform(ToVector2f(NamePos + FVector2D(1.5f, 2.5f)))),
+				NameText, NameFont, DrawEffects, Shadow);
+			FSlateDrawElement::MakeText(OutDrawElements, LayerId + 3,
+				AllottedGeometry.ToPaintGeometry(NameSize, FSlateLayoutTransform(ToVector2f(NamePos))),
+				NameText, NameFont, DrawEffects, FLinearColor(1.f, 1.f, 1.f, A));
+
+			return LayerId + 3;
+		}
+
+	private:
+		TWeakObjectPtr<AShootCharacter> OwnerCharacter;
+		TWeakObjectPtr<APlant> CachedPlant;
+		/** 带阶段后缀的整行文字（如“番茄 · 成熟”） */
+		FString CachedText;
+		/** 纯名称（如“番茄”），显示倒计时时用它，避免和“恢复中”重复 */
+		FString CachedBaseName;
+		/** 恢复剩余秒数，<=0 表示没有倒计时 */
+		int32 CachedSeconds = -1;
+		float Alpha = 0.f;
+	};
+
+	/** 每个本地角色一份名牌（沿用关卡生命周期，角色 EndPlay 时摘掉） */
+	TMap<TWeakObjectPtr<AShootCharacter>, TSharedPtr<SPlantNameTag>> GPlantNameTags;
+}
+
 void AShootCharacter::BeginPlay()
 {
 	Super::BeginPlay();
@@ -464,6 +833,17 @@ void AShootCharacter::BeginPlay()
 			: GI->GetNextSelectableRoleID(GI->SelectedRoleID);
 		ApplyRoleAppearance(RoleID);
 	}));
+
+	// 靠近植被时显示名牌（只给本地玩家建一份，AI 搭档不需要）
+	if (IsLocallyControlled() && GEngine && GEngine->GameViewport)
+	{
+		TSharedRef<PlantNameTag::SPlantNameTag> Tag = SNew(PlantNameTag::SPlantNameTag).Owner(this);
+		// 15：压在 HUD(0) 之上，又在商城/成长簿页(20)之下，打开菜单时会被页面背景自然盖住
+		GEngine->GameViewport->AddViewportWidgetContent(Tag, 15);
+		PlantNameTag::GPlantNameTags.Add(this, Tag);
+	}
+
+	// 调试截图（-AutoUIShot）已统一放到 ABaseLevelBP，不依赖具体 Pawn
 }
 
 void AShootCharacter::ApplyRoleAppearance(int32 RoleID)
@@ -1419,13 +1799,24 @@ void AShootCharacter::InteractWithPlant()
 
 void AShootCharacter::ToggleShopGrowth()
 {
-	UShopGrowthWidget::Toggle(Cast<APlayerController>(GetController()));
+	// 统一界面里的小店成长簿页签
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		UPlayerMenuWidget::ToggleForPlayer(PC, this, static_cast<int32>(EPlayerMenuTab::Growth));
+	}
+}
+
+void AShootCharacter::TogglePlayerMenu()
+{
+	// Tab：打开统一界面（保留上次停留的页签），再按一次关闭
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		UPlayerMenuWidget::ToggleForPlayer(PC, this);
+	}
 }
 
 void AShootCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
 {
-	PlayerInputComponent->BindKey(EKeys::J, IE_Pressed, this, &AShootCharacter::ToggleShopGrowth);
-	PlayerInputComponent->BindKey(EKeys::Gamepad_DPad_Up, IE_Pressed, this, &AShootCharacter::ToggleShopGrowth);
 	// Set up action bindings
 	if (UEnhancedInputComponent* EnhancedInputComponent = Cast<UEnhancedInputComponent>(PlayerInputComponent)) {
 		
@@ -1451,6 +1842,7 @@ void AShootCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 		// E 键松开：仅用于结束"按住范围拾取"（长按吸 2m 内的散落物）。
 		// 拾取本身仍然只在 Started 触发一次，避免 Triggered 每帧重放导致动画循环。
 		EnhancedInputComponent->BindAction(PickAction, ETriggerEvent::Completed, this, &AShootCharacter::PickReleased);
+		EnhancedInputComponent->BindAction(PickAction, ETriggerEvent::Canceled, this, &AShootCharacter::CancelFridgePress);
 
 		//PushFood
 		EnhancedInputComponent->BindAction(PushFoodAction, ETriggerEvent::Started, this, &AShootCharacter::PushFoodStart);
@@ -1460,17 +1852,12 @@ void AShootCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 
 		EnhancedInputComponent->BindAction(WheelAction, ETriggerEvent::Triggered, this, &AShootCharacter::OnMouseWheelAxis);
 
-		// 放入背包 (T 键)：把当前手上的物品收进背包
-		EnhancedInputComponent->BindAction(StoreToInventoryAction, ETriggerEvent::Triggered, this, &AShootCharacter::StoreHeldItemToInventory);
-
-		// 从背包取出(生成到手上)：取出第一个物品
-		EnhancedInputComponent->BindAction(TakeOutInventoryAction, ETriggerEvent::Triggered, this, &AShootCharacter::TakeOutFirstInventoryItem);
-
-		// 打开/关闭背包界面 (B 键)：用 Completed(松开时触发一次)，避免 Triggered 在按住期间反复触发导致快速开合闪烁
-		EnhancedInputComponent->BindAction(OpenInventoryAction, ETriggerEvent::Completed, this, &AShootCharacter::ToggleInventory);
-
-		// 打开/关闭商店界面 (P 键)
-		EnhancedInputComponent->BindAction(OpenShopAction, ETriggerEvent::Completed, this, &AShootCharacter::ToggleShop);
+		// 打开/关闭统一界面 (Tab)：商城 / 小店成长簿 等页签都在里面。
+		// 与 Pick 一样走 Enhanced Input；用 Started（按下瞬间一次），避免按住期间反复开合。
+		if (ToggleMenuAction)
+		{
+			EnhancedInputComponent->BindAction(ToggleMenuAction, ETriggerEvent::Started, this, &AShootCharacter::TogglePlayerMenu);
+		}
 
 		// 冲刺 (LeftShift)：按住提速 + 相机 FOV 拉大做速度感，松开恢复
 		if (RushAction)
@@ -1560,6 +1947,7 @@ void AShootCharacter::RushEnd(const FInputActionValue& Value)
 
 void AShootCharacter::Pick(const FInputActionValue& Value)
 {
+	if (FridgeWidget) return;
 	// 记录"E 正被按住"：长按由 TickRangePick 转为范围拾取（短按仍然只做一次普通交互）。
 	// 缓冲补执行的那次不算按住，否则松手事件已经过去，会永远停留在"按住"状态。
 	if (!bConsumingBufferedPick)
@@ -1855,7 +2243,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	// 手上拿着东西时，"把手上的东西交出去"比脚边任何东西都更符合意图。
 	if (PickingItem && !PickingItem->bIsDirtyPlate)
 	{
-		if (OverlappingResearchStove)
+		if (OverlappingResearchStove && !PickingItem->bNeedsReheating)
 		{
 			AddOption(TierHandover, DistTo(OverlappingResearchStove), TEXT("投入研究炉"), OverlappingResearchStove, [this]()
 			{
@@ -1892,7 +2280,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 				});
 			}
 		}
-		else if (OverlappingCounter)
+		else if (OverlappingCounter && !PickingItem->bNeedsReheating)
 		{
 			AddOption(TierHandover, DistTo(OverlappingCounter), TEXT("提交上菜台"), OverlappingCounter, [this]()
 			{
@@ -2128,7 +2516,54 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	}
 
 	// 仓库：把背包物品存入（手上物品不受影响；背包为空时无副作用）
-	if (OverlappingWarehouse)
+	for (TActorIterator<AMicrowave> It(GetWorld()); It; ++It)
+	{
+		auto* Oven = *It;
+		const float Distance = DistTo(Oven);
+		if (Distance > 105.f * InteractionScale::Get()) continue;
+		const FString Hint = Oven->GetHint(*this);
+		if (!Hint.IsEmpty() && HasInteractionLineOfSight(Oven))
+		{
+			const bool bCanUseNow = !IsValid(Oven->Meal)
+				&& (Oven->GetReadyMeal() ? !PickingItem : PickingItem != nullptr);
+			AddOption(bCanUseNow ? TierHandover : TierWorld, Distance, *Hint, Oven, [this, Oven]()
+			{
+				Oven->Interact(*this);
+				return true;
+			});
+		}
+	}
+	const bool bHoldingKitchenMeal = PickingItem && PickingItem->IsFinishedMeal() && ShopGrowth::IsKitchen(this);
+	if (bHoldingKitchenMeal && !bConsumingBufferedPick && IsFacingFridgeForStorage())
+	{
+		AddOption(TierHandover, DistTo(OverlappingWarehouse), TEXT("将成品连盘冷藏"), OverlappingWarehouse, [this]()
+		{
+			bPickHeld = false;
+			if (!OverlappingWarehouse->StoreMeal(*this))
+				ShowSimpleToast(TEXT("冷藏"), TEXT("没有可用的碟子，无法存入成品"), FLinearColor(0.82f, 0.48f, 0.13f));
+			return true;
+		});
+		// The fridge trigger extends to the next appliance. Compare its actual cabinet to the oven.
+		if (OverlappingWarehouse->WarehouseMesh->GetStaticMesh())
+		{
+			const FBox Cabinet = OverlappingWarehouse->WarehouseMesh->Bounds.GetBox();
+			const FVector Offset = Cabinet.GetClosestPointTo(GetActorLocation()) - GetActorLocation();
+			const float Facing = FVector::DotProduct(Offset.GetSafeNormal2D(), GetInteractionFacing());
+			OutOptions.Last().Score = Offset.Size() * (1.f + .5f * InteractionFacing::GetPenaltyScale() * (1.f - Facing));
+		}
+	}
+	else if (OverlappingWarehouse && !PickingItem && IsLocallyControlled() && ShopGrowth::IsKitchen(this))
+	{
+		const FString Hint = OverlappingWarehouse->bRememberLastFridgeIngredient && LastFridgeIngredient
+			? FString::Printf(TEXT("取%s ×1  |  长按 E 换食材"), *LastFridgeIngredientName)
+			: TEXT("开冰箱");
+		AddOption(TierWorld, DistTo(OverlappingWarehouse), *Hint, OverlappingWarehouse, [this]()
+		{
+			BeginFridgePress();
+			return true;
+		});
+	}
+	else if (OverlappingWarehouse && !bHoldingKitchenMeal)
 	{
 		AddOption(TierWorld, DistTo(OverlappingWarehouse), TEXT("存入仓库"), OverlappingWarehouse, [this]()
 		{
@@ -2239,6 +2674,17 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 
 void AShootCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	// 摘掉植被名牌（Slate 控件由视口持有，必须显式移除）
+	if (TSharedPtr<PlantNameTag::SPlantNameTag>* Tag = PlantNameTag::GPlantNameTags.Find(this))
+	{
+		if (GEngine && GEngine->GameViewport && Tag->IsValid())
+		{
+			GEngine->GameViewport->RemoveViewportWidgetContent(Tag->ToSharedRef());
+		}
+		PlantNameTag::GPlantNameTags.Remove(this);
+	}
+
+	CloseFridge();
 	if (AItemActor* Item = HighlightedInteractionItem.Get())
 	{
 		Item->SetInteractionHighlightForPlayer(this, false);
@@ -2291,6 +2737,9 @@ void AShootCharacter::RefreshInteractionPromptTarget()
 			if (!Options.IsEmpty())
 			{
 				InteractionPromptTarget = Options[0].Target;
+				if (Cast<AMicrowave>(InteractionPromptTarget) || (OverlappingWarehouse && InteractionPromptTarget == OverlappingWarehouse
+					&& (!PickingItem || PickingItem->IsFinishedMeal()) && ShopGrowth::IsKitchen(this)))
+					ReceptionPrompt = TEXT("E  ") + Options[0].Name;
 				bCheckoutSelected = Options[0].Name == TEXT("收钱");
 				if (Options[0].Name == TEXT("请客人入座") || Options[0].Name == TEXT("请客人坐窗边") || Options[0].Name == TEXT("这边请") || Options[0].Name == TEXT("接单") || Options[0].Name == TEXT("收钱"))
 					ReceptionPrompt = TEXT("E  ") + Options[0].Name;
@@ -2344,7 +2793,7 @@ UWidgetComponent* AShootCharacter::FindInteractionPromptAnchor(const AActor* Tar
 void AShootCharacter::UpdateInteractionPrompt()
 {
 	AActor* Target = InteractionPromptTarget;
-	const bool bShow = bEnableInteractionPrompt && IsLocallyControlled() && IsValid(Target)
+	const bool bShow = !FridgeWidget && bEnableInteractionPrompt && IsLocallyControlled() && IsValid(Target)
 		&& CharacterState != ECharacterState::ECS_Dead && !IsInteractionAnimPlaying();
 	InteractionPrompt->SetVisibility(bShow);
 	if (!bShow)
@@ -2497,6 +2946,13 @@ void AShootCharacter::TickBufferedPick(float DeltaTime)
 
 void AShootCharacter::PickReleased(const FInputActionValue& Value)
 {
+	if (GetWorldTimerManager().IsTimerActive(FridgeHoldTimer))
+	{
+		GetWorldTimerManager().ClearTimer(FridgeHoldTimer);
+		if (CanUseFridge() && (!ActiveFridge->bRememberLastFridgeIngredient || !TakeFridgeIngredient(LastFridgeIngredient)))
+			OpenFridge();
+		if (!FridgeWidget) ActiveFridge.Reset();
+	}
 	bPickHeld = false;
 	PickHeldTime = 0.f;
 	RangePickCooldown = 0.f;
@@ -3124,7 +3580,7 @@ void AShootCharacter::DoPick()
 bool AShootCharacter::ResolvePotToss(ACookingMachine*& Pot, FString& Hint) const
 {
 	Pot = nullptr;
-	if (!IsValid(PickingItem)) return false;
+	if (!IsValid(PickingItem) || PickingItem->bNeedsReheating) return false;
 	const FVector Forward = GetActorForwardVector().GetSafeNormal2D();
 	float Best = MAX_flt;
 	for (TActorIterator<ACookingMachine> It(GetWorld()); It; ++It)
@@ -3148,8 +3604,7 @@ bool AShootCharacter::ResolvePotToss(ACookingMachine*& Pot, FString& Hint) const
 	}
 	if (!Pot->CanReceiveToss(PickingItem->GetItemID()))
 	{
-		Hint = Pot->IsFinish || Pot->IsFull || Pot->IsWaitingForPlate() ? TEXT("锅里已满") :
-			(Pot->OnFire || Pot->Repairing ? TEXT("锅具需要维修") : TEXT("这口锅现在不收这种食材"));
+		Hint = Pot->GetIngredientRejectionHint(PickingItem->GetItemID());
 		return false;
 	}
 	const FVector Start = PickingItem->GetActorLocation();
@@ -3260,6 +3715,11 @@ void AShootCharacter::SetPickingItem(AItemActor* Item)
 	PickingItem = Item;
 	if (bNewItem && !Cast<AOutdoorBasket>(Item) && !Cast<APlateCollectionTray>(Item))
 	{
+		if (Item->bAwaitingReheatPickup)
+		{
+			Item->bAwaitingReheatPickup = false;
+			ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::CollectReheatedMeal, Item->GetMenuFoodID(), Item);
+		}
 		ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::PickupItem, Item->GetItemID(), Item);
 		if (Item->GetMenuFoodID() >= 0)
 			ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::CollectDish, Item->GetMenuFoodID(), Item);
@@ -3399,7 +3859,7 @@ bool AShootCharacter::AddItemToInventory(AItemActor* Item)
 
 bool AShootCharacter::AddItemsToInventory(AItemActor* Item, int32 Quantity)
 {
-	if (!IsValid(Item) || Cast<AFoodSpawner>(Item) || Quantity <= 0)
+	if (!IsValid(Item) || Item->bNeedsReheating || Item->ReheatCount > 0 || Cast<AFoodSpawner>(Item) || Quantity <= 0)
 	{
 		return false;
 	}
@@ -3566,161 +4026,18 @@ bool AShootCharacter::IsInventoryFull() const
 	return InventoryCapacity > 0 && InventoryItems.Num() >= InventoryCapacity;
 }
 
-void AShootCharacter::StoreHeldItemToInventory()
-{
-	if (!PickingItem || PickingItem->bIsDirtyPlate || Cast<APlateCollectionTray>(PickingItem))
-	{
-		return;
-	}
-
-	// 先解除手持状态(从手上/插槽分离)，再记录进背包(AddItemToInventory 内部会销毁物体)
-	// 注意：先保存局部指针，因为 SetPickingItem(nullptr) 会把成员 PickingItem 置空，
-	// 否则下面 AddItemToInventory(PickingItem) 传进去的是 null，导致物体不会被销毁。
-	AItemActor* ItemToStore = PickingItem;
-	ItemToStore->DeAttachMeshToSocket();
-	OnReleasePickEvent();
-	SetPickingItem(nullptr);
-	CharacterActionState = ECharacterActionState::EAS_Unoccupied;
-	CharacterState = ECharacterState::ECS_Idle;
-	FBIK_Alpha = 0;
-	HandIK_LPoint = nullptr;
-	HandIK_RPoint = nullptr;
-
-	PlayGatheringMontage(); // 收进背包时播放采集动画（上方已复位为 EAS_Unoccupied，可正常播放）
-	AddItemToInventory(ItemToStore); // ItemToStore 在内部被销毁，注意之后不要再访问它
-}
-
-AItemActor* AShootCharacter::TakeOutInventoryItem(int32 SlotIndex)
-{
-	if (Cast<APlateCollectionTray>(PickingItem) || !InventoryItems.IsValidIndex(SlotIndex))
-	{
-		return nullptr;
-	}
-	FInventorySlot& Slot = InventoryItems[SlotIndex];
-	if (!Slot.ItemClass)
-	{
-		return nullptr;
-	}
-	UWorld* World = GetWorld();
-	if (!World)
-	{
-		return nullptr;
-	}
-
-	// 手上已有物体则先放下，避免冲突
-	if (PickingItem)
-	{
-		DoDropDown();
-	}
-
-	// 按记录的类型在角色位置生成新物体
-	FActorSpawnParameters Params;
-	Params.Owner = this;
-	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-	AItemActor* Spawned = World->SpawnActor<AItemActor>(Slot.ItemClass, GetActorLocation(), GetActorRotation(), Params);
-	if (!Spawned)
-	{
-		return nullptr;
-	}
-
-	// 回填记录的信息
-	Spawned->ItemInfoRow = Slot.ItemInfoRow;
-	Spawned->FoodIdArray = Slot.FoodIdArray;
-
-	// 装备到手上(复用拾取逻辑：挂到 ItemSocketName + 设为 PickingItem)
-	Spawned->AttachMeshToSocket(RetargetMesh, ItemSocketName);
-	Spawned->SetItemState(EItemState::EIS_Equipped);
-	SetPickingItem(Spawned);
-	OnPickEvent();
-	CharacterActionState = ECharacterActionState::EAS_Picking;
-	CharacterState = ECharacterState::ECS_Holding;
-	if (Spawned->HandIK_LPoint != nullptr)
-	{
-		FBIK_Alpha = 1;
-		HandIK_LPoint = Spawned->HandIK_LPoint;
-		HandIK_RPoint = Spawned->HandIK_RPoint;
-	}
-
-	// 取出一件：数量-1；归零才移除该槽位(同类堆叠只减数量不删槽)
-	Slot.Quantity--;
-	if (Slot.Quantity <= 0)
-	{
-		InventoryItems.RemoveAt(SlotIndex);
-	}
-	OnInventoryChanged.Broadcast();
-	UE_LOG(LogShoot, Log, TEXT("[%s] 从背包取出 %s，挂到手上(剩余数量 %d)"),
-		*GetName(), *Slot.DisplayName, FMath::Max(Slot.Quantity, 0));
-	return Spawned;
-}
-
-void AShootCharacter::TakeOutFirstInventoryItem()
-{
-	if (InventoryItems.Num() == 0)
-	{
-		return;
-	}
-	TakeOutInventoryItem(0);
-}
-
-void AShootCharacter::ToggleInventory()
-{
-	if (!InventoryWidgetClass)
-	{
-		UE_LOG(LogShoot, Warning, TEXT("[%s] 未配置 InventoryWidgetClass，无法打开背包"), *GetName());
-		return;
-	}
-
-	// 已打开则关闭
-	if (InventoryWidget && InventoryWidget->IsInViewport())
-	{
-		InventoryWidget->RemoveFromParent();
-		return;
-	}
-
-	// 首次打开：创建并绑定刷新(只创建一次，关闭后复用)
-	if (!InventoryWidget)
-	{
-		APlayerController* PC = Cast<APlayerController>(GetController());
-		if (PC)
-		{
-			InventoryWidget = CreateWidget<UInventoryWidget>(PC, InventoryWidgetClass);
-		}
-		else
-		{
-			InventoryWidget = CreateWidget<UInventoryWidget>(GetWorld(), InventoryWidgetClass);
-		}
-		if (InventoryWidget)
-		{
-			InventoryWidget->OwnerCharacter = this;
-			// 关键：设为不可聚焦，否则 Widget 会抢占键盘焦点，导致再次按 B 时
-			// 按键被 Slate 吞掉、EnhancedInput 收不到，背包无法关闭。
-			InventoryWidget->SetIsFocusable(false);
-			// 背包变化(增删)时自动刷新界面，只绑一次
-			OnInventoryChanged.AddDynamic(InventoryWidget, &UInventoryWidget::RefreshInventory);
-		}
-	}
-
-	if (InventoryWidget)
-	{
-		InventoryWidget->AddToViewport(10);
-		InventoryWidget->RefreshInventory();
-	}
-}
-
 void AShootCharacter::ToggleShop()
 {
-	// 田园杂货铺：纯 C++ 控件（画风对齐选角界面），每位本地玩家独立一份
+	// 统一界面里的“商城”页签（由 PlayerMenuWidget 承载）
 	if (APlayerController* PC = Cast<APlayerController>(GetController()))
 	{
-		UShopScreenWidget::ToggleForPlayer(PC, this);
+		UPlayerMenuWidget::ToggleForPlayer(PC, this, static_cast<int32>(EPlayerMenuTab::Shop));
 	}
 }
-
-
 
 void AShootCharacter::DoThrow()
 {
-	if (PickingItem)
+	if (PickingItem && !PickingItem->bNeedsReheating)
 	{
 		//1.播放扔的动画
 		UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
@@ -3761,11 +4078,13 @@ void AShootCharacter::DoThrow()
 			{
 				// 失败诊断：区分"物品 ID 无效"与"菜品/机器配置不匹配"，只进 Output Log，不刷屏幕
 				const UDataTable* ItemTable = PickingItem->ItemInfoRow.DataTable;
+				ShowSimpleToast(TEXT("无法投料"), CookingMachine->GetIngredientRejectionHint(FoodMaterialID), FLinearColor(0.82f, 0.48f, 0.13f));
 				UE_LOG(LogTemp, Warning,
 					TEXT("[CookingMachine] 食材 ItemID=%d 无法下锅（%s，本机 MachineID=%d）；物品数据表=%s，行名=%s：请检查 DT_FoodID 行名/ItemID、菜品 MenuItems 是否含该食材、菜品 MachineID 是否与本机匹配（0=通用），以及锅是否着火/维修中"),
 					FoodMaterialID, *CookingMachine->GetName(), CookingMachine->MachineID,
 					ItemTable ? *ItemTable->GetName() : TEXT("NULL"),
 					*PickingItem->ItemInfoRow.RowName.ToString());
+				return;
 			}
 
 		}
@@ -4048,6 +4367,10 @@ void AShootCharacter::DoRepairEnd()
 	// 范围拾取：按住 E 超过阈值后，持续把身边散落物收进背包
 	TickBufferedPick(DeltaTime);
 	TickRangePick(DeltaTime);
+	if (FridgeWidget)
+		FridgeWidget->AdvancePresentation(DeltaTime);
+	else if (GetWorldTimerManager().IsTimerActive(FridgeHoldTimer) && !CanUseFridge())
+		CloseFridge();
 	UpdateInteractionPrompt();
 
 	// ============ 交互视线调试（控制台 Shoot.DebugInteract 1） ============
