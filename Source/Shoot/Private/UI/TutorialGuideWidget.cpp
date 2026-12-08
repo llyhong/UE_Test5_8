@@ -344,10 +344,6 @@ void UTutorialGuideWidget::NativeTick(const FGeometry& MyGeometry, float InDelta
 {
 	Super::NativeTick(MyGeometry, InDeltaTime);
 
-	// Keep the active tutorial intact under the book and restore it when the player closes it.
-	const float GuideOpacity = UShopGrowthWidget::IsOpenForPlayer(OwnerController.Get()) ? 0.f : 1.f;
-	if (GetRenderOpacity() != GuideOpacity) SetRenderOpacity(GuideOpacity);
-
 	ATutorialTaskManager* M = Manager.Get();
 	if (!IsValid(M) || !M->bEnable || !TaskColumn || !TitleText || !HintText || !ChecklistSize || !ScrollSize)
 	{
@@ -404,7 +400,7 @@ void UTutorialGuideWidget::NativeTick(const FGeometry& MyGeometry, float InDelta
 
 	APlayerController* PC = OwnerController.Get();
 	FVector TargetLocation;
-	if (!PC || !M->GetFocusTargetLocation(TargetLocation))
+	if (!PC || UShopGrowthWidget::IsOpenForPlayer(PC) || !M->GetFocusTargetLocation(TargetLocation))
 	{
 		if (ArrowImage)
 		{

@@ -1,0 +1,96 @@
+#include "UI/KitchenFridgeWidget.h"
+#include "Components/WidgetComponent.h"
+#include "Engine/GameViewportClient.h"
+#include "GameFramework/PlayerController.h"
+#include "UObject/UObjectIterator.h"
+#include "Widgets/Layout/SSpacer.h"
+
+namespace
+{
+	// Only mask the viewport host. Gameplay remains free to change or remove its own widgets.
+	struct FHiddenHost
+	{
+		explicit FHiddenHost(const TSharedRef<SWidget>& InHost)
+			: Host(InHost), Previous(InHost->GetVisibility())
+		{
+			InHost->SetVisibility(EVisibility::Collapsed);
+		}
+
+		~FHiddenHost()
+		{
+			if (auto Widget = Host.Pin()) Widget->SetVisibility(Previous);
+		}
+
+		TWeakPtr<SWidget> Host;
+		EVisibility Previous;
+	};
+
+	// A viewport-wide HUD is shared by local players. The last open fridge restores it.
+	TSharedPtr<FHiddenHost> MaskSharedViewport(UGameViewportClient& Viewport)
+	{
+		static TArray<TWeakPtr<FHiddenHost>> Active;
+		Active.RemoveAll([](const auto& Mask) { return !Mask.IsValid(); });
+		const auto Marker = SNew(SSpacer);
+		Viewport.AddViewportWidgetContent(Marker);
+		auto Overlay = Marker->GetParentWidget();
+		Viewport.RemoveViewportWidgetContent(Marker);
+		if (!Overlay) return nullptr;
+		for (const auto& Weak : Active)
+			if (auto Mask = Weak.Pin(); Mask && Mask->Host.Pin() == Overlay) return Mask;
+		auto Mask = MakeShared<FHiddenHost>(Overlay.ToSharedRef());
+		Active.Add(Mask);
+		return Mask;
+	}
+}
+
+struct FFridgeHudMask
+{
+	TSharedPtr<FHiddenHost> SharedViewport;
+	TWeakPtr<SWidget> FridgeHost;
+	TArray<TUniquePtr<FHiddenHost>> PlayerHosts;
+	TWeakObjectPtr<APlayerController> Viewer;
+	TArray<TWeakObjectPtr<UPrimitiveComponent>> WorldLabels;
+
+	~FFridgeHudMask()
+	{
+		if (auto* PC = Viewer.Get())
+			for (const auto& Label : WorldLabels) PC->HiddenPrimitiveComponents.RemoveSingleSwap(Label);
+	}
+};
+
+void UKitchenFridgeWidget::HideGameplayUI()
+{
+	auto* PC = GetOwningPlayer();
+	auto* Viewport = GetWorld()->GetGameViewport();
+	auto SlateWidget = GetCachedWidget();
+	if (!PC || !Viewport || !Viewport->GetGameLayerManager() || !SlateWidget) return;
+	HudMask = MakeShared<FFridgeHudMask>();
+	HudMask->Viewer = PC;
+	HudMask->SharedViewport = MaskSharedViewport(*Viewport);
+	HudMask->FridgeHost = SlateWidget->GetParentWidget(); // AddToPlayerScreen's canvas
+	UpdateGameplayUIMask();
+	for (TObjectIterator<UWidgetComponent> It; It; ++It)
+	{
+		if (It->GetWorld() != GetWorld() || It->GetWidgetSpace() != EWidgetSpace::World) continue;
+		if (!PC->HiddenPrimitiveComponents.Contains(*It))
+		{
+			PC->HiddenPrimitiveComponents.Add(*It);
+			HudMask->WorldLabels.Add(*It);
+		}
+	}
+}
+
+void UKitchenFridgeWidget::UpdateGameplayUIMask()
+{
+	// New order notifications and the screen-space component layer may be attached mid-session.
+	auto Host = HudMask ? HudMask->FridgeHost.Pin() : nullptr;
+	auto PlayerLayer = Host ? Host->GetParentWidget() : nullptr;
+	if (!PlayerLayer) return;
+	auto* Children = PlayerLayer->GetChildren();
+	for (int32 I = 0; I < Children->Num(); ++I)
+	{
+		auto Child = Children->GetChildAt(I);
+		if (Child != Host && Child->GetVisibility().IsVisible())
+			HudMask->PlayerHosts.Add(MakeUnique<FHiddenHost>(Child));
+	}
+}

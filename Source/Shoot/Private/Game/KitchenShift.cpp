@@ -7,6 +7,8 @@
 #include "Kismet/GameplayStatics.h"
 #include "Game/FoodSystem.h"
 
+namespace { constexpr int32 FirstShiftDay = UTimeSystem::FirstKitchenRevenueDay + 1; }
+
 TArray<FKitchenShiftProgress::FGoal> FKitchenShiftProgress::GetGoals() const
 {
 	if (!IsActive()) return {};
@@ -83,7 +85,7 @@ FText FKitchenShiftProgress::Format(bool bSettlement, bool bBeforeOpening) const
 	const TArray<FGoal> Goals = GetGoals();
 	const int32 Stars = GetStars();
 	const FText Rating = FText::FromString(FString::ChrN(Stars, TEXT('★')) + FString::ChrN(3 - Stars, TEXT('☆')));
-	FString Text = FText::Format(NSLOCTEXT("KitchenShift", "Title", "第 {0} 班 · {1}   {2}"), Day - 3, Title, Rating).ToString();
+	FString Text = FText::Format(NSLOCTEXT("KitchenShift", "Title", "第 {0} 班 · {1}   {2}"), Day - FirstShiftDay + 1, Title, Rating).ToString();
 	if (bBeforeOpening) Text += TEXT("\n") + Change.ToString();
 	for (int32 Index = 0; Index < Goals.Num(); ++Index)
 	{
@@ -111,10 +113,10 @@ namespace
 EKitchenShift AOrderSystem::GetKitchenShiftType() const
 {
 	const int32 Day = GetCurrentBusinessDay();
-	if (Day < 4 || UGameplayStatics::GetCurrentLevelName(this) != TEXT("Kitchen_New"))
+	if (Day < FirstShiftDay || UGameplayStatics::GetCurrentLevelName(this) != TEXT("Kitchen_New"))
 		return EKitchenShift::None;
 
-	switch ((Day - 4) % 3)
+	switch ((Day - FirstShiftDay) % 3)
 	{
 	case 0: return EKitchenShift::Rush;
 	case 1: return EKitchenShift::TwoStations;

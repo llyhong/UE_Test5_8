@@ -16,7 +16,7 @@
 
 namespace
 {
-	constexpr int32 FirstFormalDay = 3;
+	constexpr int32 FirstFormalDay = UTimeSystem::FirstKitchenRevenueDay;
 	constexpr int32 RequiredFourStarDays = 3;
 	constexpr int32 RequiredSignatureDays = 3;
 	constexpr int32 SalesGoal = UTimeSystem::FirstRegularKitchenSalesTarget;
@@ -133,7 +133,7 @@ FString ShopGrowth::NextGoal(const UBaseGameInstance& GI, bool bAfterClosing)
 	case 2:
 		if (bAfterClosing || Growth->LastRatedDay == CurrentDay(GI))
 			return FString::Printf(TEXT("独当一面 · 下一班争取营业额 %d 金币，并卖出两种菜"), SalesGoal);
-		return FString::Printf(TEXT("独当一面 · 第 3 天起，同一天营业额 %d/%d 金币，已上桌 %d/2 种菜"),
+		return FString::Printf(TEXT("独当一面 · 第 2 天起，同一天营业额 %d/%d 金币，已上桌 %d/2 种菜"),
 			GI.businessSimulation ? GI.businessSimulation->TodaySales : 0, SalesGoal,
 			Growth->ServiceDay == CurrentDay(GI) ? FMath::Min(2, Growth->ServedDishes.Num()) : 0);
 	case 3:

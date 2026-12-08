@@ -167,92 +167,12 @@ void ATutorialTaskManager::ReplenishFirstDayEggs() const
 	}
 }
 
-bool ATutorialTaskManager::GetDayThreeOpeningStatus(FText& OutReason, int32& OutMissingItem,
-	TArray<FTutorialChecklistEntry>* Card) const
-{
-	OutMissingItem = INDEX_NONE;
-	const ABaseLevelBP* Level = GetLevelBP();
-	const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
-	const AOrderSystem* Orders = Level ? Level->orderSystem.Get() : nullptr;
-	if (!Orders || !GI || !GI->foodSystem)
-	{
-		OutReason = NSLOCTEXT("Tutorial", "DayThreeMenuLoading", "正在准备今日菜单。");
-		return false;
-	}
-
-	TMap<int32, int32> Stock;
-	const auto ReadStock = [this, &Stock](int32 ItemID)
-	{
-		if (const int32* Cached = Stock.Find(ItemID)) return *Cached;
-		return Stock.Add(ItemID, CountReadyStock(ItemID) + CountItemAcrossPlayers(ItemID));
-	};
-	bool bHasReadyDish = false;
-	TArray<FString> Names;
-	for (const int32 DishID : Orders->GetDailyMenu())
-	{
-		const FMenuData Dish = GI->foodSystem->GetMenuData(DishID);
-		if (Dish.FoodID < 0) continue;
-		int32 MissingItem = INDEX_NONE;
-		for (const auto& Ingredient : Dish.MenuItems)
-		{
-			if (ReadStock(Ingredient.Key) >= Ingredient.Value) continue;
-			if (MissingItem == INDEX_NONE || Ingredient.Key < MissingItem) MissingItem = Ingredient.Key;
-		}
-		bHasReadyDish |= MissingItem == INDEX_NONE;
-		if (OutMissingItem == INDEX_NONE) OutMissingItem = MissingItem;
-		Names.Add(MissingItem == INDEX_NONE ? Dish.FoodName : FText::Format(
-			NSLOCTEXT("Tutorial", "DayThreeDishOutOfStock", "{0}（缺料）"), FText::FromString(Dish.FoodName)).ToString());
-	}
-
-	if (!bHasReadyDish)
-	{
-		OutReason = Names.IsEmpty()
-			? NSLOCTEXT("Tutorial", "DayThreeChooseDish", "先到研究炉旁按 E 查看菜谱，选一道菜加入今日菜单。")
-			: NSLOCTEXT("Tutorial", "DayThreeRestockBeforeOpen", "今日菜单缺料。先去鸡舍捡鸡蛋或去田里摘番茄，再带回厨房入库。");
-	}
-	else if (OutMissingItem != INDEX_NONE)
-	{
-		OutReason = NSLOCTEXT("Tutorial", "DayThreePartialStock", "有菜品缺料。可以先补货，或到研究炉旁按 E 调整今日菜单。");
-	}
-	else
-	{
-		const FText Instruction = NSLOCTEXT("Tutorial", "DayThreeReady", "到入口大门按 E 开始营业。到研究炉旁按 E 可调整菜单。");
-		const bool bLowStock = (Stock.Contains(0) && Stock.FindRef(0) <= 2) || (Stock.Contains(2) && Stock.FindRef(2) <= 2);
-		OutReason = bLowStock
-			? NSLOCTEXT("Tutorial", "DayThreeLowStock", "食材余量较少，建议开门前多备一些。到研究炉旁按 E 可调整菜单。")
-			: Instruction;
-	}
-
-	if (Card)
-	{
-		FTutorialChecklistEntry& Menu = Card->AddDefaulted_GetRef();
-		Menu.bNote = true;
-		Menu.Text = FText::Format(NSLOCTEXT("Tutorial", "DayThreeTodayMenu", "今日菜单 · {0}"),
-			Names.IsEmpty() ? NSLOCTEXT("Tutorial", "DayThreeEmptyMenu", "未选择菜品")
-				: FText::FromString(FString::Join(Names, TEXT("、"))));
-		FTutorialChecklistEntry& Inventory = Card->AddDefaulted_GetRef();
-		Inventory.bNote = true;
-		Inventory.Text = FText::Format(NSLOCTEXT("Tutorial", "DayThreePantry", "可用食材 · 鸡蛋 {0} / 番茄 {1}"),
-			FText::AsNumber(ReadStock(2)), FText::AsNumber(ReadStock(0)));
-		if (bHasReadyDish)
-		{
-			Card->AddDefaulted_GetRef().Text = NSLOCTEXT("Tutorial", "Day3Open", "到入口大门按 E 开始营业");
-		}
-	}
-	return bHasReadyDish;
-}
-
 bool ATutorialTaskManager::CanOpenForTutorial(FText& OutReason)
 {
 	OutReason = FText::GetEmpty();
 	if (!bEnable) return true;
 	if (AppliedDay != GetCurrentDay() || AppliedSave.Get() != (Cast<UBaseGameInstance>(GetGameInstance())
 		? Cast<UBaseGameInstance>(GetGameInstance())->curSaveGameData.Get() : nullptr)) ApplyDay(GetCurrentDay());
-	if (const UTimeSystem* Time = GetTimeSystem(); Time && Time->IsFirstRegularKitchenService())
-	{
-		int32 MissingItem = INDEX_NONE;
-		return GetDayThreeOpeningStatus(OutReason, MissingItem);
-	}
 	if (AppliedDay != 2 || ActiveTasks.IsEmpty()) return true;
 	UpdateProgress();
 	const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
@@ -416,23 +336,6 @@ TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetVisibleChecklistEntries
 	TArray<FTutorialChecklistEntry> Entries;
 	int32 CurrentPhase = 2;
 	for (const FActiveTask& Task : ActiveTasks) if (!Task.bDone) { CurrentPhase = GetPhase(Task); break; }
-	if (AppliedDay == 3)
-	{
-		if (const FActiveTask* Goal = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
-			{ return Task.Row.TaskType == ETutorialTaskType::EarnMoney; }))
-		{
-			FTutorialChecklistEntry& Entry = Entries.AddDefaulted_GetRef();
-			Entry.Text = FormatObjectiveProgress(*Goal);
-			Entry.bCompleted = Goal->bDone;
-			if (NeedsOpeningGuidance())
-			{
-				int32 MissingItem = INDEX_NONE;
-				FText Reason;
-				GetDayThreeOpeningStatus(Reason, MissingItem, &Entries);
-			}
-		}
-		return Entries;
-	}
 	if (AppliedDay == 2)
 	{
 		const FText Stages[] = {
@@ -444,6 +347,11 @@ TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetVisibleChecklistEntries
 		{
 			FTutorialChecklistEntry& Stage = Entries.AddDefaulted_GetRef();
 			Stage.Text = Stages[PhaseIndex];
+			if (PhaseIndex == 2)
+				if (const FActiveTask* Revenue = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
+					{ return Task.Row.TaskType == ETutorialTaskType::EarnMoney; }))
+					Stage.Text = FText::Format(NSLOCTEXT("Tutorial", "ServiceWithSales", "开门营业 · 营业额 {0}/{1}"),
+						FText::AsNumber(Revenue->Progress), FText::AsNumber(Revenue->Row.TargetCount));
 			Stage.bCompleted = !ActiveTasks.ContainsByPredicate([this, PhaseIndex](const FActiveTask& Task)
 			{
 				return !Task.bDone && GetPhase(Task) == PhaseIndex;

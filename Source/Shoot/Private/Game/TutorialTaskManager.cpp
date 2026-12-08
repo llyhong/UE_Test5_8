@@ -9,6 +9,7 @@
 #include "Game/OrderSystem.h"
 #include "Game/BusinessSimulation.h"
 #include "Game/BusinessTime.h"
+#include "Game/EconomySystem.h"
 #include "Dining/DiningHygieneManager.h"
 #include "Dining/DiningMessActor.h"
 #include "Item/ItemActor.h"
@@ -89,7 +90,7 @@ void ATutorialTaskManager::BeginPlay()
 {
 	Super::BeginPlay();
 	// Merge old map/Blueprint overrides that still serialize only day one.
-	for (int32 Day : {1, 2, 3, 4}) NoMessesDays.AddUnique(Day);
+	for (int32 Day : {1, 2, 3}) NoMessesDays.AddUnique(Day);
 
 	if (!TaskTable)
 	{
@@ -165,6 +166,11 @@ void ATutorialTaskManager::DebugStartFromDay3()
 
 	if (GI)
 	{
+		// Give the skipped tutorial start a fixed test budget without counting it as sales.
+		if (GI->economySystem)
+		{
+			GI->economySystem->AddMoney(600 - GI->economySystem->GetMoney(), EMoneySource::Debug);
+		}
 		// Skipping day two also grants its research reward.
 		if (!GI->IsRecipeUnlocked(1003)) GI->UnlockRecipes({1003});
 		if (GI->businessSimulation) GI->businessSimulation->Save();
@@ -365,7 +371,6 @@ bool ATutorialTaskManager::NeedsOpeningGuidance() const
 	if (!bEnable || ActiveTasks.IsEmpty() || !TS || TS->IsBusinessOpen() || TS->IsEndOfDayReached())
 		return false;
 	if (AppliedDay == 1) return IsFirstServiceTutorialActive();
-	if (AppliedDay == 3) return true;
 	if (AppliedDay == 2)
 	{
 		for (const FActiveTask& Task : ActiveTasks)
@@ -431,7 +436,7 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 		if (Row && Row->Day == Day)
 		{
 			if (Row->TaskType == ETutorialTaskType::CleanTrash
-				&& (Day < 5 || NoMessesDays.Contains(Day) || !FindHygieneManager()))
+				&& (Day < ADiningHygieneManager::FirstHygieneDay || NoMessesDays.Contains(Day) || !FindHygieneManager()))
 			{
 				continue;
 			}
@@ -758,6 +763,21 @@ void ATutorialTaskManager::UpdateProgress()
 
 	const FActiveTask* FirstServe = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
 		{ return Task.Row.TaskType == ETutorialTaskType::ServeGuests; });
+	// Sales accumulate from the first paid table, even while a cooking lesson is the active step.
+	if (FActiveTask* Revenue = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
+		{ return Task.Row.TaskType == ETutorialTaskType::EarnMoney && !Task.bDone; }))
+	{
+		const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
+		int32 Sales = GI && GI->businessSimulation ? GI->businessSimulation->TodaySales
+			: LevelBP ? LevelBP->MoneyEarnedThisLevel - MoneyBaseline : 0;
+		if (GI && GI->seasonSystem && GetTimeSystem() && GetTimeSystem()->IsEndOfDayReached()
+			&& !GI->seasonSystem->DailyFinancialHistory.IsEmpty())
+		{
+			const auto& Last = GI->seasonSystem->DailyFinancialHistory.Last();
+			if (Last.Day == AppliedDay) Sales = Last.Sales;
+		}
+		Revenue->Progress = FMath::Clamp(Sales, 0, Revenue->Row.TargetCount);
+	}
 	for (FActiveTask& Task : ActiveTasks)
 	{
 		if (Task.bDone)
@@ -798,12 +818,6 @@ void ATutorialTaskManager::UpdateProgress()
 			}
 			break;
 		case ETutorialTaskType::EarnMoney:
-			if (LevelBP)
-			{
-				const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
-				Task.Progress = (AppliedDay == 3 || AppliedDay == 4) && GI && GI->businessSimulation
-					? GI->businessSimulation->TodaySales : FMath::Max(0, LevelBP->MoneyEarnedThisLevel - MoneyBaseline);
-			}
 			break;
 		case ETutorialTaskType::PickupItem:
 			for (TActorIterator<AShootCharacter> It(GetWorld()); It; ++It)
@@ -1137,34 +1151,14 @@ void ATutorialTaskManager::UpdateFocusTarget()
 	if (NeedsOpeningGuidance())
 	{
 		FText Reason;
-		const UTimeSystem* Time = GetTimeSystem();
-		const bool bDayThreeOpening = Time && Time->IsFirstRegularKitchenService();
-		if (bDayThreeOpening)
-		{
-			int32 MissingItem = INDEX_NONE;
-			if (!GetDayThreeOpeningStatus(Reason, MissingItem))
-			{
-				FocusHint = Reason;
-				if (MissingItem != INDEX_NONE)
-				{
-					ResolveIngredientRoute(MissingItem, true, 1);
-				}
-				else if (AActor* Stove = UGameplayStatics::GetActorOfClass(this, AResearchStove::StaticClass()))
-				{
-					FocusLocation = Stove->GetActorLocation();
-					bHasFocusTarget = true;
-				}
-				return;
-			}
-		}
-		else if (!CanOpenForTutorial(Reason))
+		if (!CanOpenForTutorial(Reason))
 		{
 			FocusHint = Reason;
 			for (int32 ID : {0, 2})
 				if (CountAvailableSupply(ID) < GetSupplyRequirement(ID)) { ResolveIngredientRoute(ID, true); break; }
 			return;
 		}
-		FocusHint = bDayThreeOpening ? Reason : AppliedDay == 1
+		FocusHint = AppliedDay == 1
 			? NSLOCTEXT("Tutorial", "FirstDayTimedOpeningHint", "到入口大门按 E 开始营业。先练习接待 3 位客人，之后继续营业到打烊。")
 			: NSLOCTEXT("Tutorial", "SecondDayOpeningHint", "备料完成！跟随箭头走到入口大门，靠近后按 E 开始营业，再接待今天的客人。");
 		const FVector Ref = GetLocalPlayerReferenceLocation(GetWorld());
@@ -1310,7 +1304,7 @@ void ATutorialTaskManager::UpdateFocusTarget()
 TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetChecklistEntries() const
 {
 	TArray<FTutorialChecklistEntry> Entries;
-	if (NeedsOpeningGuidance() && AppliedDay != 3)
+	if (NeedsOpeningGuidance())
 	{
 		if (AppliedDay == 2)
 			for (const FActiveTask& Task : ActiveTasks)
@@ -1349,9 +1343,6 @@ TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetChecklistEntries() cons
 
 FText ATutorialTaskManager::GetDayTitle() const
 {
-	if (AppliedDay == 3) return NeedsOpeningGuidance()
-		? NSLOCTEXT("Tutorial", "Day3OpeningCard", "第 3 天 · 开班准备")
-		: NSLOCTEXT("Tutorial", "Day3FirstRegularService", "第 3 天 · 正式营业");
 	if (NeedsOpeningGuidance()) return FText::Format(
 		NSLOCTEXT("Tutorial", "PreparingToOpenTitle", "第 {0} 天 · 准备开门"), FText::AsNumber(AppliedDay));
 	return FText::FromString(FString::Printf(TEXT("第 %d 天任务"), FMath::Max(1, AppliedDay)));

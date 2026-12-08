@@ -635,7 +635,7 @@ void ABaseLevelBP::RefreshKitchenPlateFlow(const UTimeSystem& TimeSystem)
 	{
 		PlateSystem->SetInfinite(!bUseLimitedSupply);
 	}
-	if (Washer && TimeSystem.GetBusinessDayNumber() >= 5 && Washer->UnlockCollectionTray())
+	if (Washer && TimeSystem.GetBusinessDayNumber() >= 4 && Washer->UnlockCollectionTray())
 	{
 		if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
 		{

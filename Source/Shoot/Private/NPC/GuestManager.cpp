@@ -326,7 +326,7 @@ void AGuestManager::TickSpawn()
 		else
 		{
 			const UTimeSystem* Clock = BoundTimeSystem.Get();
-			const float EarlyInterval = Clock && Clock->IsFirstRegularKitchenService() ? EarlyArrivalInterval * 0.75f : EarlyArrivalInterval;
+			const float EarlyInterval = Clock && Clock->IsFirstKitchenRevenueDay() ? EarlyArrivalInterval * 0.75f : EarlyArrivalInterval;
 			ScheduleNextSpawn(EarlyInterval / PressureScale);
 		}
 		return;
@@ -470,7 +470,7 @@ float AGuestManager::GetEffectiveSpawnInterval() const
 	// 只放宽不收紧：配置里把 PrepWindowSpawnInterval 调小也不会让来客变快
 	const EKitchenShift Shift = GetGuestPacingShift(*this);
 	const UTimeSystem* Clock = BoundTimeSystem.Get();
-	const bool bFirstRegularService = Clock && Clock->IsFirstRegularKitchenService();
+	const bool bFirstRegularService = Clock && Clock->IsFirstKitchenRevenueDay();
 	const float Regular = Shift == EKitchenShift::PlateTurnover || bFirstRegularService ? SpawnInterval * 0.75f : SpawnInterval;
 	return bInPrepWindow && Shift != EKitchenShift::PlateTurnover ? FMath::Max(Regular, PrepWindowSpawnInterval) : Regular;
 }
@@ -1326,7 +1326,7 @@ void AGuestManager::TickArrivalSchedule(UTimeSystem* TS)
 	if (NowHour + 0.001f < Next.Hour)
 	{
 		const float DayHours = FMath::Max(TS->DayEndHour - TS->DayStartHour, 0.01f);
-		const float DayScale = TS->IsFirstRegularKitchenService() ? 1.75f : 1.f;
+		const float DayScale = TS->IsFirstKitchenRevenueDay() ? 1.75f : 1.f;
 		const float SecondsPerHour = FMath::Max(TS->RealSecondsPerDay, 0.1f) * DayScale / DayHours;
 		const float Delay = FMath::Clamp((Next.Hour - NowHour) * SecondsPerHour, 0.1f, 1.0f);
 		ScheduleNextSpawn(Delay);

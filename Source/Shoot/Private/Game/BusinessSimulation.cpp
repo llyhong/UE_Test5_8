@@ -4,6 +4,8 @@
 #include "Game/BaseGameInstance.h"
 #include "Game/BaseLevelBP.h"
 #include "Game/SeasonSystem.h"
+#include "Game/TutorialTaskManager.h"
+#include "EngineUtils.h"
 #include "MySaveGame.h"
 #include "Engine/Engine.h"
 
@@ -114,9 +116,18 @@ FBusinessReport UBusinessSimulation::MakeReport(int32 Y, int32 M, int32 D) const
 	R.Day = D;
 	R.Income = TodayIncome;
 	R.Sales = TodaySales;
-	if (TimeSystem && TimeSystem->IsFirstRegularKitchenService())
+	if (TimeSystem && GetWorld())
 	{
-		R.SalesTarget = UTimeSystem::FirstRegularKitchenSalesTarget;
+		for (TActorIterator<ATutorialTaskManager> It(GetWorld()); It; ++It)
+		{
+			if (!It->bEnable || !It->TaskTable) continue;
+			It->TaskTable->ForeachRow<FTutorialTaskRow>(TEXT("DailySalesTarget"), [&](FName, const FTutorialTaskRow& Task)
+			{
+				if (Task.Day == TimeSystem->GetBusinessDayNumber() && Task.TaskType == ETutorialTaskType::EarnMoney)
+					R.SalesTarget = Task.TargetCount;
+			});
+			break;
+		}
 	}
 	R.Expense = TodayExpense;
 	R.Net = TodayIncome - TodayExpense;

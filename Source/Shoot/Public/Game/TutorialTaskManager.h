@@ -71,7 +71,7 @@ public:
 
 	/** 前三天不出现垃圾/积水，第四天开始清理教学；可追加其他无垃圾日。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial")
-	TArray<int32> NoMessesDays = { 1, 2, 3, 4 };
+	TArray<int32> NoMessesDays = { 1, 2, 3 };
 
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Tutorial")
 	TArray<FTutorialChecklistEntry> GetChecklistEntries() const;
@@ -164,8 +164,6 @@ private:
 	static constexpr int32 FirstDayEggItemID = 2;
 	static const FName CollectedFirstDayEggTag;
 	void ReplenishFirstDayEggs() const;
-	bool GetDayThreeOpeningStatus(FText& OutReason, int32& OutMissingItem,
-		TArray<FTutorialChecklistEntry>* Card = nullptr) const;
 	bool ResolveIngredientRoute(int32 ItemID, bool bMustStore, int32 RemainingToStore = 0);
 	FText FormatObjectiveProgress(const FActiveTask& Task) const;
 	AActor* FindIngredientSource(int32 ItemID, bool bHarvestOnly) const;

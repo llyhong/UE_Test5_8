@@ -533,6 +533,15 @@ void USeasonSystem::Load()
 		if (const FSeasonConfigRow* Row = ConfigTable->FindRow<FSeasonConfigRow>(ConfigRowName, TEXT("LoadSeason")))
 			Config = *Row;
 	SeasonDay = FMath::Clamp(Data->SeasonDay, 1, FMath::Max(1, Config.SeasonDays));
+	// An unfinished short-campaign save can still be on the former festival day.
+	// Keep the kitchen clock on the same festival as the season and its task card.
+	if (!Data->bSeasonEnded && ConfigRowName == TEXT("ShortCampaign") && Data->SeasonDay > SeasonDay
+		&& Business && Business->TimeSystem && Business->TimeSystem->GetBusinessDayNumber() == Data->SeasonDay
+		&& SeasonDay <= Business->TimeSystem->DaysPerMonth)
+	{
+		Business->TimeSystem->Year = Business->TimeSystem->Month = 1;
+		Business->TimeSystem->Day = SeasonDay;
+	}
 	Act = FMath::Clamp(Data->SeasonAct, 1, 3);
 	SeasonMoneyEarned = Data->SeasonMoneyEarned;
 	LastGrade = static_cast<ESeasonGrade>(FMath::Clamp(Data->SeasonLastGrade, 0, 4));

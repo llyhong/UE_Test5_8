@@ -23,7 +23,7 @@
 #include "Item/ItemActor.h"
 #include "Kismet/GameplayStatics.h"
 #include "Interaction/InteractionConfig.h"
-#include "UI/ResearchProgressWidget.h"
+#include "UI/CookingProgressWidget.h"
 #include "UI/PanEdgeHintWidget.h"
 #include "DrawDebugHelpers.h"
 #include "Sound/SoundBase.h"
@@ -55,13 +55,9 @@ ACookingMachine::ACookingMachine()
 	TipsWidget->SetupAttachment(GetRootComponent());
 	TipsWidget->SetVisibility(false);
 
-	// 烹饪进度卡片：世界空间、朝相机；纯 C++ 控件，不依赖蓝图资产
 	ProgressWidgetComp = CreateDefaultSubobject<UWidgetComponent>(TEXT("ProgressWidget"));
 	ProgressWidgetComp->SetupAttachment(GetRootComponent());
-	ProgressWidgetComp->SetWidgetSpace(EWidgetSpace::World);
-	ProgressWidgetComp->SetDrawSize(FVector2D(220.f, 48.f));
-	ProgressWidgetComp->SetRelativeLocation(FVector(0.f, 0.f, 200.f));
-	ProgressWidgetComp->SetTwoSided(true);
+	ProgressWidgetComp->SetDrawSize(FVector2D(48.f, 48.f));
 	ProgressWidgetComp->SetVisibility(false);
 
 	// —— 生成位置标记 ——
@@ -80,8 +76,10 @@ void ACookingMachine::OnConstruction(const FTransform& Transform)
 
 void ACookingMachine::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (EdgeHint) EdgeHint->RemoveFromParent();
-	EdgeHint = nullptr;
+	for (UCookingProgressWidget* Widget : ProgressWidgets) Widget->RemoveFromParent();
+	ProgressWidgets.Reset();
+	for (UPanEdgeHintWidget* Widget : EdgeHints) Widget->RemoveFromParent();
+	EdgeHints.Reset();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -113,18 +111,11 @@ void ACookingMachine::BeginPlay()
 	BoxCollision->OnComponentBeginOverlap.AddDynamic(this, &ACookingMachine::OnBoxOverlap);
 	BoxCollision->OnComponentEndOverlap.AddDynamic(this, &ACookingMachine::OnBoxEndOverlap);
 
-	// 运行时创建进度卡片控件：编辑器里不需要预先配 WBP
+	// 蓝图可能保留旧卡片组件设置；计时现在由各玩家自己的屏幕控件投影。
 	if (ProgressWidgetComp)
 	{
-		ProgressWidget = CreateWidget<UResearchProgressWidget>(GetWorld(), UResearchProgressWidget::StaticClass());
-		if (ProgressWidget)
-		{
-			ProgressWidgetComp->SetWidget(ProgressWidget);
-		}
-		else
-		{
-			ProgressWidgetComp->SetVisibility(false);
-		}
+		ProgressWidgetComp->SetVisibility(false);
+		ProgressWidgetComp->SetWidget(nullptr);
 	}
 }
 
@@ -149,46 +140,63 @@ void ACookingMachine::ResetFoodData()
 	bAttentionPerformed = false;
 	AttentionPlayer.Reset();
 	bAttentionCuePlayed = false;
-	// 状态复位后卡片立即隐藏，不等下一帧 Tick
-	if (ProgressWidgetComp)
-	{
-		ProgressWidgetComp->SetVisibility(false);
-	}
+	for (UCookingProgressWidget* Widget : ProgressWidgets) Widget->RemoveFromParent();
+	ProgressWidgets.Reset();
+	for (UPanEdgeHintWidget* Widget : EdgeHints) Widget->RemoveFromParent();
+	EdgeHints.Reset();
+	if (ProgressWidgetComp) ProgressWidgetComp->SetVisibility(false);
 }
 
 void ACookingMachine::UpdateProgressWidget()
 {
-	if (!ProgressWidgetComp)
+	if (ProgressWidgetComp)
 	{
-		return;
+		ProgressWidgetComp->SetWorldLocation(GetTossMouth() + FVector(0, 0, CookingTimerHeight));
 	}
-
-	const float RequiredTime = GetRequiredCookTime();
-	// 熟了之后（IsFinish，可能还在保温/超时）由取餐提示接管，进度卡片不再显示
-	const bool bShow = IsCooking && !IsFinish && !OnFire && RequiredTime > KINDA_SMALL_NUMBER;
-	ProgressWidgetComp->SetVisibility(bShow);
-	if (!bShow || !ProgressWidget)
+	const bool bShow = !IsHidden() && IsCooking && !IsFinish && !OnFire && GetRequiredCookTime() > KINDA_SMALL_NUMBER;
+	const bool bAlert = bShow && IsAttentionAvailable();
+	const UGameInstance* Instance = GetGameInstance();
+	auto RemoveInactive = [Instance](auto& Widgets, bool bVisible)
 	{
-		return;
-	}
+		Widgets.RemoveAll([Instance, bVisible](const auto& Widget)
+		{
+			const APlayerController* PC = Widget ? Widget->GetOwningPlayer() : nullptr;
+			if (!bVisible || !IsValid(PC) || !Instance || !Instance->GetLocalPlayers().Contains(PC->GetLocalPlayer()))
+			{
+				if (Widget) Widget->RemoveFromParent();
+				return true;
+			}
+			return false;
+		});
+	};
+	RemoveInactive(ProgressWidgets, bShow);
+	RemoveInactive(EdgeHints, bAlert);
+	if (!bShow) return;
 
-	const float ElapsedTime = CurCookingTime + OverCookTime;
-	const bool bAttentionAvailable = IsAttentionAvailable();
-	const FString Verb = bAttentionAvailable ? TEXT("翻面时机！空手按 E · 可获佳品")
-		: bAttentionPerformed ? TEXT("✓ 已翻面") : TEXT("烹饪中");
-	ProgressWidget->SetProgress(FMath::Max(0.f, RequiredTime - ElapsedTime), RequiredTime, Verb, bAttentionPerformed);
-	ProgressWidget->SetAttentionAlert(bAttentionAvailable);
-	ProgressWidget->SetIngredientCounts(FoodMaterial);
-	// 带食材图标行时卡片会变高，世界空间控件不会自动跟着长
-	ProgressWidgetComp->SetDrawSize(ProgressWidget->GetCardDrawSize());
-
-	// 游戏相机接近俯视，世界空间控件保持竖直时几乎只剩一条黑边；
-	// 每帧转向相机才能看清进度与食材图标
-	const APlayerController* PC = GetWorld() ? GetWorld()->GetFirstPlayerController() : nullptr;
-	if (PC && PC->PlayerCameraManager)
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
-		const FVector ToCamera = PC->PlayerCameraManager->GetCameraLocation() - ProgressWidgetComp->GetComponentLocation();
-		ProgressWidgetComp->SetWorldRotation(ToCamera.Rotation());
+		APlayerController* PC = It->Get();
+		if (!PC || !PC->IsLocalController() || !PC->GetLocalPlayer()) continue;
+		if (!ProgressWidgets.ContainsByPredicate([PC](const auto& Widget) { return Widget->GetOwningPlayer() == PC; }))
+		{
+			if (UCookingProgressWidget* Widget = CreateWidget<UCookingProgressWidget>(PC))
+			{
+				Widget->Machine = this;
+				Widget->AddToPlayerScreen(static_cast<int32>(EWidgetZOrder::Order) + 1);
+				ProgressWidgets.Add(Widget);
+			}
+		}
+		if (bAlert && !EdgeHints.ContainsByPredicate([PC](const auto& Widget) { return Widget->GetOwningPlayer() == PC; }))
+		{
+			if (UPanEdgeHintWidget* Widget = CreateWidget<UPanEdgeHintWidget>(PC))
+			{
+				Widget->Machine = this;
+				Widget->SetVisibility(ESlateVisibility::HitTestInvisible);
+				Widget->ForceVolatile(true);
+				Widget->AddToPlayerScreen(static_cast<int32>(EWidgetZOrder::Order) + 1);
+				EdgeHints.Add(Widget);
+			}
+		}
 	}
 }
 
@@ -838,25 +846,6 @@ void ACookingMachine::Tick(float DeltaTime)
 		}
 	}
 	const bool bAttentionAvailableNow = IsAttentionAvailable();
-	if (bAttentionAvailableNow && !IsHidden() && !EdgeHint)
-	{
-		if (APlayerController* PC = GetWorld()->GetFirstPlayerController(); PC && PC->IsLocalController())
-		{
-			EdgeHint = CreateWidget<UPanEdgeHintWidget>(PC);
-			if (EdgeHint)
-			{
-				EdgeHint->Machine = this;
-				EdgeHint->SetVisibility(ESlateVisibility::HitTestInvisible);
-				EdgeHint->ForceVolatile(true);
-				EdgeHint->AddToPlayerScreen(static_cast<int32>(EWidgetZOrder::Order) + 1);
-			}
-		}
-	}
-	else if ((!bAttentionAvailableNow || IsHidden()) && EdgeHint)
-	{
-		EdgeHint->RemoveFromParent();
-		EdgeHint = nullptr;
-	}
 	if (bAttentionAvailableNow && !bAttentionCuePlayed && AttentionCue)
 	{
 		UGameplayStatics::PlaySound2D(this, AttentionCue, 0.8f);

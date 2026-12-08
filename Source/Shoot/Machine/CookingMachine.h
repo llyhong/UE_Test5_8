@@ -13,7 +13,7 @@ class UBoxComponent;
 class AItemActor;
 class USceneComponent;
 class APlateSystem;
-class UResearchProgressWidget;
+class UCookingProgressWidget;
 class USoundBase;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FNoParmaEvent);
@@ -122,6 +122,7 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Shoot|Food")
 	bool IsAttentionAvailable() const;
 	bool GetAttentionTimeLeft(float& Fraction) const;
+	bool HasPerformedAttention() const { return bAttentionPerformed; }
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Food")
 	bool PerformAttention();
 	bool PerformAttentionFor(class APlayerController* Player);
@@ -184,9 +185,11 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Machine")
 	UWidgetComponent* TipsWidget;
 
-	/** 烹饪进度卡片：世界空间，锅上方，仅在烹饪中/完成前可见；纯 C++ 控件（与研究炉同款） */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Machine")
 	UWidgetComponent* ProgressWidgetComp;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Machine", meta = (ClampMin = "0", Units = "cm"))
+	float CookingTimerHeight = 28.f;
 
 	// ========== 烹饪完成后生成成品 ==========
 
@@ -252,7 +255,6 @@ protected:
 
 	void ResetFoodData();
 
-	/** 刷新锅顶进度卡片：烹饪中显示"烹饪中 · 剩余秒数"+ 投入食材图标，其余状态隐藏 */
 	void UpdateProgressWidget();
 	/** 收集本机可做的菜品行：MachineID>0 时按菜品表的 MachineID 过滤（菜品 MachineID=0 视为通用）；
 	 *  MachineID<=0 或菜品表未就绪时退回手填的 MenuIDsArray */
@@ -274,15 +276,15 @@ private:
 	bool bAttentionPerformed = false;
 	bool bAttentionCuePlayed = false;
 	UPROPERTY(Transient)
-	TObjectPtr<class UPanEdgeHintWidget> EdgeHint;
+	TArray<TObjectPtr<class UPanEdgeHintWidget>> EdgeHints;
 
 	UPROPERTY()
 	TObjectPtr<USoundBase> AttentionCue = nullptr;
 	bool UsesAttention() const;
 	ULocalPlayer* LocalPlayer;
 
-	UPROPERTY()
-	TObjectPtr<UResearchProgressWidget> ProgressWidget = nullptr;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UCookingProgressWidget>> ProgressWidgets;
 
 public:	
 	TArray<AItemActor*> FoodActors; //存锅里的食物，煮饭删掉

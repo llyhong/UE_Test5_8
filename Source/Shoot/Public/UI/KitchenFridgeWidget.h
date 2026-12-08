@@ -58,6 +58,9 @@ private:
 	UPROPERTY()
 	TObjectPtr<class UCanvasPanel> Panel;
 	UPROPERTY()
+	TObjectPtr<class UBackgroundBlur> Backdrop;
+	TSharedPtr<struct FFridgeHudMask> HudMask;
+	UPROPERTY()
 	TObjectPtr<class UBorder> DoorCover;
 	UPROPERTY()
 	TObjectPtr<class UTextBlock> Status;
@@ -77,4 +80,6 @@ private:
 	void RevealModels();
 	void BeginReturn();
 	void PrepareCamera(AShootCharacter& Character);
+	void HideGameplayUI();
+	void UpdateGameplayUIMask();
 };

@@ -794,7 +794,7 @@ void UShopGrowthWidget::Refresh()
 	const TCHAR* Descriptions[] = {
 		TEXT("第一桌客人上菜并付钱"),
 		TEXT("研发一道新菜，再把它卖出去"),
-		TEXT("第 3 天起，同日达成两项目标\n营收达标 · 上桌两种菜"),
+		TEXT("第 2 天起，同日达成两项目标\n营收达标 · 上桌两种菜"),
 		TEXT("累计 3 个四星以上营业日")
 	};
 	const TCHAR* Rewards[] = {TEXT("营业木牌"), TEXT("墙面自研菜单"), TEXT("可命名的门头"), TEXT("金边招牌")};

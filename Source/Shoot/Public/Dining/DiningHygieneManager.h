@@ -34,7 +34,7 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
-	static constexpr int32 FirstHygieneDay = 5;
+	static constexpr int32 FirstHygieneDay = 4;
 	static bool IsMessDayAllowed(const UObject* WorldContextObject);
 	bool IsHygieneActive() const;
 

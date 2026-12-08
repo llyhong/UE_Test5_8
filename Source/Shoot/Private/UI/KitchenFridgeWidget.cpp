@@ -2,6 +2,7 @@
 #include "ShootCharacter.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
+#include "Components/BackgroundBlur.h"
 #include "Components/ButtonSlot.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -25,7 +26,7 @@
 #include "Machine/StorageWarehouse.h"
 namespace
 {
-	const FLinearColor Ink = FColor::FromHex(TEXT("213F3AFF"));
+	const FLinearColor FridgeInk = FColor::FromHex(TEXT("213F3AFF"));
 	const FLinearColor Enamel = FColor::FromHex(TEXT("41796FFF"));
 	const FLinearColor Liner = FColor::FromHex(TEXT("E5E7D5FF"));
 	constexpr int32 ShelfColumns = 5;
@@ -50,7 +51,7 @@ namespace
 		auto Font = Text->GetFont();
 		Font.Size = Size;
 		Text->SetFont(Font);
-		Text->SetColorAndOpacity(Ink);
+		Text->SetColorAndOpacity(FridgeInk);
 		Text->SetJustification(ETextJustify::Center);
 		return Text;
 	}
@@ -71,6 +72,7 @@ void UKitchenFridgeWidget::Open(AShootCharacter& Character)
 	PrepareCamera(Character);
 	SetIsFocusable(true);
 	AddToPlayerScreen(80);
+	HideGameplayUI();
 	FInputModeUIOnly Mode;
 	Mode.SetWidgetToFocus(TakeWidget());
 	PC->SetInputMode(Mode);
@@ -82,6 +84,11 @@ TSharedRef<SWidget> UKitchenFridgeWidget::RebuildWidget()
 	auto* Root = WidgetTree->ConstructWidget<UCanvasPanel>();
 	WidgetTree->RootWidget = Root;
 	Place(Root, Surface(*WidgetTree, FLinearColor::Transparent, 0, FMargin(0)), FAnchors(0,0,1,1));
+	Backdrop = WidgetTree->ConstructWidget<UBackgroundBlur>();
+	Backdrop->SetBlurStrength(7.f);
+	Backdrop->SetLowQualityFallbackBrush(FSlateRoundedBoxBrush(FLinearColor(.025f, .04f, .04f, .5f), 0.f));
+	Backdrop->SetVisibility(ESlateVisibility::Collapsed);
+	Place(Root, Backdrop, FAnchors(0,0,1,1));
 	Panel = WidgetTree->ConstructWidget<UCanvasPanel>();
 	Place(Root, Panel, FAnchors(.25f,.15f,.75f,.85f));
 	Panel->SetVisibility(ESlateVisibility::Collapsed);
@@ -119,7 +126,7 @@ TSharedRef<SWidget> UKitchenFridgeWidget::RebuildWidget()
 	DoorCover->SetContent(DoorFace);
 	Place(DoorFace, Surface(*WidgetTree, FColor::FromHex(TEXT("D5C8A3FF")), 8, FMargin(0)),
 		FAnchors(.09f,.4f,.12f,.64f));
-	Place(DoorFace, Surface(*WidgetTree, Ink, 1, FMargin(0)), FAnchors(.01f,.26f,.99f,.265f));
+	Place(DoorFace, Surface(*WidgetTree, FridgeInk, 1, FMargin(0)), FAnchors(.01f,.26f,.99f,.265f));
 	DoorCover->SetVisibility(ESlateVisibility::Collapsed);
 	return Super::RebuildWidget();
 }
@@ -259,7 +266,7 @@ UFridgeIngredientButton* UKitchenFridgeWidget::MakeIngredientCell(const FFridgeI
 		Frame->SetHeightOverride(36);
 		auto* Jar = WidgetTree->ConstructWidget<UCanvasPanel>();
 		Frame->SetContent(Jar);
-		Place(Jar, Surface(*WidgetTree, Ink, 5, FMargin(0)), FAnchors(.12f,.18f,.88f,.98f));
+		Place(Jar, Surface(*WidgetTree, FridgeInk, 5, FMargin(0)), FAnchors(.12f,.18f,.88f,.98f));
 		Place(Jar, Surface(*WidgetTree, FColor::FromHex(TEXT("C5AA77FF")), 4, FMargin(0)), FAnchors(.17f,.23f,.83f,.92f));
 		Place(Jar, Surface(*WidgetTree, Liner, 2, FMargin(0)), FAnchors(.19f,.46f,.81f,.72f));
 		Place(Jar, Surface(*WidgetTree, Enamel, 3, FMargin(0)), FAnchors(.10f,.02f,.90f,.23f));
@@ -283,7 +290,7 @@ UFridgeIngredientButton* UKitchenFridgeWidget::MakeIngredientCell(const FFridgeI
 		Corner->SetHorizontalAlignment(HAlign_Left);
 		Corner->SetVerticalAlignment(VAlign_Bottom);
 	}
-	auto* Badge = Surface(*WidgetTree, Ink, 5, FMargin(4, 0));
+	auto* Badge = Surface(*WidgetTree, FridgeInk, 5, FMargin(4, 0));
 	const FString Quantity = Entry.Quantity < 0 ? TEXT("∞") : FString::FromInt(Entry.Quantity);
 	auto* Count = Label(*WidgetTree, Quantity, 12);
 	Count->SetColorAndOpacity(FLinearColor::White);

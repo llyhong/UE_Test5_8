@@ -94,21 +94,22 @@ bool FShortCampaignTest::RunTest(const FString&)
 	Season->ConfigTable = Table;
 	Season->ConfigRowName = TEXT("ShortCampaign");
 	Season->Init(nullptr, nullptr);
-	TestEqual(TEXT("New campaign lasts six days"), Season->Config.SeasonDays, 6);
+	TestEqual(TEXT("New campaign lasts five days"), Season->Config.SeasonDays, 5);
 	UMySaveGame* Legacy = NewObject<UMySaveGame>();
 	GI->curSaveGameData = Legacy;
 	Season->Load();
 	TestEqual(TEXT("A legacy save retains its long season"), Season->Config.SeasonDays, 48);
 	Season->ResetForNewGame();
-	TestEqual(TEXT("New game after legacy load restores short profile"), Season->Config.SeasonDays, 6);
-	for (int32 Day = 1; Day <= 6; ++Day)
+	TestEqual(TEXT("New game after legacy load restores short profile"), Season->Config.SeasonDays, 5);
+	for (int32 Day = 1; Day <= 5; ++Day)
 	{
+		TestFalse(TEXT("The campaign continues until festival settlement"), Season->bSeasonEnded);
 		for (int32 Order = 0; Order < 8; ++Order) Season->NotifyOrderServed(20.f, false, 45);
 		const int32 Reputation = 100 + Day * 8 * 3;
 		Season->EvaluateDay(340, Day * 340, Reputation, Season->GetStarsForReputation(Reputation));
 	}
 	TestTrue(TEXT("Eight ordinary orders per day can win without wild food"), Season->bSeasonWon);
-	TestTrue(TEXT("The sixth day ends the campaign"), Season->bSeasonEnded);
+	TestTrue(TEXT("The fifth day ends the campaign"), Season->bSeasonEnded);
 	UMySaveGame* ShortSave = NewObject<UMySaveGame>();
 	GI->curSaveGameData = ShortSave;
 	Season->Save();
@@ -467,7 +468,13 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 
 #if WITH_EDITOR
 #include "UI/PlateSupplyWidget.h"
+#include "UI/CookingProgressWidget.h"
+#include "UI/ResearchProgressWidget.h"
+#include "Camera/CameraActor.h"
+#include "Camera/PlayerCameraManager.h"
 #include "UI/KitchenFridgeWidget.h"
+#include "Components/BackgroundBlur.h"
+#include "Widgets/Layout/SSpacer.h"
 #include "Machine/Microwave.h"
 #include "Machine/CookingMachine.h"
 #include "UI/SeatingLabelComponent.h"
@@ -482,6 +489,7 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 #include "Machine/FridgeStock.h"
 #include "Game/MenuShopping.h"
 #include "UI/RecipeBookWidget.h"
+#include "UI/PlayerMenuWidget.h"
 #include "UI/ShopScreenWidget.h"
 #include "InputActionValue.h"
 #include "UI/SeasonDailyCardWidget.h"
@@ -624,7 +632,11 @@ namespace
 		for (int32 Frame = 0; Frame < Frames; ++Frame)
 		{
 			Renderer.DrawWidget(Target, Widget->TakeWidget(), Size, 0.04f);
-			if (USeasonDailyCardWidget* Card = Cast<USeasonDailyCardWidget>(Widget))
+			if (UCookingProgressWidget* Timer = Cast<UCookingProgressWidget>(Widget))
+			{
+				Timer->NativeTick(Timer->GetCachedGeometry(), 0.04f);
+			}
+			else if (USeasonDailyCardWidget* Card = Cast<USeasonDailyCardWidget>(Widget))
 			{
 				Card->NativeTick(Card->GetCachedGeometry(), 0.04f);
 			}
@@ -873,6 +885,22 @@ bool FGrowthRoadmapUiRenderTest::RunTest(const FString&)
 	});
 	TestEqual(TEXT("Only the in-progress chapter shows its progress bar"), VisibleBars, 1);
 	TestEqual(TEXT("Every chapter card shows its unlock reward"), RewardLabels, 4);
+	UShopGrowthWidget::CloseForPlayer(PC);
+	ATutorialTaskManager* Manager = Fixture.World->SpawnActor<ATutorialTaskManager>();
+	Manager->DayExtraNotes.Add(INDEX_NONE, FText::FromString(TEXT("Menu checklist fixture")));
+	UTutorialGuideWidget::EnsureForPlayer(PC, Manager);
+	UTutorialGuideWidget* Guide = FindTestWidget<UTutorialGuideWidget>(Fixture.World, PC);
+	if (!TestNotNull(TEXT("Player has a task list"), Guide)) return false;
+	TestFalse(TEXT("Checklist has a row to show"), Manager->GetChecklistEntries().IsEmpty());
+	for (EPlayerMenuTab Tab : {EPlayerMenuTab::Shop, EPlayerMenuTab::Growth, EPlayerMenuTab::Shop})
+	{
+		UPlayerMenuWidget::ToggleForPlayer(PC, nullptr, static_cast<int32>(Tab));
+		TestTrue(TEXT("Player menu is open"), UPlayerMenuWidget::IsOpenForPlayer(PC));
+		TestEqual(TEXT("Requested tab is active"), UShopGrowthWidget::IsOpenForPlayer(PC), Tab == EPlayerMenuTab::Growth);
+		Guide->NativeTick(Guide->GetCachedGeometry(), 0.04f);
+		TestEqual(TEXT("Active task list stays opaque across menu tabs"), Guide->GetRenderOpacity(), 1.f);
+	}
+	UPlayerMenuWidget::CloseForPlayer(PC);
 	Fixture.Instance->curSaveGameData = nullptr;
 	return true;
 }
@@ -1012,6 +1040,14 @@ bool FKitchenFridgeFlowTest::RunTest(const FString&)
 {
 	FIsolatedUiWorld Fixture(TEXT("Kitchen_New"));
 	auto* PC = Fixture.AddPlayer();
+	auto SharedHint = SNew(SSpacer);
+	Fixture.Client->AddViewportWidgetContent(SharedHint);
+	auto ViewportHUD = SharedHint->GetParentWidget();
+	if (!TestTrue(TEXT("Shared hint attached to viewport"), ViewportHUD.IsValid())) return false;
+	const auto OriginalHUDVisibility = ViewportHUD->GetVisibility();
+	auto Guide = SNew(SSpacer).Visibility(EVisibility::HitTestInvisible);
+	auto LateHint = SNew(SSpacer);
+	Fixture.Client->AddViewportWidgetForPlayer(PC->GetLocalPlayer(), Guide, 60);
 	auto* CookClass = LoadClass<AShootCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Character/BP_RobotCharacter.BP_RobotCharacter_C"));
 	auto* Egg = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/BP_Egg.BP_Egg_C"));
 	if (!TestNotNull(TEXT("Kitchen character"), CookClass) || !TestNotNull(TEXT("Kitchen ingredient"), Egg)) return false;
@@ -1036,6 +1072,9 @@ bool FKitchenFridgeFlowTest::RunTest(const FString&)
 	TestFalse(TEXT("Remember ingredient defaults off"), Fridge->bRememberLastFridgeIngredient);
 	Cook->Pick(Press);
 	if (!TestNotNull(TEXT("First E opens fridge"), Cook->FridgeWidget.Get())) return false;
+	TestFalse(TEXT("Opening hides shared HUD and player guide"),
+		ViewportHUD->GetVisibility().IsVisible() || Guide->GetVisibility().IsVisible());
+	Fixture.Client->AddViewportWidgetForPlayer(PC->GetLocalPlayer(), LateHint, 100);
 	TestFalse(TEXT("Fridge claims held E from range pickup"), Cook->bPickHeld);
 	Cook->PickReleased(Press);
 	TestEqual(TEXT("Opening spends nothing"), Box->RemainingCount, 2);
@@ -1044,6 +1083,10 @@ bool FKitchenFridgeFlowTest::RunTest(const FString&)
 	Cook->FridgeWidget->Select(Egg);
 	TestNull(TEXT("Cannot take food before arrival"), Cook->GetPickingItem());
 	Arrive();
+	UBackgroundBlur* Blur = nullptr;
+	Cook->FridgeWidget->WidgetTree->ForEachWidget([&](UWidget* W) { if (auto* B = Cast<UBackgroundBlur>(W)) Blur = B; });
+	TestTrue(TEXT("Blur sits behind the fridge while the new hint is hidden"),
+		Blur && Blur->GetVisibility() == ESlateVisibility::HitTestInvisible && !LateHint->GetVisibility().IsVisible());
 	TestTrue(TEXT("Cook hidden at fridge"), PC->HiddenActors.Contains(Cook));
 	TestTrue(TEXT("Fridge hidden at selection"), PC->HiddenActors.Contains(Fridge));
 	if (FApp::CanEverRender() && !FParse::Param(FCommandLine::Get(), TEXT("nullrhi")))
@@ -1057,6 +1100,9 @@ bool FKitchenFridgeFlowTest::RunTest(const FString&)
 	TestTrue(TEXT("Ingredient type retained for cooking"), Cook->GetPickingItem()->IsA(Egg));
 	TestTrue(TEXT("Cook still hidden while door closes"), PC->HiddenActors.Contains(Cook));
 	FinishExit();
+	TestTrue(TEXT("Closing restores each HUD host's original visibility"),
+		ViewportHUD->GetVisibility() == OriginalHUDVisibility &&
+		Guide->GetVisibility() == EVisibility::HitTestInvisible && LateHint->GetVisibility().IsVisible());
 	TestNull(TEXT("Selection closes menu"), Cook->FridgeWidget.Get());
 	TestEqual(TEXT("One serving charged"), Box->RemainingCount, 1);
 	auto* Recipes = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/MenuDataTable.MenuDataTable"));
@@ -1360,6 +1406,160 @@ bool FKitchenFridgeFlowTest::RunTest(const FString&)
 	}
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCookingTimerUiRenderTest, "Shoot.UI.CookingTimer",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FCookingTimerUiRenderTest::RunTest(const FString&)
+{
+	if (!GEngine || GEngine->GameViewport || !FSlateApplication::IsInitialized() || !FApp::CanEverRender())
+	{
+		AddError(TEXT("Cooking timer test requires rendering and no running gameplay world."));
+		return false;
+	}
+	for (const FWorldContext& Context : GEngine->GetWorldContexts())
+	{
+		if (Context.WorldType == EWorldType::PIE || Context.WorldType == EWorldType::Game)
+		{
+			AddError(TEXT("Cooking timer test requires no running gameplay world."));
+			return false;
+		}
+	}
+	FIsolatedUiWorld Fixture;
+	Fixture.Instance->foodSystem = NewObject<UFoodSystem>(Fixture.Instance);
+	Fixture.Instance->foodSystem->InitItemInfoTable(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/DT_FoodID.DT_FoodID")));
+	Fixture.Instance->businessSimulation = NewObject<UBusinessSimulation>(Fixture.Instance);
+	Fixture.Instance->businessSimulation->Init(nullptr);
+	auto* Time = Fixture.Instance->businessSimulation->TimeSystem.Get();
+	Time->SetTickableTickType(ETickableTickType::Never);
+	Time->Day = 10;
+
+	APlayerController* PC = Fixture.AddPlayer();
+	APlayerController* SecondPC = Fixture.AddPlayer();
+	if (!TestNotNull(TEXT("Primary local controller"), PC)
+		|| !TestNotNull(TEXT("Second local controller"), SecondPC)) return false;
+	ACameraActor* Camera = Fixture.World->SpawnActor<ACameraActor>();
+	if (!TestNotNull(TEXT("Timer test camera"), Camera)) return false;
+	Camera->SetActorLocationAndRotation(FVector::ZeroVector, FRotator::ZeroRotator);
+	PC->SetViewTarget(Camera);
+	SecondPC->SetViewTarget(Camera);
+	PC->PlayerCameraManager->UpdateCamera(0.04f);
+	SecondPC->PlayerCameraManager->UpdateCamera(0.04f);
+	UClass* CookClass = LoadClass<AShootCharacter>(nullptr,
+		TEXT("/Game/_Demo/Blueprints/Character/BP_RobotCharacter.BP_RobotCharacter_C"));
+	if (!TestNotNull(TEXT("Concrete kitchen character class"), CookClass)) return false;
+	FActorSpawnParameters CharacterParams;
+	CharacterParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AShootCharacter* Cook = Fixture.World->SpawnActor<AShootCharacter>(CookClass,
+		FVector(400, -200, 0), FRotator::ZeroRotator, CharacterParams);
+	AShootCharacter* SecondCook = Fixture.World->SpawnActor<AShootCharacter>(CookClass,
+		FVector(400, 200, 0), FRotator::ZeroRotator, CharacterParams);
+	if (!TestNotNull(TEXT("Primary kitchen character"), Cook)
+		|| !TestNotNull(TEXT("Second kitchen character"), SecondCook)) return false;
+	PC->Possess(Cook);
+	SecondPC->Possess(SecondCook);
+	PC->SetViewTarget(Camera);
+	SecondPC->SetViewTarget(Camera);
+	PC->PlayerCameraManager->UpdateCamera(0.04f);
+	SecondPC->PlayerCameraManager->UpdateCamera(0.04f);
+
+	ACookingMachine* Pan = Fixture.World->SpawnActor<ACookingMachine>();
+	if (!TestNotNull(TEXT("Timer test cooking machine"), Pan)) return false;
+	Pan->DispatchBeginPlay();
+	Pan->SetActorLocation(FVector(600, 0, 0));
+	Pan->TargetMenuData.CookingTime = 20.f;
+	Pan->TargetMenuData.bRequiresAttention = false;
+	Pan->IsCooking = Pan->IsFull = true;
+	Pan->CurCookingTime = 12.2f;
+	Pan->FoodMaterial = {{0, 1}, {2, 2}};
+	TestNotNull(TEXT("Tomato ingredient icon is available"), Fixture.Instance->foodSystem->GetItemIcon(0));
+	TestNotNull(TEXT("Egg ingredient icon is available"), Fixture.Instance->foodSystem->GetItemIcon(2));
+	Pan->TickActor(0.f, LEVELTICK_All, Pan->PrimaryActorTick);
+	auto* Timer = FindTestWidget<UCookingProgressWidget>(Fixture.World, PC);
+	auto* SecondTimer = FindTestWidget<UCookingProgressWidget>(Fixture.World, SecondPC);
+	if (!TestNotNull(TEXT("Cooking creates a primary-player timer"), Timer)
+		|| !TestNotNull(TEXT("Cooking creates a separate second-player timer"), SecondTimer)) return false;
+	TestTrue(TEXT("Timers belong to different local players"), Timer != SecondTimer && Timer->GetOwningPlayer() != SecondTimer->GetOwningPlayer());
+	TestEqual(TEXT("Fractional remaining seconds round up"), Timer->GetRemainingSeconds(), 8);
+	TestTrue(TEXT("Ring shows elapsed proportion"), FMath::IsNearlyEqual(Timer->GetProgressFraction(), 0.61f));
+	TestFalse(TEXT("No ingredient row while away from the machine"), Timer->IsShowingIngredients());
+	TestTrue(TEXT("Compact cooking timer renders"), SaveTestWidget(Timer, FVector2D(1920, 1080), TEXT("CookingTimer_Normal.png")));
+
+	Cook->SetCookMachineItem(Pan);
+	TestTrue(TEXT("Selected machine exposes ingredient icons"), Timer->IsShowingIngredients());
+	TestFalse(TEXT("Other player's ingredient row remains hidden"), SecondTimer->IsShowingIngredients());
+	TestTrue(TEXT("Selected ingredients render"), SaveTestWidget(Timer, FVector2D(1920, 1080), TEXT("CookingTimer_Ingredients.png")));
+	for (int32 ID = 1003; ID <= 1006; ++ID) Pan->FoodMaterial.Add(ID, 1);
+	TestTrue(TEXT("More than four ingredient types render compactly"), SaveTestWidget(Timer, FVector2D(1366, 768), TEXT("CookingTimer_ManyIngredients.png")));
+
+	Pan->TargetMenuData.bRequiresAttention = true;
+	Pan->TargetMenuData.AttentionUnlockDay = 1;
+	Pan->TargetMenuData.AttentionProgress = 0.5f;
+	Pan->TargetMenuData.AttentionWindowSeconds = 4.f;
+	TestTrue(TEXT("Timer reaches the real attention window"), Pan->IsAttentionAvailable());
+	TestTrue(TEXT("Short flip prompt renders"), SaveTestWidget(Timer, FVector2D(1920, 1080), TEXT("CookingTimer_Flip.png")));
+	TestTrue(TEXT("Real flip action succeeds"), Pan->PerformAttentionFor(PC));
+	TestTrue(TEXT("Flip is marked without treating the food as done"), Pan->HasPerformedAttention() && !Pan->IsFinish);
+	TestTrue(TEXT("Confirmed flip returns to small countdown"), SaveTestWidget(Timer, FVector2D(1920, 1080), TEXT("CookingTimer_Confirmed.png")));
+
+	Pan->CurCookingTime = 19.9f;
+	TestEqual(TEXT("Sub-second cooking does not claim zero prematurely"), Timer->GetRemainingSeconds(), 1);
+	Pan->OverCookTime = 2.f;
+	TestEqual(TEXT("Overtime does not show negative seconds"), Timer->GetRemainingSeconds(), 0);
+	TestEqual(TEXT("Overtime ring clamps to full"), Timer->GetProgressFraction(), 1.f);
+	Pan->TargetMenuData.CookingTime = 0.f;
+	TestFalse(TEXT("Zero-duration timer is hidden"), Timer->ShouldShowTimer());
+	TestEqual(TEXT("Zero-duration ring is safe"), Timer->GetProgressFraction(), 0.f);
+	Pan->TargetMenuData.CookingTime = 20.f;
+	Pan->OnFire = true;
+	TestFalse(TEXT("Fire hides the timer"), Timer->ShouldShowTimer());
+	Pan->OnFire = false;
+	Pan->SetActorHiddenInGame(true);
+	TestFalse(TEXT("Hidden machine hides the timer"), Timer->ShouldShowTimer());
+	Pan->SetActorHiddenInGame(false);
+	Pan->IsFinish = true;
+	TestFalse(TEXT("Finished food leaves the existing pickup prompt in charge"), Timer->ShouldShowTimer());
+	Pan->TickActor(0.f, LEVELTICK_All, Pan->PrimaryActorTick);
+	TestNull(TEXT("Primary timer is removed on completion"), FindTestWidget<UCookingProgressWidget>(Fixture.World, PC));
+	TestNull(TEXT("Second timer is also removed on completion"), FindTestWidget<UCookingProgressWidget>(Fixture.World, SecondPC));
+	Pan->TargetMenuData.FoodID = 10001;
+	TestEqual(TEXT("Picking up returns the completed dish"), Pan->GetMenuFood(), 10001);
+	TestFalse(TEXT("Picking up resets the cooking state"), Pan->IsCooking);
+	Pan->TargetMenuData.CookingTime = 20.f;
+	Pan->TargetMenuData.bRequiresAttention = false;
+	Pan->IsCooking = Pan->IsFull = true;
+	Pan->TickActor(0.f, LEVELTICK_All, Pan->PrimaryActorTick);
+	auto* Restarted = FindTestWidget<UCookingProgressWidget>(Fixture.World, PC);
+	if (!TestNotNull(TEXT("Next batch creates a new timer"), Restarted)) return false;
+	TestEqual(TEXT("Next batch starts at zero progress"), Restarted->GetProgressFraction(), 0.f);
+	TestFalse(TEXT("Next batch clears the flip confirmation"), Pan->HasPerformedAttention());
+	TestTrue(TEXT("Second player timer renders at split-screen size"), SaveTestWidget(
+		FindTestWidget<UCookingProgressWidget>(Fixture.World, SecondPC), FVector2D(960, 540), TEXT("CookingTimer_SecondPlayer.png")));
+	Pan->Destroy();
+	TestNull(TEXT("Destroying the machine removes player timers"), FindTestWidget<UCookingProgressWidget>(Fixture.World, PC));
+
+	auto* Research = CreateWidget<UResearchProgressWidget>(PC);
+	Research->TakeWidget();
+	Research->SetProgress(8.f, 20.f);
+	TestEqual(TEXT("Research stove retains its existing card size"), Research->GetCardDrawSize(), FVector2D(220, 48));
+	TestTrue(TEXT("Research card still renders"), SaveTestWidget(Research, FVector2D(220, 48), TEXT("CookingTimer_ResearchUnchanged.png")));
+	return true;
+}
+
+static FAutoConsoleCommand ValidateCookingTimerUiCommand(
+	TEXT("Shoot.ValidateCookingTimerUI"), TEXT("Render and verify the isolated cooking timers for two local players."),
+	FConsoleCommandDelegate::CreateLambda([]()
+	{
+		FAutomationTestFramework& Framework = FAutomationTestFramework::Get();
+		if (Framework.GetCurrentTest()) return;
+		Framework.StartTestByName(TEXT("FCookingTimerUiRenderTest"), 0, TEXT("Shoot.UI.CookingTimer"));
+		FAutomationTestExecutionInfo Info;
+		const bool bSuccess = Framework.StopTest(Info);
+		for (const FAutomationExecutionEntry& Entry : Info.GetEntries())
+		{
+			UE_LOG(LogTemp, Display, TEXT("[CookingTimerValidation] %s"), *Entry.ToString());
+		}
+		UE_LOG(LogTemp, Display, TEXT("[CookingTimerValidation] Success=%d Errors=%d"), bSuccess, Info.GetErrorTotal());
+	}));
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlateSupplyUiRenderTest, "Shoot.UI.PlateSupply",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

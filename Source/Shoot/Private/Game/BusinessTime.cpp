@@ -115,10 +115,10 @@ void UTimeSystem::AdvanceOneDay(bool bResetDayProgress)
 	}
 }
 
-bool UTimeSystem::IsFirstRegularKitchenService() const
+bool UTimeSystem::IsFirstKitchenRevenueDay() const
 {
 	const UBaseGameInstance* GI = GetTypedOuter<UBaseGameInstance>();
-	return GetBusinessDayNumber() == 3 && GI && GI->GetWorld()
+	return GetBusinessDayNumber() == FirstKitchenRevenueDay && GI && GI->GetWorld()
 		&& UGameplayStatics::GetCurrentLevelName(GI->GetWorld()) == TEXT("Kitchen_New");
 }
 
@@ -163,7 +163,7 @@ void UTimeSystem::Tick(float DeltaTime)
 	if (!bPausedState && !bPreparing && !bGoalDrivenBusiness && bAutoAdvance && RealSecondsPerDay > 0.f)
 	{
 		// Give the first full service enough time for several rounds of plate washing.
-		const double DaySeconds = RealSecondsPerDay * (IsFirstRegularKitchenService() ? 1.75 : 1.0);
+		const double DaySeconds = RealSecondsPerDay * (IsFirstKitchenRevenueDay() ? 1.75 : 1.0);
 		double RemainingSeconds = SafeDeltaTime;
 		// 分日处理大 Delta：每个旧日结束前都必须打烊，不能回绕后仍带着上一日的营业状态。
 		while (RemainingSeconds > 0.0)

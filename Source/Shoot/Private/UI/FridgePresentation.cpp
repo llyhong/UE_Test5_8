@@ -5,10 +5,13 @@
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Components/Border.h"
+#include "Components/BackgroundBlur.h"
 #include "Components/CanvasPanel.h"
 #include "Components/StaticMeshComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 
 namespace
 {
@@ -92,6 +95,14 @@ void UKitchenFridgeWidget::RequestClose()
 {
 	if (Phase == EPhase::Approach) { BeginReturn(); return; }
 	if (Phase != EPhase::Select) return;
+	// 关门声在门开始合上的瞬间播放（CloseFridge 要等镜头退回后才调用，太晚）
+	if (Player.IsValid())
+	{
+		if (USoundBase* CloseCue = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX/S_FridgeClose.S_FridgeClose")))
+		{
+			UGameplayStatics::PlaySound2D(Player.Get(), CloseCue, 0.45f);
+		}
+	}
 	Phase = EPhase::Shutting;
 	Elapsed = 0.f;
 	DoorCover->SetRenderScale(FVector2D(.01, 1));
@@ -104,6 +115,7 @@ void UKitchenFridgeWidget::BeginReturn()
 	Phase = EPhase::Return;
 	Elapsed = 0.f;
 	Panel->SetVisibility(ESlateVisibility::Collapsed);
+	Backdrop->SetVisibility(ESlateVisibility::Collapsed);
 	RevealModels();
 	if (Camera.IsValid()) ReturnStart = Camera->GetActorTransform();
 }
@@ -111,6 +123,7 @@ void UKitchenFridgeWidget::BeginReturn()
 void UKitchenFridgeWidget::AdvancePresentation(float DeltaTime)
 {
 	if (Phase == EPhase::Done || !Player.IsValid()) return;
+	UpdateGameplayUIMask();
 	if (!Camera.IsValid() || !GetOwningPlayer() || Player->GetController() != GetOwningPlayer() ||
 		GetOwningPlayer()->GetViewTarget() != Camera.Get() || !Player->ActiveFridge.IsValid())
 	{
@@ -142,6 +155,7 @@ void UKitchenFridgeWidget::AdvancePresentation(float DeltaTime)
 		if (SwingDoor.IsValid()) SwingDoor->SetVisibility(false);
 		Phase = EPhase::Select;
 		Refresh();
+		Backdrop->SetVisibility(ESlateVisibility::HitTestInvisible);
 		Panel->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 		GetOwningPlayer()->bShowMouseCursor = true;
 	}
@@ -165,6 +179,7 @@ void UKitchenFridgeWidget::RestoreScene()
 {
 	if (Phase == EPhase::Done) return;
 	Phase = EPhase::Done;
+	HudMask.Reset();
 	RevealModels();
 	if (auto* PC = GetOwningPlayer())
 	{

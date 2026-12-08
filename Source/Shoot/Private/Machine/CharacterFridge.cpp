@@ -6,6 +6,8 @@
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
 #include "Components/StaticMeshComponent.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 
 bool AShootCharacter::IsFacingFridgeForStorage() const
 {
@@ -49,7 +51,15 @@ void AShootCharacter::OpenFridge()
 	auto* PC = Cast<APlayerController>(GetController());
 	if (!CanUseFridge() || !PC || FridgeWidget) return;
 	FridgeWidget = CreateWidget<UKitchenFridgeWidget>(PC);
-	if (FridgeWidget) FridgeWidget->Open(*this);
+	if (FridgeWidget)
+	{
+		FridgeWidget->Open(*this);
+		// 开门：短促的开门+门架物品晃动声
+		if (USoundBase* OpenCue = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX/S_FridgeOpen.S_FridgeOpen")))
+		{
+			UGameplayStatics::PlaySound2D(this, OpenCue, 0.6f);
+		}
+	}
 }
 
 void AShootCharacter::CloseFridge()

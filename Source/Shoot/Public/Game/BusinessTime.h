@@ -50,8 +50,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Time", meta = (ClampMin = "1", ClampMax = "31"))
 	int32 DaysPerMonth = 30;
 
-	bool IsFirstRegularKitchenService() const;
-	/** 第三天首次正式营业的基础营业额目标。 */
+	static constexpr int32 FirstKitchenRevenueDay = 2;
+	bool IsFirstKitchenRevenueDay() const;
+	/** 首次营业额任务的目标。 */
 	static constexpr int32 FirstRegularKitchenSalesTarget = 360;
 
 	int32 GetBusinessDayNumber() const { return ((Year - 1) * 12 + Month - 1) * DaysPerMonth + Day; }
