@@ -782,11 +782,6 @@ bool AOrderSystem::IsMenuMachinePresent(int32 FoodID, const TSet<int32>& Availab
 			OutReason = TEXT("需要榨汁机");
 			return false;
 		}
-		if (GI->curSaveGameData && GetCurrentBusinessDay() < GI->curSaveGameData->JuicerMenuDay)
-		{
-			OutReason = TEXT("榨汁机已安装，明天可上架");
-			return false;
-		}
 	}
 	if (MachineID > 0 && !AvailableMachineIDs.Contains(MachineID))
 	{

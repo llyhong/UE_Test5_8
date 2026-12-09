@@ -25,6 +25,8 @@ protected:
 		FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const override;
 
 private:
+	int32 SlotCapacity = INDEX_NONE;
+	int32 LastUnlockCount = INDEX_NONE;
 	TArray<TPair<int32, int32>> IngredientEntries;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UTexture2D>> IngredientTextures;

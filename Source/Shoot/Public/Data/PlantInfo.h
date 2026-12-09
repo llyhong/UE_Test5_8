@@ -133,6 +133,14 @@ public:
 	float PestInterval = 30.f;
 
 	// ========== 果实 ==========
+	/** 按 E 时是否摇树并掉落果实；果实类型和数量复用 FruitClass / FruitCount。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Fruit")
+	bool bShakeToDropFruit = false;
+
+	/** 两次摇树之间的间隔，避免连续按键重复生成果实。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Fruit", meta = (EditCondition = "bShakeToDropFruit", ClampMin = "0.0", Units = "s"))
+	float ShakeCooldown = 1.5f;
+
 	/** 是否在植物上显示果实模型：false 时不会在树上长出可见果实（如番茄/玉米这类整株模型本身就是成熟形态的作物），
 	 *  但成熟后依然可以采摘并获得果实，熟度 / 品质 / 采摘逻辑完全不变。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Fruit")

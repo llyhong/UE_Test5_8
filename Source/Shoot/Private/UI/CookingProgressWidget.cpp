@@ -1,6 +1,7 @@
 #include "UI/CookingProgressWidget.h"
 
 #include "Machine/CookingMachine.h"
+#include "Item/ItemActor.h"
 #include "ShootCharacter.h"
 #include "Game/BaseGameInstance.h"
 #include "Game/FoodSystem.h"
@@ -50,27 +51,40 @@ float UCookingProgressWidget::GetProgressFraction() const
 
 bool UCookingProgressWidget::IsShowingIngredients() const
 {
-	const APlayerController* PC = GetOwningPlayer();
-	const AShootCharacter* Character = PC ? Cast<AShootCharacter>(PC->GetPawn()) : nullptr;
-	return ShouldShowTimer() && Character && Character->GetCookMachineItem() == Machine.Get();
+	const ACookingMachine* Pot = Machine.Get();
+	return ShouldShowTimer() || (Pot && SlotCapacity > 0 && !Pot->IsHidden() && !Pot->IsCooking
+		&& !Pot->IsFinish && !Pot->OnFire && !Pot->Repairing && !Pot->IsWaitingForPlate());
 }
 
 void UCookingProgressWidget::NativeTick(const FGeometry& Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
-	if (!IsShowingIngredients()) return;
+	if (!Machine.IsValid()) return;
 
 	TArray<TPair<int32, int32>> Entries;
 	for (const TPair<int32, int32>& Entry : Machine->FoodMaterial)
 	{
 		if (Entry.Value > 0) Entries.Add(Entry);
 	}
-	Entries.Sort([](const auto& A, const auto& B) { return A.Key < B.Key; });
-	if (Entries == IngredientEntries) return;
+	// Keep filled slots in place when the next ingredient has a lower item ID.
+	auto Rank = [this](int32 ID)
+	{
+		const int32 Index = IngredientEntries.IndexOfByPredicate([ID](const auto& E) { return E.Key == ID; });
+		return Index == INDEX_NONE ? MAX_int32 : Index;
+	};
+	Entries.Sort([&](const auto& A, const auto& B)
+	{
+		const int32 L = Rank(A.Key), R = Rank(B.Key);
+		return L == R ? A.Key < B.Key : L < R;
+	});
+	const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
+	const int32 UnlockCount = GI ? GI->UnlockedRecipeIDs.Num() : 0;
+	if (SlotCapacity != INDEX_NONE && Entries == IngredientEntries && LastUnlockCount == UnlockCount) return;
+	LastUnlockCount = UnlockCount;
+	SlotCapacity = Machine->GetIngredientSlotCapacity();
 	IngredientEntries = MoveTemp(Entries);
 	IngredientTextures.Reset();
-	const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
-	for (int32 Index = 0; Index < FMath::Min(4, IngredientEntries.Num()); ++Index)
+	for (int32 Index = 0; Index < FMath::Min(5, IngredientEntries.Num()); ++Index)
 	{
 		IngredientTextures.Add(GI && GI->foodSystem ? GI->foodSystem->GetItemIcon(IngredientEntries[Index].Key) : nullptr);
 	}
@@ -80,7 +94,7 @@ int32 UCookingProgressWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const
 {
 	Layer = Super::NativePaint(Args, Geometry, Cull, Elements, Layer, Style, bEnabled);
-	if (!ShouldShowTimer()) return Layer;
+	if (!IsShowingIngredients()) return Layer;
 	const ACookingMachine* Pot = Machine.Get();
 	const ULocalPlayer* Player = GetOwningLocalPlayer();
 	FSceneViewProjectionData View;
@@ -106,10 +120,18 @@ int32 UCookingProgressWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 	if (bHasMesh ? !bMeshVisible : FMath::Abs(Clip.X / Clip.W) > 1 || FMath::Abs(Clip.Y / Clip.W) > 1) return Layer;
 	FCollisionQueryParams Query(SCENE_QUERY_STAT(CookingTimerVisibility), false, Pot);
 	if (GetOwningPlayer()->GetPawn()) Query.AddIgnoredActor(GetOwningPlayer()->GetPawn());
+	// Tossed ingredients remain separate actors. Their pickup UI quads can cross
+	// the timer anchor even when the pot itself is clearly visible.
+	for (const AItemActor* Ingredient : Pot->FoodActors) Query.AddIgnoredActor(Ingredient);
 	if (Pot->GetWorld()->GetPhysicsScene() && Pot->GetWorld()->LineTraceTestByChannel(View.ViewOrigin, Anchor, ECC_Visibility, Query)) return Layer;
 	FVector2D Center = Size * FVector2D(0.5 + Clip.X / Clip.W * 0.5, 0.5 - Clip.Y / Clip.W * 0.5) - FVector2D(0, 16);
 	Center.X = FMath::Clamp(Center.X, 24.0, Size.X - 24.0);
 	Center.Y = FMath::Clamp(Center.Y, 24.0, Size.Y - 24.0);
+	const double SlotCenterY = Center.Y;
+	const bool bTimer = ShouldShowTimer();
+	// Anchor slots to the pot in both states. Make room for the timer above
+	// them (or below near the top of the screen), without moving the food.
+	if (bTimer) Center.Y += Center.Y >= 78.0 ? -54.0 : 54.0;
 
 	const bool bAlert = Pot->IsAttentionAvailable();
 	const FLinearColor Ink(0.035f, 0.04f, 0.045f, 0.94f);
@@ -122,7 +144,6 @@ int32 UCookingProgressWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 		return Geometry.ToPaintGeometry(FVector2f(Dimensions), FSlateLayoutTransform(FVector2f(Center + Offset)));
 	};
 	static const FSlateRoundedBoxBrush Disk(FLinearColor::White, 24.f);
-	FSlateDrawElement::MakeBox(Elements, ++Layer, At(FVector2D(-24), FVector2D(48)), &Disk, ESlateDrawEffect::None, Ink * Tint);
 	auto Arc = [&](float Fraction, const FLinearColor& Color)
 	{
 		if (Fraction <= 0) return;
@@ -136,8 +157,6 @@ int32 UCookingProgressWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 		FSlateDrawElement::MakeLines(Elements, ++Layer, At(FVector2D::ZeroVector, FVector2D(48)), Points,
 			ESlateDrawEffect::None, Color * Tint, true, 3.f);
 	};
-	Arc(1.f, FLinearColor(0.23f, 0.24f, 0.25f));
-	Arc(GetProgressFraction(), Accent);
 
 	const auto Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
 	auto Text = [&](const FString& Label, FVector2D Position, int32 FontSize, const FLinearColor& Color, bool bCenter)
@@ -147,6 +166,12 @@ int32 UCookingProgressWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 		if (bCenter) Position -= Bounds * 0.5;
 		FSlateDrawElement::MakeText(Elements, ++Layer, At(Position, Bounds), Label, Font, ESlateDrawEffect::None, Color * Tint);
 	};
+	if (bTimer)
+	{
+		FSlateDrawElement::MakeBox(Elements, ++Layer, At(FVector2D(-24), FVector2D(48)), &Disk, ESlateDrawEffect::None, Ink * Tint);
+		Arc(1.f, FLinearColor(0.23f, 0.24f, 0.25f));
+		Arc(GetProgressFraction(), Accent);
+	}
 	if (bAlert)
 	{
 		const TArray<FVector2D> Spatula{FVector2D(-8, 11), FVector2D(2, 1), FVector2D(-2, -3),
@@ -154,7 +179,8 @@ int32 UCookingProgressWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 		FSlateDrawElement::MakeLines(Elements, ++Layer, At(FVector2D::ZeroVector, FVector2D(48)), Spatula,
 			ESlateDrawEffect::None, Cream * Tint, true, 2.5f);
 		const AShootCharacter* Character = GetOwningPlayer() ? Cast<AShootCharacter>(GetOwningPlayer()->GetPawn()) : nullptr;
-		const FString Hint = IsShowingIngredients() ? (Character->GetPickingItem() ? TEXT("空手翻面") : TEXT("E 翻面")) : TEXT("翻面");
+		const bool bAtMachine = Character && Character->GetCookMachineItem() == Pot;
+		const FString Hint = bAtMachine ? (Character->GetPickingItem() ? TEXT("空手翻面") : TEXT("E 翻面")) : TEXT("翻面");
 		const FVector2D HintSize = Measure->Measure(Hint, FCoreStyle::GetDefaultFontStyle("Regular", 12)) + FVector2D(16, 8);
 		const bool bPutLeft = Center.X + 30 + HintSize.X > Size.X;
 		const FVector2D HintPosition(bPutLeft ? -30 - HintSize.X : 30, -HintSize.Y * 0.5);
@@ -162,7 +188,7 @@ int32 UCookingProgressWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 		FSlateDrawElement::MakeBox(Elements, ++Layer, At(HintPosition, HintSize), &Pill, ESlateDrawEffect::None, Ink * Tint);
 		Text(Hint, HintPosition + HintSize * 0.5, 12, Cream, true);
 	}
-	else
+	else if (bTimer)
 	{
 		const int32 Seconds = GetRemainingSeconds();
 		Text(FString::Printf(TEXT("%ds"), Seconds), FVector2D::ZeroVector, Seconds >= 100 ? 11 : 14, Cream, true);
@@ -174,36 +200,68 @@ int32 UCookingProgressWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 		}
 	}
 
-	if (IsShowingIngredients() && !IngredientEntries.IsEmpty())
+	// One socket per ingredient unit: two eggs occupy two circles. Keep longer
+	// recipes compact by reserving the last visible socket for an overflow count.
+	int32 Filled = 0;
+	for (const auto& Entry : IngredientEntries) Filled += Entry.Value;
+	const int32 Total = FMath::Max(SlotCapacity, Filled);
+	if (Total <= 0) return Layer;
+	constexpr float Diameter = 46.f, Step = 50.f;
+	const int32 Available = FMath::Clamp(FMath::FloorToInt((Size.X - Diameter) / Step) + 1, 1, 5);
+	const int32 Visible = FMath::Min(Total, Available);
+	const double Width = Diameter + (Visible - 1) * Step;
+	const double Left = FMath::Clamp(Center.X - Width * .5, 0.0, Size.X - Width) - Center.X;
+	const double RowTop = SlotCenterY - Center.Y - Diameter * .5;
+	static const FSlateRoundedBoxBrush FilledSlot(FLinearColor(1, .98f, .91f), Diameter / 2);
+	static const FSlateRoundedBoxBrush EmptySlot(FLinearColor(.10f, .075f, .045f, .40f), Diameter / 2,
+		FLinearColor(1, .98f, .91f, .95f), 4.f);
+	static const FSlateRoundedBoxBrush Shadow(FLinearColor(0, 0, 0, .35f), Diameter / 2);
+	int32 EntryIndex = 0, UsedFromEntry = 0;
+	for (int32 Index = 0; Index < Visible; ++Index)
 	{
-		const int32 Count = FMath::Min(4, IngredientEntries.Num());
-		const bool bMore = IngredientEntries.Num() > Count;
-		const float Width = Count * 28.f + (bMore ? 26.f : 0.f);
-		const float Start = FMath::Clamp(Center.X - Width * 0.5, 2.0, FMath::Max(2.0, Size.X - Width - 2.0)) - Center.X;
-		const float RowY = (bAlert && Center.Y >= 60) || Center.Y + 58 > Size.Y ? -58.f : 30.f;
-		static const FSlateRoundedBoxBrush Tile(FLinearColor::White, 5.f);
-		for (int32 Index = 0; Index < Count; ++Index)
+		const FVector2D Pos(Left + Index * Step, RowTop);
+		const FVector2D Mid = Pos + FVector2D(Diameter * .5);
+		const bool bOverflow = Index == Visible - 1 && Total > Visible;
+		const bool bFilled = bTimer && Index < Filled;
+		auto Circle = [&](const FSlateRoundedBoxBrush& Brush, FVector2D Offset)
 		{
-			const FVector2D Position(Start + Index * 28.f, RowY);
-			FSlateDrawElement::MakeBox(Elements, ++Layer, At(Position, FVector2D(26)), &Tile, ESlateDrawEffect::None, Ink * Tint);
-			if (IngredientTextures.IsValidIndex(Index) && IngredientTextures[Index])
+			FSlateDrawElement::MakeBox(Elements, ++Layer, At(Pos + Offset, FVector2D(Diameter)), &Brush,
+				ESlateDrawEffect::None, Brush.TintColor.GetSpecifiedColor() * Tint);
+		};
+		Circle(Shadow, FVector2D(0, 2));
+		Circle(bFilled && !bOverflow ? FilledSlot : EmptySlot, FVector2D::ZeroVector);
+		if (bOverflow)
+		{
+			Text(FString::Printf(TEXT("+%d"), Total - Index), Mid, 13, Cream, true);
+		}
+		else if (bFilled)
+		{
+			if (IngredientTextures.IsValidIndex(EntryIndex) && IngredientTextures[EntryIndex])
 			{
 				FSlateBrush Icon;
-				Icon.SetResourceObject(IngredientTextures[Index]);
-				Icon.ImageSize = FVector2D(22);
+				Icon.SetResourceObject(IngredientTextures[EntryIndex]);
 				Icon.DrawAs = ESlateBrushDrawType::Image;
-				FSlateDrawElement::MakeBox(Elements, ++Layer, At(Position + FVector2D(2), FVector2D(22)), &Icon,
+				FSlateDrawElement::MakeBox(Elements, ++Layer, At(Pos, FVector2D(Diameter)), &Icon,
 					ESlateDrawEffect::None, Tint);
 			}
-			else Text(TEXT("?"), Position + FVector2D(13), 12, Cream, true);
-			if (IngredientEntries[Index].Value > 1)
+			else
 			{
-				FSlateDrawElement::MakeBox(Elements, ++Layer, At(Position + FVector2D(10, 15), FVector2D(17, 13)), &Tile,
-					ESlateDrawEffect::None, Ink * Tint);
-				Text(FString::Printf(TEXT("%d"), IngredientEntries[Index].Value), Position + FVector2D(18, 21), 9, Cream, true);
+				// A missing icon should still be distinguishable from an empty slot.
+				const auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
+				const int32 ID = IngredientEntries[EntryIndex].Key;
+				const FString Name = GI && GI->foodSystem ? GI->foodSystem->GetItemDisplayName(ID) : FString::FromInt(ID);
+				Text(Name.Left(2), Mid, 12, Ink, true);
 			}
+			if (++UsedFromEntry == IngredientEntries[EntryIndex].Value) { ++EntryIndex; UsedFromEntry = 0; }
 		}
-		if (bMore) Text(FString::Printf(TEXT("+%d"), IngredientEntries.Num() - Count), FVector2D(Start + Count * 28.f + 13, RowY + 13), 10, Cream, true);
+		else
+		{
+			const auto PlusGeometry = At(Mid, FVector2D(Diameter));
+			for (FVector2D Axis : {FVector2D(8, 0), FVector2D(0, 8)})
+				FSlateDrawElement::MakeLines(Elements, ++Layer, PlusGeometry, {-Axis, Axis},
+					ESlateDrawEffect::None, Cream * Tint, true, 4.f);
+		}
 	}
+
 	return Layer;
 }

@@ -2,6 +2,7 @@
 
 
 #include "Machine/CookingMachine.h"
+#include "ShootCharacter.h"
 #include "Game/TutorialTaskManager.h"
 #include "Game/BusinessSimulation.h"
 #include "Game/BusinessTime.h"
@@ -117,6 +118,16 @@ void ACookingMachine::BeginPlay()
 		ProgressWidgetComp->SetVisibility(false);
 		ProgressWidgetComp->SetWidget(nullptr);
 	}
+	// The old Blueprint bars are world-space quads: even when invisible they can
+	// block the visibility traces for ingredient tosses and a neighbouring pot.
+	TInlineComponentArray<UWidgetComponent*> Labels(this);
+	for (UWidgetComponent* Label : Labels)
+	{
+		const bool bOldBar = Label->GetFName() == TEXT("Silder") || Label->GetFName() == TEXT("SilderBlue");
+		if (bOldBar || Label == TipsWidget || Label == ProgressWidgetComp)
+			Label->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		if (bOldBar && IsStewPot()) Label->SetHiddenInGame(true);
+	}
 }
 
 void ACookingMachine::ResetFoodData()
@@ -154,14 +165,22 @@ void ACookingMachine::UpdateProgressWidget()
 		ProgressWidgetComp->SetWorldLocation(GetTossMouth() + FVector(0, 0, CookingTimerHeight));
 	}
 	const bool bShow = !IsHidden() && IsCooking && !IsFinish && !OnFire && GetRequiredCookTime() > KINDA_SMALL_NUMBER;
+	const bool bIdle = !IsHidden() && !IsCooking && !IsFinish && !OnFire && !Repairing
+		&& !bWaitingForPlate && FoodMaterial.IsEmpty() && IsShopUnlocked();
+	auto WantsSlots = [this, bShow, bIdle](const APlayerController* PC)
+	{
+		if (bShow) return true;
+		const auto* Cook = bIdle && PC ? Cast<AShootCharacter>(PC->GetPawn()) : nullptr;
+		return Cook && Cook->GetCookMachineItem() == this;
+	};
 	const bool bAlert = bShow && IsAttentionAvailable();
 	const UGameInstance* Instance = GetGameInstance();
-	auto RemoveInactive = [Instance](auto& Widgets, bool bVisible)
+	auto RemoveInactive = [Instance](auto& Widgets, auto IsVisibleFor)
 	{
-		Widgets.RemoveAll([Instance, bVisible](const auto& Widget)
+		Widgets.RemoveAll([&](const auto& Widget)
 		{
 			const APlayerController* PC = Widget ? Widget->GetOwningPlayer() : nullptr;
-			if (!bVisible || !IsValid(PC) || !Instance || !Instance->GetLocalPlayers().Contains(PC->GetLocalPlayer()))
+			if (!IsValid(PC) || !Instance || !Instance->GetLocalPlayers().Contains(PC->GetLocalPlayer()) || !IsVisibleFor(PC))
 			{
 				if (Widget) Widget->RemoveFromParent();
 				return true;
@@ -169,14 +188,14 @@ void ACookingMachine::UpdateProgressWidget()
 			return false;
 		});
 	};
-	RemoveInactive(ProgressWidgets, bShow);
-	RemoveInactive(EdgeHints, bAlert);
-	if (!bShow) return;
+	RemoveInactive(ProgressWidgets, WantsSlots);
+	RemoveInactive(EdgeHints, [bAlert](const APlayerController*) { return bAlert; });
+	if (!bShow && !bIdle) return;
 
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
 		APlayerController* PC = It->Get();
-		if (!PC || !PC->IsLocalController() || !PC->GetLocalPlayer()) continue;
+		if (!PC || !PC->IsLocalController() || !PC->GetLocalPlayer() || !WantsSlots(PC)) continue;
 		if (!ProgressWidgets.ContainsByPredicate([PC](const auto& Widget) { return Widget->GetOwningPlayer() == PC; }))
 		{
 			if (UCookingProgressWidget* Widget = CreateWidget<UCookingProgressWidget>(PC))
@@ -276,6 +295,21 @@ void ACookingMachine::CollectCandidateMenus(TArray<FMenuData>& OutMenus, bool bL
 		}
 		OutMenus.Add(MoveTemp(Data));
 	}
+}
+
+int32 ACookingMachine::GetIngredientSlotCapacity() const
+{
+	TArray<FMenuData> Recipes;
+	CollectCandidateMenus(Recipes);
+	int32 Capacity = TargetMateiralCount;
+	for (const auto& Recipe : Recipes)
+	{
+		bool bFits = true;
+		for (const auto& Entry : FoodMaterial)
+			if (Recipe.MenuItems.FindRef(Entry.Key) < Entry.Value) { bFits = false; break; }
+		if (bFits) Capacity = FMath::Max(Capacity, Recipe.GetNumOfItems());
+	}
+	return Capacity;
 }
 
 bool ACookingMachine::FindMatchMenu(int32 FoodMaterialID,FMenuData& matchMenuData)
@@ -730,6 +764,7 @@ bool ACookingMachine::AddFoodMateral(int32 FoodMaterialID)
 			IsCooking = true;
 			CurCookingTime = 0;
 			OnStartCookingEvent();//开始烹饪
+			UpdateProgressWidget();
 		}
 		//这里新添加的食材可能会让烹饪时间变为0，直接完成烹饪，用于测试直接上屎菜
 		if (tmpMenu.CookingTime==0.0f)

@@ -470,6 +470,8 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 #include "UI/PlateSupplyWidget.h"
 #include "UI/CookingProgressWidget.h"
 #include "UI/ResearchProgressWidget.h"
+#include "Machine/ResearchStove.h"
+#include "Components/WidgetComponent.h"
 #include "Camera/CameraActor.h"
 #include "Camera/PlayerCameraManager.h"
 #include "UI/KitchenFridgeWidget.h"
@@ -1105,7 +1107,7 @@ bool FKitchenFridgeFlowTest::RunTest(const FString&)
 		Guide->GetVisibility() == EVisibility::HitTestInvisible && LateHint->GetVisibility().IsVisible());
 	TestNull(TEXT("Selection closes menu"), Cook->FridgeWidget.Get());
 	TestEqual(TEXT("One serving charged"), Box->RemainingCount, 1);
-	auto* Recipes = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/MenuDataTable.MenuDataTable"));
+	auto* Recipes = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Menu/DT_Menu.DT_Menu"));
 	if (!TestNotNull(TEXT("Kitchen menu is available"), Recipes)) return false;
 	for (const FName RowName : Recipes->GetRowNames())
 	{
@@ -1116,6 +1118,7 @@ bool FKitchenFridgeFlowTest::RunTest(const FString&)
 	Fixture.Instance->foodSystem->InitMenuData(Recipes);
 	auto* Pan = Fixture.World->SpawnActor<ACookingMachine>(Cook->GetActorLocation() + Cook->GetActorForwardVector() * 160.f, FRotator::ZeroRotator);
 	Pan->MachineID = 1001;
+	Pan->DispatchBeginPlay();
 	TestFalse(TEXT("First-day pan rejects tomato before research"), Pan->CanReceiveToss(0));
 	TestTrue(TEXT("Pan rejection identifies the locked recipe and research stove"),
 		Pan->GetIngredientRejectionHint(0).Contains(TEXT("番茄炒蛋")) && Pan->GetIngredientRejectionHint(0).Contains(TEXT("研究炉")));
@@ -1127,6 +1130,21 @@ bool FKitchenFridgeFlowTest::RunTest(const FString&)
 	TestTrue(TEXT("Egg lands in pan and starts fried egg recipe"), Pan->FoodMaterial.FindRef(2) == 1 && Pan->TargetMenuData.FoodID == 1001 && Pan->IsCooking);
 	FridgeEgg->Destroy();
 	Pan->Destroy();
+	auto* SoupPot = Fixture.World->SpawnActor<ACookingMachine>(Cook->GetActorLocation() + Cook->GetActorForwardVector() * 160.f, FRotator::ZeroRotator);
+	SoupPot->MachineID = 1002;
+	SoupPot->DispatchBeginPlay();
+	auto* TomatoClass = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/BP_Tomato.BP_Tomato_C"));
+	if (!TestNotNull(TEXT("Tossable tomato"), TomatoClass)) return false;
+	auto* Tomato = Fixture.World->SpawnActor<AItemActor>(TomatoClass);
+	Cook->HoldItemInHand(Tomato);
+	Cook->PushFoodStart(Press);
+	Cook->PushFoodComplete(Press);
+	Tomato->Tick(.5f);
+	auto* SoupTimer = FindTestWidget<UCookingProgressWidget>(Fixture.World, PC);
+	if (!TestNotNull(TEXT("Landing tomato shows a stew timer"), SoupTimer)) return false;
+	SoupPot->TickActor(.5f, LEVELTICK_All, SoupPot->PrimaryActorTick);
+	TestTrue(TEXT("Stew timer advances on the first tomato"), SoupTimer->Machine == SoupPot && SoupTimer->GetProgressFraction() > 0.f);
+	SoupPot->Destroy();
 	Cook->Pick(Press);
 	if (!TestNotNull(TEXT("Default repeat E immediately opens selector"), Cook->FridgeWidget.Get())) return false;
 	Cook->PickReleased(Press);
@@ -1184,6 +1202,18 @@ bool FKitchenFridgeFlowTest::RunTest(const FString&)
 	const auto Stock = FridgeStock::Read(*Fridge);
 	if (!TestEqual(TEXT("One tile for both boxes"), Stock.Num(), 1)) return false;
 	TestEqual(TEXT("Mirrored warehouse stock not counted twice"), Stock[0].Quantity, 3);
+	auto* Basil = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/BP_Luolei.BP_Luolei_C"));
+	if (!TestNotNull(TEXT("Harvestable basil"), Basil)) return false;
+	FInventorySlot BasilSlot;
+	BasilSlot.ItemClass = Basil;
+	BasilSlot.ItemInfoRow = Basil->GetDefaultObject<AItemActor>()->ItemInfoRow;
+	BasilSlot.Quantity = 2;
+	TArray<FInventorySlot> Harvest = {BasilSlot};
+	TestEqual(TEXT("Two harvested basil deposited"), Fridge->DepositSlots(Harvest), 2);
+	const auto HarvestStock = FridgeStock::Read(*Fridge);
+	const auto* Herb = HarvestStock.FindByPredicate([Basil](const auto& Entry) { return Entry.ItemClass == Basil; });
+	if (!TestNotNull(TEXT("Basil has a fridge tile without any recipe or dispenser"), Herb)) return false;
+	TestTrue(TEXT("Basil tile has the harvest quantity and ingredient ID"), Herb->Quantity == 2 && Herb->ItemID == 9);
 	// Pre-cook the only available plate before an order exists.
 	auto* Plates = Fixture.World->SpawnActor<APlateSystem>();
 	Plates->SetTotalCount(1, true);
@@ -1196,6 +1226,16 @@ bool FKitchenFridgeFlowTest::RunTest(const FString&)
 	Meal->SetMenuFoodID(CornJuiceID);
 	Meal->SetIngredientQuality(EIngredientQuality::Premium);
 	TestTrue(TEXT("Cooked meal occupies last plate"), Meal->ReserveServingPlate(*Plates));
+	const FVector GatheringSpot(8000, 8000, 100);
+	const FVector CookStart = Cook->GetActorLocation();
+	Cook->SetActorLocation(GatheringSpot);
+	Meal->SetActorLocation(GatheringSpot);
+	auto* LooseEgg = Fixture.World->SpawnActor<AItemActor>(Egg, GatheringSpot + FVector(60, 0, 0), FRotator::ZeroRotator);
+	TestTrue(TEXT("Held E skips the closer plated meal and still gathers raw food"),
+		LooseEgg && Cook->FindNearestRangePickItem() == LooseEgg);
+	if (LooseEgg) LooseEgg->Destroy();
+	TestNull(TEXT("A finished meal alone cannot be swept into the backpack"), Cook->FindNearestRangePickItem());
+	Cook->SetActorLocation(CookStart);
 	Cook->HoldItemInHand(Meal);
 	const FVector InitialFridgeLocation = Fridge->GetActorLocation();
 	const FVector ToFridge = Cook->GetActorForwardVector() * 80.f;
@@ -1426,7 +1466,7 @@ bool FCookingTimerUiRenderTest::RunTest(const FString&)
 	}
 	FIsolatedUiWorld Fixture;
 	Fixture.Instance->foodSystem = NewObject<UFoodSystem>(Fixture.Instance);
-	Fixture.Instance->foodSystem->InitItemInfoTable(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/DT_FoodID.DT_FoodID")));
+	Fixture.Instance->foodSystem->InitItemInfoTable(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Menu/DT_FoodID.DT_FoodID")));
 	Fixture.Instance->businessSimulation = NewObject<UBusinessSimulation>(Fixture.Instance);
 	Fixture.Instance->businessSimulation->Init(nullptr);
 	auto* Time = Fixture.Instance->businessSimulation->TimeSystem.Get();
@@ -1466,6 +1506,18 @@ bool FCookingTimerUiRenderTest::RunTest(const FString&)
 	if (!TestNotNull(TEXT("Timer test cooking machine"), Pan)) return false;
 	Pan->DispatchBeginPlay();
 	Pan->SetActorLocation(FVector(600, 0, 0));
+	Pan->MachineID = 1001;
+	Fixture.Instance->foodSystem->InitMenuData(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Menu/DT_Menu.DT_Menu")));
+	Fixture.Instance->UnlockedRecipeIDs.AddUnique(1003);
+	Cook->SetCookMachineItem(Pan);
+	Pan->TickActor(0.f, LEVELTICK_All, Pan->PrimaryActorTick);
+	auto* Empty = FindTestWidget<UCookingProgressWidget>(Fixture.World, PC);
+	if (!TestNotNull(TEXT("A targeted idle machine offers ingredient slots"), Empty)) return false;
+	TestEqual(TEXT("Unlocked tomato and egg recipe provides two slots"), Pan->GetIngredientSlotCapacity(), 2);
+	TestFalse(TEXT("An empty machine has no countdown"), Empty->ShouldShowTimer());
+	TestNull(TEXT("Idle slots are local to the player at the machine"), FindTestWidget<UCookingProgressWidget>(Fixture.World, SecondPC));
+	TestTrue(TEXT("Empty plus slots render"), SaveTestWidget(Empty, FVector2D(1920, 1080), TEXT("CookingSlots_Empty.png")));
+	Cook->SetCookMachineItem(nullptr);
 	Pan->TargetMenuData.CookingTime = 20.f;
 	Pan->TargetMenuData.bRequiresAttention = false;
 	Pan->IsCooking = Pan->IsFull = true;
@@ -1481,12 +1533,16 @@ bool FCookingTimerUiRenderTest::RunTest(const FString&)
 	TestTrue(TEXT("Timers belong to different local players"), Timer != SecondTimer && Timer->GetOwningPlayer() != SecondTimer->GetOwningPlayer());
 	TestEqual(TEXT("Fractional remaining seconds round up"), Timer->GetRemainingSeconds(), 8);
 	TestTrue(TEXT("Ring shows elapsed proportion"), FMath::IsNearlyEqual(Timer->GetProgressFraction(), 0.61f));
-	TestFalse(TEXT("No ingredient row while away from the machine"), Timer->IsShowingIngredients());
+	TestTrue(TEXT("Cooking ingredients stay visible while the player is away"), Timer->IsShowingIngredients());
 	TestTrue(TEXT("Compact cooking timer renders"), SaveTestWidget(Timer, FVector2D(1920, 1080), TEXT("CookingTimer_Normal.png")));
 
+	Pan->FoodMaterial = {{2, 1}};
+	TestEqual(TEXT("One egg leaves room for tomato"), Pan->GetIngredientSlotCapacity(), 2);
+	TestTrue(TEXT("One icon and one empty slot render"), SaveTestWidget(Timer, FVector2D(1920, 1080), TEXT("CookingSlots_Partial.png")));
+	Pan->FoodMaterial = {{0, 1}, {2, 1}};
 	Cook->SetCookMachineItem(Pan);
-	TestTrue(TEXT("Selected machine exposes ingredient icons"), Timer->IsShowingIngredients());
-	TestFalse(TEXT("Other player's ingredient row remains hidden"), SecondTimer->IsShowingIngredients());
+	TestTrue(TEXT("Selected machine retains its ingredient strip"), Timer->IsShowingIngredients());
+	TestTrue(TEXT("Other player can also see the cooking ingredients"), SecondTimer->IsShowingIngredients());
 	TestTrue(TEXT("Selected ingredients render"), SaveTestWidget(Timer, FVector2D(1920, 1080), TEXT("CookingTimer_Ingredients.png")));
 	for (int32 ID = 1003; ID <= 1006; ++ID) Pan->FoodMaterial.Add(ID, 1);
 	TestTrue(TEXT("More than four ingredient types render compactly"), SaveTestWidget(Timer, FVector2D(1366, 768), TEXT("CookingTimer_ManyIngredients.png")));
@@ -1537,11 +1593,27 @@ bool FCookingTimerUiRenderTest::RunTest(const FString&)
 	Pan->Destroy();
 	TestNull(TEXT("Destroying the machine removes player timers"), FindTestWidget<UCookingProgressWidget>(Fixture.World, PC));
 
-	auto* Research = CreateWidget<UResearchProgressWidget>(PC);
+	auto* Stove = Fixture.World->SpawnActor<AResearchStove>();
+	Stove->Recipes.Reset();
+	Stove->Recipes.AddDefaulted_GetRef().RequiredItems = {{0, 1}, {2, 1}};
+	Stove->DispatchBeginPlay();
+	auto* Research = Cast<UResearchProgressWidget>(Stove->ProgressWidgetComp->GetWidget());
+	if (!TestNotNull(TEXT("Research stove owns its progress widget"), Research)) return false;
 	Research->TakeWidget();
-	Research->SetProgress(8.f, 20.f);
-	TestEqual(TEXT("Research stove retains its existing card size"), Research->GetCardDrawSize(), FVector2D(220, 48));
-	TestTrue(TEXT("Research card still renders"), SaveTestWidget(Research, FVector2D(220, 48), TEXT("CookingTimer_ResearchUnchanged.png")));
+	Cook->SetOverlappingResearchStove(Stove);
+	auto UpdateStove = [&] { Stove->TickActor(.01f, LEVELTICK_All, Stove->PrimaryActorTick); };
+	UpdateStove();
+	TestTrue(TEXT("Targeted empty stove shows just the slot row"), Stove->ProgressWidgetComp->IsVisible() && Research->GetCardDrawSize().Y == 50);
+	TestTrue(TEXT("Empty research slots render"), SaveTestWidget(Research, Research->GetCardDrawSize(), TEXT("ResearchSlots_Empty.png")));
+	Stove->StoredItemIDs = {2};
+	UpdateStove();
+	TestTrue(TEXT("Partial research slots render"), SaveTestWidget(Research, Research->GetCardDrawSize(), TEXT("ResearchSlots_Partial.png")));
+	Stove->StoredItemIDs.Add(0);
+	TestTrue(TEXT("Matching ingredients still require and accept manual start"), !Stove->bResearching && Stove->TryStartMatchingResearch());
+	TestTrue(TEXT("Running research retains both slots and progress"), SaveTestWidget(Research, Research->GetCardDrawSize(), TEXT("ResearchSlots_Running.png")));
+	Cook->SetOverlappingResearchStove(nullptr);
+	Stove->TickActor(10.f, LEVELTICK_All, Stove->PrimaryActorTick);
+	TestFalse(TEXT("Completed research leaves no stale slots when away"), Stove->ProgressWidgetComp->IsVisible());
 	return true;
 }
 

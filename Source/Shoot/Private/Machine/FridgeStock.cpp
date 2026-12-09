@@ -50,24 +50,16 @@ TArray<FFridgeIngredient> FridgeStock::Read(AStorageWarehouse& Fridge)
 		if (!Entry.Source && It->CanSpawn()) Entry.Source = *It;
 	}
 
-	// Harvests without a matching dispenser are real stock too. Only offer raw
-	// ingredients used by recipes, never plates, equipment or finished dishes.
-	if (!Fridge.StoredItems.IsEmpty() && GI && GI->foodSystem)
+	// An ingredient can be harvested before any menu uses it.
+	for (const FInventorySlot& Slot : Fridge.StoredItems)
 	{
-		TSet<int32> Ingredients;
-		for (int32 Dish : GI->foodSystem->GetAllFoodIDs())
-			Ingredients.Append(GI->foodSystem->GetFoodItemIDs(Dish));
-		for (const FInventorySlot& Slot : Fridge.StoredItems)
-		{
-			if (!Slot.ItemClass || Slot.Quantity <= 0 || BoxClasses.Contains(Slot.ItemClass) || !Slot.FoodIdArray.IsEmpty()) continue;
-			const auto* Item = Slot.ItemClass->GetDefaultObject<AItemActor>();
-			if (Item->bIsDirtyPlate || Item->bIsEmptyPlate || Item->GetMenuFoodID() >= 0) continue;
-			const auto& Row = Slot.ItemInfoRow.DataTable ? Slot.ItemInfoRow : Item->ItemInfoRow;
-			auto Entry = MakeEntry(Slot.ItemClass, Row);
-			if (!Ingredients.Contains(Entry.ItemID)) continue;
-			Entry.Quantity = Slot.Quantity;
-			Entries.Add(Slot.ItemClass, MoveTemp(Entry));
-		}
+		if (!Slot.ItemClass || Slot.Quantity <= 0 || BoxClasses.Contains(Slot.ItemClass) || !Slot.FoodIdArray.IsEmpty()) continue;
+		const auto* Item = Slot.ItemClass->GetDefaultObject<AItemActor>();
+		if (!Item->IsLooseIngredient()) continue;
+		const auto& Row = Slot.ItemInfoRow.DataTable ? Slot.ItemInfoRow : Item->ItemInfoRow;
+		auto Entry = MakeEntry(Slot.ItemClass, Row);
+		Entry.Quantity = Slot.Quantity;
+		Entries.Add(Slot.ItemClass, MoveTemp(Entry));
 	}
 	TArray<FFridgeIngredient> Result;
 	Entries.GenerateValueArray(Result);

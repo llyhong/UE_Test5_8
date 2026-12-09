@@ -1693,6 +1693,11 @@ void AShootCharacter::InteractWithPlant()
 		return;
 	}
 
+	if (OverlappingPlant->ShakeForCharacter(this))
+	{
+		return;
+	}
+
 	// 上下文动作：优先处理害虫，其次收获，最后浇水
 	if (OverlappingPlant->HasPest())
 	{
@@ -3040,7 +3045,7 @@ AItemActor* AShootCharacter::FindNearestRangePickItem() const
 			continue;
 		}
 		// 空碟/脏碟走各自的交互流程，不能当散落物吸走；外出背包是容器，只能按 E 拿到手上
-		if (!Item->bPickable || Item->bIsEmptyPlate || Item->bIsDirtyPlate || Cast<AFoodSpawner>(Item) || Cast<AOutdoorBasket>(Item))
+		if (!Item->bPickable || Item->IsFinishedMeal() || Item->bIsEmptyPlate || Item->bIsDirtyPlate || Cast<AFoodSpawner>(Item) || Cast<AOutdoorBasket>(Item))
 		{
 			continue;
 		}
@@ -3420,7 +3425,7 @@ void AShootCharacter::DoPick()
 		const bool bBusinessOpen = (GI->businessSimulation && GI->businessSimulation->TimeSystem)
 			? GI->businessSimulation->TimeSystem->IsBusinessOpen()
 			: true;
-		if (!bBusinessOpen && GI->bAutoStoreToBackpackWhileClosed && !Cast<AOutdoorBasket>(OverlappingItem))
+		if (!bBusinessOpen && GI->bAutoStoreToBackpackWhileClosed && !OverlappingItem->IsFinishedMeal() && !Cast<AOutdoorBasket>(OverlappingItem))
 		{
 		const FString PickedItemName = OverlappingItem->GetItemDisplayName();
 		UTexture2D* PickedItemIcon = OverlappingItem->GetItemIcon(); // 入包会销毁物体，图标先缓存
@@ -4372,6 +4377,10 @@ void AShootCharacter::DoRepairEnd()
 	else if (GetWorldTimerManager().IsTimerActive(FridgeHoldTimer) && !CanUseFridge())
 		CloseFridge();
 	UpdateInteractionPrompt();
+	// 每帧重算交互描边：拣取/收获等动画播放期间 UpdateItemInteractionHighlight 会因动画守卫临时清空高亮，
+	// 动画结束后若无重叠事件就不会再刷新，导致"旁边那几颗要离开再靠近才亮"。这里每帧补刷一次，
+	// 使下一颗可拾取物（如成堆鸡蛋）在原地连续按 E 时也能立刻点亮描边。函数内部按缓存去重，开销可忽略。
+	UpdateItemInteractionHighlight();
 
 	// ============ 交互视线调试（控制台 Shoot.DebugInteract 1） ============
 	if (InteractionDebug::IsEnabled() && GetWorld())

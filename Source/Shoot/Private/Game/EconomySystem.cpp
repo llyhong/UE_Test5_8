@@ -161,9 +161,7 @@ bool UEconomySystem::BuyItem(int32 ItemID, int32 Cost)
 		return false;
 	}
 	OwnedProps.FindOrAdd(ItemID)++;
-	if (ItemID == EconomyShopItemIDs::Juicer)
-		if (auto* GI = Cast<UBaseGameInstance>(GetOuter()); GI && GI->curSaveGameData)
-			GI->curSaveGameData->JuicerMenuDay = ShopGrowth::CurrentDay(*GI) + 1;
+	// 榨汁机购买后立即可用：不再设「次日才上架」闸门（JuicerMenuDay 保持默认 0，OrderSystem 的次日判断据此恒不触发）。
 	Save();
 	return true;
 }

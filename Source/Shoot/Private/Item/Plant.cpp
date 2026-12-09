@@ -238,6 +238,10 @@ bool APlant::CanHarvest() const
 	}
 	if (Info->bWildHarvest)
 	{
+		if (Info->bShakeToDropFruit && Info->bShowFruitOnPlant && SpawnedFruits.IsEmpty())
+		{
+			return false;
+		}
 		return bWildStateInitialized && !bWildHarvestInProgress && GetWildRegrowRemaining() <= 0.f;
 	}
 	return SpawnedFruits.Num() > 0;
@@ -407,6 +411,10 @@ bool APlant::HarvestForCharacter(AShootCharacter* Character)
 	if (!CanHarvest() || !GetWorld())
 	{
 		return false;
+	}
+	if (Info->bShakeToDropFruit && Info->bShowFruitOnPlant)
+	{
+		return ShakeForCharacter(Character);
 	}
 
 	const int32 Quantity = FMath::Max(1, Info->FruitCount); // 野外产量只取数据表，无照料连击。
@@ -584,6 +592,22 @@ void APlant::ApplyStageMesh(int32 StageIndex)
 void APlant::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+
+	if (TreeShakeRemaining > 0.f)
+	{
+		TreeShakeElapsed += DeltaTime;
+		TreeShakeRemaining = FMath::Max(0.f, TreeShakeRemaining - DeltaTime);
+		if (TreeShakeRemaining <= 0.f)
+		{
+			SetActorRotation(TreeShakeBaseRotation);
+		}
+		else
+		{
+			const float Fade = TreeShakeRemaining / 0.55f;
+			const float Angle = FMath::Sin(TreeShakeElapsed * 42.f) * 3.5f * Fade;
+			SetActorRotation(TreeShakeBaseRotation + FRotator(Angle, 0.f, -Angle * 0.6f));
+		}
+	}
 
 	// 野外恢复必须先于所有种植门控/早退；不依赖玩家在不在交互范围。
 	if (UsesWildHarvest())
@@ -1350,6 +1374,112 @@ bool APlant::Harvest()
 	return true;
 }
 
+bool APlant::ShakeForCharacter(AShootCharacter* Character)
+{
+	const FPlantInfo* Info = GetPlantInfo();
+	if (!IsValid(Character) || !Info || !Info->bShakeToDropFruit || !InteractionSphere
+		|| !InteractionSphere->IsOverlappingActor(Character))
+	{
+		return false;
+	}
+
+	// 此配置表示該植物以搖落果實交互；冷卻期間仍消耗本次 E，避免誤觸採摘/澆水。
+	if (!GetWorld() || GetWorld()->GetTimeSeconds() < NextShakeTime)
+	{
+		return true;
+	}
+	if (Info->bShowFruitOnPlant && (!CanHarvest() || SpawnedFruits.IsEmpty()))
+	{
+		return true;
+	}
+	if (!Info->FruitClass)
+	{
+		UE_LOG(LogShoot, Warning, TEXT("[%s] 摇树失败：PlantInfo 未配置 FruitClass"), *GetName());
+		return true;
+	}
+
+	NextShakeTime = GetWorld()->GetTimeSeconds() + FMath::Max(0.f, Info->ShakeCooldown);
+	if (TreeShakeRemaining <= 0.f)
+	{
+		TreeShakeBaseRotation = GetActorRotation();
+	}
+	TreeShakeElapsed = 0.f;
+	TreeShakeRemaining = 0.55f;
+
+	if (Info->bShowFruitOnPlant)
+	{
+		// 每摇一下只掉一颗：弹出一枚挂着的果实使其物理落地，其余留在树上，可连续摇逐个掉落。
+		AItemActor* Dropped = nullptr;
+		while (SpawnedFruits.Num() > 0)
+		{
+			AItemActor* Fruit = SpawnedFruits.Pop();
+			if (IsValid(Fruit) && Fruit->ItemMesh)
+			{
+				Dropped = Fruit;
+				break;
+			}
+		}
+
+		if (Dropped)
+		{
+			Dropped->DeAttachMeshToSocket();
+			Dropped->StopRipening();
+			Dropped->SetOwner(nullptr);
+			Dropped->bPickable = true;
+			Dropped->SetActorEnableCollision(true);
+			Dropped->EnablePhysicsDrop();
+			const FVector Outward = (Dropped->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+			Dropped->ItemMesh->AddImpulse(Outward * 90.f, NAME_None, true);
+		}
+
+		// 只有把树上的果实全部摇完，才开始重新结果；间隔用较长的重结果周期，而非两次摇的最小间隔。
+		if (SpawnedFruits.Num() == 0)
+		{
+			const float RegrowDelay = Info->bWildHarvest
+				? FMath::Max(1.f, Info->WildRespawnSeconds)
+				: FMath::Max(Info->ShakeCooldown, 0.55f);
+			if (Info->bWildHarvest)
+			{
+				bHarvested = true;
+				WildRegrowDeadline = FPlatformTime::Seconds() + RegrowDelay;
+				SaveWildHarvestState();
+			}
+			else
+			{
+				GetWorldTimerManager().SetTimer(RefruitTimerHandle, this, &APlant::SpawnFruit, RegrowDelay, false);
+			}
+		}
+		UpdateHarvestHintOutline();
+		return true;
+	}
+
+	const FVector TreeCenter = PlantMesh ? PlantMesh->Bounds.Origin : GetActorLocation();
+	const float TreeRadius = PlantMesh ? FMath::Max(35.f, PlantMesh->Bounds.SphereRadius * 0.18f) : 45.f;
+	const int32 DropCount = FMath::Max(1, Info->FruitCount);
+	for (int32 Index = 0; Index < DropCount; ++Index)
+	{
+		const float Angle = FMath::FRandRange(0.f, 2.f * PI);
+		const float Radius = FMath::FRandRange(0.f, TreeRadius);
+		const FVector SpawnLocation = TreeCenter + FVector(FMath::Cos(Angle) * Radius, FMath::Sin(Angle) * Radius,
+			FMath::FRandRange(30.f, 100.f));
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.Owner = this;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		AItemActor* Fruit = GetWorld()->SpawnActor<AItemActor>(Info->FruitClass, FTransform(FRotator::ZeroRotator, SpawnLocation), SpawnParams);
+		if (Fruit)
+		{
+			Fruit->bPickable = true;
+			Fruit->EnablePhysicsDrop();
+			if (Fruit->ItemMesh)
+			{
+				const FVector LaunchDirection = FVector(FMath::Cos(Angle), FMath::Sin(Angle), 1.f).GetSafeNormal();
+				Fruit->ItemMesh->AddImpulse(LaunchDirection * FMath::FRandRange(180.f, 320.f), NAME_None, true);
+			}
+		}
+	}
+	return true;
+}
+
 void APlant::SpawnFruit()
 {
 	const FPlantInfo* Info = GetPlantInfo();
@@ -1417,7 +1547,24 @@ void APlant::SpawnSingleFruit(int32 Index)
 			//UE_LOG(LogShoot, Log, TEXT("[%s] 果实 %d 挂点 SocketName=%s, 插槽是否存在=%s"), *GetName(), Index, *SocketName.ToString(), PlantMesh->DoesSocketExist(SocketName) ? TEXT("是") : TEXT("否"));
 
 			// 复用 ItemActor 的挂点逻辑，挂到植物模型上对应的插槽
-			if (SocketName != NAME_None)
+			if (Info->bShakeToDropFruit)
+			{
+				// Hang the actual pickup, with its usual size, but no physics or interaction.
+				Fruit->bPickable = false;
+				Fruit->SetActorEnableCollision(false);
+				Fruit->AttachMeshToSocket(PlantMesh, SocketName);
+				if (SocketName.IsNone() && PlantMesh->GetStaticMesh())
+				{
+					const FBox Box = PlantMesh->GetStaticMesh()->GetBoundingBox();
+					const float Angle = 2.f * PI * Index / FMath::Max(1, Info->FruitCount) - PI / 2.f;
+					const float Height = 0.43f + 0.07f * (Index % 3);
+					const FVector P(Box.GetCenter().X + Box.GetExtent().X * 0.90f * FMath::Cos(Angle),
+						Box.GetCenter().Y + Box.GetExtent().Y * 0.90f * FMath::Sin(Angle),
+						FMath::Lerp(Box.Min.Z, Box.Max.Z, Height));
+					Fruit->SetActorRelativeLocation(P);
+				}
+			}
+			else if (SocketName != NAME_None)
 			{
 				Fruit->AttachMeshToSocket(PlantMesh, SocketName);
 			}
@@ -1434,7 +1581,7 @@ void APlant::SpawnSingleFruit(int32 Index)
 		// 入背包采摘模式下，树上的果实不再可被玩家单独拾取，仅作为普通场景物件；
 		// 采摘由植物在 Harvest 中统一处理入背包。旧模式（挂手上）则保持可拾取。
 		// 不显示的果实同样不可被单独拾取。
-		Fruit->bPickable = !Info->bWildHarvest && Info->bShowFruitOnPlant && !bHarvestToInventory;
+		Fruit->bPickable = !Info->bShakeToDropFruit && !Info->bWildHarvest && Info->bShowFruitOnPlant && !bHarvestToInventory;
 
 		// 写入熟度配置并启动该果实自身的熟度计时（每个果实独立累计，互不影响）
 		Fruit->ConfigureAndStartRipening(!Info->bWildHarvest && Info->bEnableRipeness, Info->RipeTime, Info->OverripeTime);

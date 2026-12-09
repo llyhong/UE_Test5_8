@@ -35,14 +35,9 @@ public:
 	/** 备料阶段（还没开始计时）：显示"已投入 N 份 · InHint"，进度条归零 */
 	void SetPending(int32 IngredientCount, const FString& InHint = TEXT("凑齐后开始研究"));
 
-	/** 食材图标行：按投入顺序显示（同一食材重复时合并成 ×N） */
-	void SetIngredientList(const TArray<int32>& ItemIDs);
+	/** One circular slot per ingredient unit, in the order it was added. */
+	void SetIngredientList(const TArray<int32>& ItemIDs, int32 Capacity);
 
-	/** 食材图标行：食材ID→数量（烹饪锅直接传 FoodMaterial） */
-	void SetIngredientCounts(const TMap<int32, int32>& Counts);
-
-	/** 当前卡片应有尺寸：无图标 220×48，带图标行 220×74。
-	 *  世界空间控件不会自动长高，调用方需同步 WidgetComponent->SetDrawSize() */
 	FVector2D GetCardDrawSize() const;
 
 protected:
@@ -50,8 +45,7 @@ protected:
 
 private:
 	void SetConfirmedStyle(bool bConfirmed);
-	void ApplyIngredientEntries(const TArray<TPair<int32, int32>>& Entries);
-	UWidget* MakeIconSlot(int32 ItemID, int32 Count);
+	UWidget* MakeIconSlot(int32 ItemID, int32 Overflow);
 
 	UPROPERTY()
 	TObjectPtr<USizeBox> Root = nullptr;
@@ -70,10 +64,8 @@ private:
 
 	FString Verb = TEXT("研究中");
 
-	/** 已应用的图标行内容签名，避免每帧重建 UMG 子控件 */
-	FString IconSignature;
-
-	bool bHasIcons = false;
+	int32 SlotCapacity = INDEX_NONE;
+	TArray<int32> CachedIDs;
 	bool bConfirmedStyle = false;
 	bool bAttentionAlert = false;
 	float AttentionPulseTime = 0.f;

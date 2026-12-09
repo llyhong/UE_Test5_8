@@ -132,6 +132,10 @@ FString UFoodSystem::GetItemDisplayName(int32 ItemID)
 		{
 			return Row->DisplayName;
 		}
+		if (!Row->ItemDes.IsEmpty())
+		{
+			return Row->ItemDes;
+		}
 	}
 	return FString::Printf(TEXT("食材%d"), ItemID);
 }

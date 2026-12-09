@@ -63,6 +63,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Plant")
 	bool Harvest();
 
+	/** 摇树并按 PlantInfo 配置掉落果实；返回 true 表示本次交互已由摇树处理。 */
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Plant|Fruit")
+	bool ShakeForCharacter(AShootCharacter* Character);
+
 	/** 野外采摘使用调用者本人，不依赖最后进入范围的角色缓存。普通模式不走此接口。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Plant|WildHarvest")
 	bool HarvestForCharacter(AShootCharacter* Character);
@@ -331,6 +335,10 @@ protected:
 	void PrintDebugInfo();
 
 	float DebugPrintTimer = 0.f;
+	double NextShakeTime = 0.0;
+	float TreeShakeRemaining = 0.f;
+	float TreeShakeElapsed = 0.f;
+	FRotator TreeShakeBaseRotation = FRotator::ZeroRotator;
 
 	// ========== 运行时状态 ==========
 	UPROPERTY()

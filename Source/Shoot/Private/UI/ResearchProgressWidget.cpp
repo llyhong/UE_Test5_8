@@ -21,9 +21,9 @@ namespace
 {
 	constexpr float ResearchCardWidth = 220.f;
 	constexpr float CardHeightBase = 48.f;
-	constexpr float IconRowHeight = 26.f;
-	constexpr float IconSize = 22.f;
-	constexpr int32 MaxIconSlots = 4;
+	constexpr float IconRowHeight = 50.f;
+	constexpr float IconSize = 46.f;
+	constexpr int32 MaxIconSlots = 5;
 	const FLinearColor DefaultCardColor(0.04f, 0.045f, 0.05f, 0.92f);
 	const FLinearColor DefaultLabelColor(0.95f, 0.9f, 0.78f, 1.f);
 	const FLinearColor DefaultFillColor(0.95f, 0.78f, 0.35f, 1.f);
@@ -72,7 +72,8 @@ TSharedRef<SWidget> UResearchProgressWidget::RebuildWidget()
 	Brush.OutlineSettings.Width = 1.2f;
 	Brush.OutlineSettings.Color = FSlateColor(FLinearColor(0.95f, 0.78f, 0.35f, 0.9f));
 	CardBorder->SetBrush(Brush);
-	Root->SetContent(CardBorder);
+	UVerticalBox* Layout = WidgetTree->ConstructWidget<UVerticalBox>();
+	Root->SetContent(Layout);
 
 	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Column"));
 	CardBorder->SetContent(Column);
@@ -85,13 +86,12 @@ TSharedRef<SWidget> UResearchProgressWidget::RebuildWidget()
 		PanelSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
 	}
 
-	// 食材图标行：没有图标时折叠，卡片保持 48 高
 	IconRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("IconRow"));
 	IconRow->SetVisibility(ESlateVisibility::Collapsed);
-	if (UVerticalBoxSlot* IconSlot = Column->AddChildToVerticalBox(IconRow))
-	{
-		IconSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
-	}
+	auto* RowSlot = Layout->AddChildToVerticalBox(IconRow);
+	RowSlot->SetHorizontalAlignment(HAlign_Center);
+	RowSlot->SetPadding(FMargin(0, 0, 0, 4));
+	Layout->AddChildToVerticalBox(CardBorder);
 
 	USizeBox* BarBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("BarBox"));
 	BarBox->SetHeightOverride(8.f);
@@ -172,139 +172,71 @@ void UResearchProgressWidget::SetPending(int32 IngredientCount, const FString& I
 	}
 }
 
-void UResearchProgressWidget::SetIngredientList(const TArray<int32>& ItemIDs)
+void UResearchProgressWidget::SetIngredientList(const TArray<int32>& ItemIDs, int32 Capacity)
 {
-	TArray<TPair<int32, int32>> Entries;
-	Entries.Reserve(ItemIDs.Num());
-	for (int32 ItemID : ItemIDs)
+	if (!IconRow || !Root) return;
+	Capacity = FMath::Max(Capacity, ItemIDs.Num());
+	if (Capacity == SlotCapacity && CachedIDs == ItemIDs) return;
+	SlotCapacity = Capacity;
+	CachedIDs = ItemIDs;
+	IconRow->ClearChildren();
+	const int32 Visible = FMath::Min(Capacity, MaxIconSlots);
+	for (int32 I = 0; I < Visible; ++I)
 	{
-		if (TPair<int32, int32>* Found = Entries.FindByPredicate(
-			[ItemID](const TPair<int32, int32>& Entry) { return Entry.Key == ItemID; }))
-		{
-			Found->Value += 1;
-		}
-		else
-		{
-			Entries.Emplace(ItemID, 1);
-		}
+		const int32 Overflow = I == Visible - 1 && Visible < Capacity ? Capacity - I : 0;
+		auto* Cell = MakeIconSlot(ItemIDs.IsValidIndex(I) ? ItemIDs[I] : INDEX_NONE, Overflow);
+		IconRow->AddChildToHorizontalBox(Cell)->SetPadding(FMargin(I ? 4.f : 0.f, 0, 0, 0));
 	}
-	ApplyIngredientEntries(Entries);
-}
-
-void UResearchProgressWidget::SetIngredientCounts(const TMap<int32, int32>& Counts)
-{
-	TArray<TPair<int32, int32>> Entries;
-	Entries.Reserve(Counts.Num());
-	for (const TPair<int32, int32>& Pair : Counts)
-	{
-		if (Pair.Value > 0)
-		{
-			Entries.Emplace(Pair.Key, Pair.Value);
-		}
-	}
-	// TMap 遍历顺序不稳定：按 ID 排序，避免图标行在帧间跳动
-	Entries.Sort([](const TPair<int32, int32>& A, const TPair<int32, int32>& B)
-	{
-		return A.Key < B.Key;
-	});
-	ApplyIngredientEntries(Entries);
+	IconRow->SetVisibility(Visible ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	CardBorder->SetVisibility(Visible && ItemIDs.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	const FVector2D Size = GetCardDrawSize();
+	Root->SetWidthOverride(Size.X);
+	Root->SetHeightOverride(Size.Y);
 }
 
 FVector2D UResearchProgressWidget::GetCardDrawSize() const
 {
-	return FVector2D(bAttentionAlert ? 300.f : ResearchCardWidth, bHasIcons ? CardHeightBase + IconRowHeight : CardHeightBase);
+	const int32 Visible = FMath::Clamp(SlotCapacity, 0, MaxIconSlots);
+	const float Width = FMath::Max(bAttentionAlert ? 300.f : ResearchCardWidth, Visible * (IconSize + 4.f) - 4.f);
+	return FVector2D(Width, (Visible ? IconRowHeight : 0.f) + (Visible && CachedIDs.IsEmpty() ? 0.f : CardHeightBase));
 }
 
-void UResearchProgressWidget::ApplyIngredientEntries(const TArray<TPair<int32, int32>>& Entries)
+UWidget* UResearchProgressWidget::MakeIconSlot(int32 ItemID, int32 Overflow)
 {
-	if (!IconRow || !Root)
+	const bool Filled = ItemID != INDEX_NONE && !Overflow;
+	auto* Box = WidgetTree->ConstructWidget<USizeBox>();
+	Box->SetWidthOverride(IconSize);
+	Box->SetHeightOverride(IconSize);
+	auto* Circle = WidgetTree->ConstructWidget<UBorder>();
+	FSlateBrush Brush;
+	Brush.DrawAs = ESlateBrushDrawType::RoundedBox;
+	Brush.OutlineSettings.RoundingType = ESlateBrushRoundingType::HalfHeightRadius;
+	Brush.OutlineSettings.Width = Filled ? 0.f : 4.f;
+	Brush.OutlineSettings.Color = FLinearColor(1, .98f, .91f, .95f);
+	Brush.TintColor = Filled ? FLinearColor(1, .98f, .91f) : FLinearColor(.10f, .075f, .045f, .40f);
+	Circle->SetBrush(Brush);
+	Circle->SetPadding(FMargin(0));
+	Box->SetContent(Circle);
+	const auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
+	auto* FoodSystem = GI ? GI->foodSystem.Get() : nullptr;
+	if (Filled && FoodSystem)
 	{
-		return;
-	}
-
-	FString Signature;
-	for (const TPair<int32, int32>& Entry : Entries)
-	{
-		Signature += FString::Printf(TEXT("%d:%d;"), Entry.Key, Entry.Value);
-	}
-	if (Signature == IconSignature)
-	{
-		return;
-	}
-	IconSignature = Signature;
-
-	IconRow->ClearChildren();
-	const int32 ShownCount = FMath::Min(Entries.Num(), MaxIconSlots);
-	for (int32 i = 0; i < ShownCount; ++i)
-	{
-		if (UHorizontalBoxSlot* EntrySlot = IconRow->AddChildToHorizontalBox(MakeIconSlot(Entries[i].Key, Entries[i].Value)))
+		if (auto* Texture = FoodSystem->GetItemIcon(ItemID))
 		{
-			EntrySlot->SetVerticalAlignment(VAlign_Center);
-			EntrySlot->SetPadding(FMargin(0.f, 0.f, 6.f, 0.f));
+			auto* Icon = WidgetTree->ConstructWidget<UImage>();
+			Icon->SetBrushFromTexture(Texture);
+			Circle->SetContent(Icon);
+			return Box;
 		}
 	}
-
-	if (Entries.Num() > MaxIconSlots)
-	{
-		UTextBlock* MoreLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		MoreLabel->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 9));
-		MoreLabel->SetColorAndOpacity(FSlateColor(FLinearColor(0.8f, 0.78f, 0.7f, 1.f)));
-		MoreLabel->SetText(FText::FromString(FString::Printf(TEXT("+%d"), Entries.Num() - MaxIconSlots)));
-		if (UHorizontalBoxSlot* MoreSlot = IconRow->AddChildToHorizontalBox(MoreLabel))
-		{
-			MoreSlot->SetVerticalAlignment(VAlign_Center);
-		}
-	}
-
-	bHasIcons = Entries.Num() > 0;
-	IconRow->SetVisibility(bHasIcons ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
-	Root->SetHeightOverride(GetCardDrawSize().Y);
-}
-
-UWidget* UResearchProgressWidget::MakeIconSlot(int32 ItemID, int32 Count)
-{
-	UHorizontalBox* SlotBox = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-
-	USizeBox* IconBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	IconBox->SetWidthOverride(IconSize);
-	IconBox->SetHeightOverride(IconSize);
-
-	UImage* Icon = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
-	UTexture2D* IconTex = nullptr;
-	if (UWorld* World = GetWorld())
-	{
-		if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(World->GetGameInstance()))
-		{
-			if (UFoodSystem* FS = GI->foodSystem.Get())
-			{
-				IconTex = FS->GetItemIcon(ItemID);
-			}
-		}
-	}
-	if (IconTex)
-	{
-		Icon->SetBrushFromTexture(IconTex, true);
-	}
-	else
-	{
-		// 数据表缺图标时退成灰块，至少还能看出"有几种食材"
-		Icon->SetColorAndOpacity(FLinearColor(0.35f, 0.35f, 0.38f, 1.f));
-	}
-	IconBox->SetContent(Icon);
-	SlotBox->AddChildToHorizontalBox(IconBox);
-
-	if (Count > 1)
-	{
-		UTextBlock* CountLabel = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		CountLabel->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 9));
-		CountLabel->SetColorAndOpacity(FSlateColor(FLinearColor(0.95f, 0.9f, 0.78f, 1.f)));
-		CountLabel->SetText(FText::FromString(FString::Printf(TEXT("×%d"), Count)));
-		if (UHorizontalBoxSlot* CountSlot = SlotBox->AddChildToHorizontalBox(CountLabel))
-		{
-			CountSlot->SetVerticalAlignment(VAlign_Center);
-			CountSlot->SetPadding(FMargin(2.f, 0.f, 0.f, 0.f));
-		}
-	}
-
-	return SlotBox;
+	auto* Glyph = WidgetTree->ConstructWidget<UTextBlock>();
+	const FString Text = Overflow ? FString::Printf(TEXT("+%d"), Overflow) : !Filled ? TEXT("+")
+		: FoodSystem ? FoodSystem->GetItemDisplayName(ItemID).Left(2) : FString::FromInt(ItemID);
+	Glyph->SetText(FText::FromString(Text));
+	Glyph->SetFont(FCoreStyle::GetDefaultFontStyle("Bold", Filled || Overflow ? 13 : 26));
+	Glyph->SetColorAndOpacity(Filled ? FLinearColor(.08f, .06f, .04f) : FLinearColor(1, .98f, .91f));
+	Circle->SetHorizontalAlignment(HAlign_Center);
+	Circle->SetVerticalAlignment(VAlign_Center);
+	Circle->SetContent(Glyph);
+	return Box;
 }

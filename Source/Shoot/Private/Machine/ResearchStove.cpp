@@ -90,6 +90,7 @@ void AResearchStove::BeginPlay()
 	// 运行时创建进度条控件：编辑器里不需要预先配 WBP
 	if (ProgressWidgetComp)
 	{
+		ProgressWidgetComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		ProgressWidget = CreateWidget<UResearchProgressWidget>(GetWorld(), UResearchProgressWidget::StaticClass());
 		if (ProgressWidget)
 		{
@@ -109,10 +110,7 @@ void AResearchStove::Tick(float DeltaTime)
 	if (!bResearching)
 	{
 		// 备料阶段卡片也在显示，玩家走位后要跟着转，否则只剩一条边
-		if (StoredItemIDs.Num() > 0)
-		{
-			UpdateProgressWidget();
-		}
+		UpdateProgressWidget();
 		return;
 	}
 
@@ -561,7 +559,37 @@ void AResearchStove::UpdateProgressWidget()
 	const bool bRunning = bResearching && ResearchTotalTime > 0.f;
 	// 配方没凑齐时也显示卡片：玩家要先看到自己往里放了什么
 	const bool bWaiting = !bResearching && StoredItemIDs.Num() > 0;
-	const bool bShow = bRunning || bWaiting;
+	bool bTargeted = false;
+	if (!bRunning && !bWaiting)
+	{
+		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+		{
+			const auto* PC = It->Get();
+			const auto* Cook = PC && PC->IsLocalController() ? Cast<AShootCharacter>(PC->GetPawn()) : nullptr;
+			if (Cook && Cook->GetOverlappingResearchStove() == this) { bTargeted = true; break; }
+		}
+	}
+	int32 Capacity = StoredItemIDs.Num();
+	if (!bRunning && (bWaiting || bTargeted))
+	{
+		TMap<int32, int32> Counts;
+		for (int32 ID : StoredItemIDs) ++Counts.FindOrAdd(ID);
+		// A complete match is ready to start: do not suggest more ingredients.
+		int32 Best = MAX_int32;
+		for (const FResearchRecipe& Recipe : Recipes)
+		{
+			if (Recipe.RequiredItems.IsEmpty() || IsRecipeAlreadyUnlocked(Recipe.UnlockFoodID)) continue;
+			bool Fits = true;
+			for (const auto& Entry : Counts)
+				if (Recipe.RequiredItems.FindRef(Entry.Key) < Entry.Value) { Fits = false; break; }
+			if (!Fits) continue;
+			int32 Units = 0;
+			for (const auto& Entry : Recipe.RequiredItems) Units += Entry.Value;
+			Best = FMath::Min(Best, Units);
+		}
+		if (Best != MAX_int32) Capacity = Best;
+	}
+	const bool bShow = bRunning || bWaiting || (bTargeted && Capacity > 0);
 	ProgressWidgetComp->SetVisibility(bShow);
 	if (!bShow)
 	{
@@ -580,7 +608,7 @@ void AResearchStove::UpdateProgressWidget()
 			const bool bReady = FindMatchingRecipeIndex() != INDEX_NONE;
 			ProgressWidget->SetPending(StoredItemIDs.Num(), bReady ? TEXT("按 E 开始研究") : TEXT("凑齐后开始研究"));
 		}
-		ProgressWidget->SetIngredientList(StoredItemIDs);
+		ProgressWidget->SetIngredientList(StoredItemIDs, Capacity);
 		// 带食材图标行时卡片会变高，世界空间控件不会自动跟着长
 		ProgressWidgetComp->SetDrawSize(ProgressWidget->GetCardDrawSize());
 	}

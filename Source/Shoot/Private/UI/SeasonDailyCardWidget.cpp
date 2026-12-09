@@ -233,8 +233,6 @@ namespace
 				const int32 Gap = EconomyShopItemIDs::JuicerPrice - Economy->GetMoney();
 				Goal += Gap > 0 ? FString::Printf(TEXT("  ·  离榨汁机还差 %d 金币"), Gap) : TEXT("  ·  已攒够一台榨汁机");
 			}
-			else if (GI->curSaveGameData && GI->curSaveGameData->JuicerMenuDay == ShopGrowth::CurrentDay(*GI) + 1)
-				Goal += TEXT("  ·  明天可以把果汁写上黑板");
 		}
 		return Goal;
 	}

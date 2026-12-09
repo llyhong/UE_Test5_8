@@ -147,12 +147,14 @@ public:
 	bool CanAddFoodMateral(int32 FoodMaterialID);//能否添加食材
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Food")
 	int GetMenuFood();//取餐
-	bool IsTossPot() const { return MachineID == 1001 || MachineID == 1002; }
+	bool IsStewPot() const { return MachineID == 1002; }
+	bool IsTossPot() const { return MachineID == 1001 || IsStewPot(); }
 	FVector GetTossMouth() const;
 	FSphere GetTossHighlightSphere() const;
 	bool CanReceiveToss(int32 IngredientID);
 	FString GetIngredientRejectionHint(int32 IngredientID);
 	bool IsWaitingForPlate() const { return bWaitingForPlate; }
+	int32 GetIngredientSlotCapacity() const;
 
 
 
