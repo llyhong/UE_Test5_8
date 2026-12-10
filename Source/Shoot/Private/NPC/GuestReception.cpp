@@ -19,6 +19,7 @@
 void AGuestCharacter::AwaitReception()
 {
 	auto* AI = Cast<AGuestAIController>(GetController());
+	UE_LOG(LogTemp, Warning, TEXT("[Reception] %s AwaitReception AI=%s"), *GetName(), AI ? TEXT("ok") : TEXT("null"));
 	if (!AI) return;
 	AI->StopWander();
 	ReleaseSeatIfOccupied();
@@ -52,8 +53,10 @@ void AGuestCharacter::AwaitReception()
 			if (!bOccupied) { ReceptionSpot = Nav.Location; break; }
 		}
 		ReceptionYaw = (-Outside).Rotation().Yaw;
+		UE_LOG(LogTemp, Warning, TEXT("[Reception] %s 找到门 %s spot=%s"), *GetName(), *Gate->GetName(), *ReceptionSpot.ToString());
 		return;
 	}
+	UE_LOG(LogTemp, Warning, TEXT("[Reception] %s 场景里没有 AGateCounter，走原地兜底"), *GetName());
 	ReceptionSpot = GetActorLocation();
 	ReceptionYaw = GetActorRotation().Yaw;
 }
@@ -174,7 +177,10 @@ void AGuestCharacter::UpdateReception(float DeltaSeconds)
 			{
 				MovementCheck = 1.f;
 				if (AI->GetMoveStatus() != EPathFollowingStatus::Moving)
+				{
+					UE_LOG(LogTemp, Warning, TEXT("[Reception] %s 发起 MoveTo %s dist=%.0f"), *GetName(), *ReceptionSpot.ToString(), FVector::Dist2D(GetActorLocation(), ReceptionSpot));
 					AI->MoveToLocation(ReceptionSpot, 6.f, false, true, true);
+				}
 			}
 		}
 		else SetActorRotation(FRotator(0, ReceptionYaw + 20.f * FMath::Sin(StateTime * 1.4f), 0));

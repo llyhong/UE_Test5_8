@@ -10,6 +10,7 @@
 #include "Game/TutorialTaskManager.h"
 #include "EngineUtils.h"
 #include "NPC/ChairSeat.h"
+#include "Machine/CashRegister.h"
 #include "NPC/GuestManager.h"
 #include "ShootCharacter.h"
 #include "Item/ItemActor.h"
@@ -981,15 +982,29 @@ bool AGuestCharacter::OpenTableBill(const UOrderHandle* Order, int32 Streak)
 {
 	if (TableBill) return true;
 	double BestDistance = TNumericLimits<double>::Max();
-	for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+	// 首选：场景里实际摆放的收银台 Actor（ACashRegister 或其蓝图子类，如 BP_CashRegister），取离客人最近的。
+	for (TActorIterator<ACashRegister> It(GetWorld()); It; ++It)
 	{
-		const UStaticMesh* RegisterMesh = It->GetStaticMeshComponent()->GetStaticMesh();
-		if (!RegisterMesh || RegisterMesh->GetFName() != TEXT("SM_CashRegister")) continue;
 		const double Distance = FVector::DistSquared(It->GetActorLocation(), GetActorLocation());
 		if (Distance < BestDistance)
 		{
 			BestDistance = Distance;
 			CashRegister = *It;
+		}
+	}
+	// 兜底：场景没打 Tag 的旧关卡，仍按收银机网格名 SM_CashRegister 匹配。
+	if (!CashRegister.IsValid())
+	{
+		for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+		{
+			const UStaticMesh* RegisterMesh = It->GetStaticMeshComponent()->GetStaticMesh();
+			if (!RegisterMesh || RegisterMesh->GetFName() != TEXT("SM_CashRegister")) continue;
+			const double Distance = FVector::DistSquared(It->GetActorLocation(), GetActorLocation());
+			if (Distance < BestDistance)
+			{
+				BestDistance = Distance;
+				CashRegister = *It;
+			}
 		}
 	}
 	if (!CashRegister.IsValid()) return false;

@@ -2272,31 +2272,8 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 			});
 		}
 
-		if (OverlappingCounter && OverlappingCounter->bStageFinishedDish)
-		{
-			AServingCounter* Counter = OverlappingCounter;
-			if (Counter->CanStageDish(PickingItem))
-			{
-				const bool bOccupied = IsValid(Counter->StagedDish);
-				AddOption(TierHandover, DistTo(Counter),
-					bOccupied ? TEXT("出餐台已满") : TEXT("把菜放到出餐台"), Counter, [this, Counter, bOccupied]()
-				{
-					return bOccupied || Counter->TryStageDish(*this);
-				});
-			}
-		}
-		else if (OverlappingCounter && !PickingItem->bNeedsReheating)
-		{
-			AddOption(TierHandover, DistTo(OverlappingCounter), TEXT("提交上菜台"), OverlappingCounter, [this]()
-			{
-				if (OverlappingCounter->SubmitDish(PickingItem))
-				{
-					ClearHeldItemState();
-				}
-				// 与原逻辑一致：站在上菜台范围内按 E 就当作"上菜尝试"，不再落到放下
-				return true;
-			});
-		}
+		// 出餐台逻辑已移除：上菜统一走"餐桌旁按 E 直接给客人"路径（OverlappingChairSeat），
+		// 收钱走收银台（CashRegister Tag / GetCashierForPlayer）。
 	}
 
 	// 手上拿着外出背包：与仓库交互 = 背包入库 + 背包脱手放在仓库旁边
@@ -2316,15 +2293,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 			[this, Pan]() { return Pan->PerformAttentionFor(Cast<APlayerController>(GetController())); });
 	}
 
-	if (!PickingItem && OverlappingCounter && OverlappingCounter->bStageFinishedDish
-		&& IsValid(OverlappingCounter->StagedDish))
-	{
-		AServingCounter* Counter = OverlappingCounter;
-		AddOption(TierWorld, DistTo(Counter), TEXT("从出餐台取菜"), Counter, [this, Counter]()
-		{
-			return Counter->TryTakeStagedDish(*this);
-		});
-	}
+	// （出餐台"取菜"交互已随出餐台逻辑移除）
 
 	// 植物：浇水 / 驱虫 / 收获
 	if (IsValid(OverlappingPlant) && (OverlappingPlant->CanHarvest()
