@@ -670,7 +670,9 @@ bool UBaseGameInstance::MarkItemDiscovered(FName ItemKey, const FItemActorInfo& 
 	{
 		OutInfo.DisplayName = ItemKey.ToString();
 	}
-	if (OutInfo.Description.IsEmpty())
+	if (ItemKey == FName(TEXT("10"))) OutInfo.Description = TEXT("果肉清甜，加热后香味更浓。");
+	else if (ItemKey == FName(TEXT("11"))) OutInfo.Description = TEXT("菌盖柔软，掰开时有股浓浓的鲜香。");
+	else if (OutInfo.Description.IsEmpty())
 	{
 		OutInfo.Description = FString::Printf(TEXT("在野外发现了新的食材：%s"), *OutInfo.DisplayName);
 	}

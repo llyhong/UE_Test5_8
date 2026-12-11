@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "UI/ShopScreenWidget.h"
+#include "UI/FieldCatalogWidget.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
@@ -48,24 +49,6 @@ namespace
 	FLinearColor ShopColor(const TCHAR* Hex)
 	{
 		return FLinearColor::FromSRGBColor(FColor::FromHex(Hex));
-	}
-
-	struct FShopPalette
-	{
-		FLinearColor Fill;
-		FLinearColor Rim;
-		FLinearColor Ink;
-	};
-
-	FShopPalette GetShopPalette(int32 Index)
-	{
-		static const FShopPalette Palettes[] = {
-			{ShopColor(TEXT("FFE8A3")), ShopColor(TEXT("E5B947")), ShopColor(TEXT("A76513"))},
-			{ShopColor(TEXT("CDE8FA")), ShopColor(TEXT("87BDD9")), ShopColor(TEXT("28657F"))},
-			{ShopColor(TEXT("DFD2F3")), ShopColor(TEXT("AF96D1")), ShopColor(TEXT("64508E"))},
-			{ShopColor(TEXT("FAD5DB")), ShopColor(TEXT("E8A0AD")), ShopColor(TEXT("A54351"))}
-		};
-		return Palettes[Index % UE_ARRAY_COUNT(Palettes)];
 	}
 
 	void ShopPlace(UCanvasPanel* Canvas, UWidget* Widget, FVector2D Position, FVector2D Size)
@@ -119,13 +102,6 @@ namespace
 		Image->SetVisibility(ESlateVisibility::HitTestInvisible);
 		Image->SetRenderTransformAngle(Angle);
 		ShopPlace(Canvas, Image, Position, FVector2D(19.f, 34.f));
-	}
-
-	void FillSpacer(UWidgetTree* Tree, UHorizontalBox* Row)
-	{
-		USpacer* Spacer = Tree->ConstructWidget<USpacer>();
-		UHorizontalBoxSlot* Slot = Row->AddChildToHorizontalBox(Spacer);
-		Slot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 	}
 
 	enum class EShopOfferKind : uint8
@@ -319,7 +295,8 @@ TSharedRef<SWidget> UShopScreenWidget::RebuildWidget()
 	BlurSlot->SetOffsets(FMargin(0.f));
 
 	UBorder* Veil = WidgetTree->ConstructWidget<UBorder>();
-	Veil->SetBrushColor(FLinearColor(0.99f, 0.94f, 0.83f, 0.30f));
+	Veil->SetPadding(FMargin(0));
+	Veil->SetContent(FieldCatalog::Paper(WidgetTree));
 	Veil->SetVisibility(ESlateVisibility::HitTestInvisible);
 	UCanvasPanelSlot* VeilSlot = Root->AddChildToCanvas(Veil);
 	VeilSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
@@ -371,19 +348,11 @@ TSharedRef<SWidget> UShopScreenWidget::RebuildWidget()
 	MoneyCapsule->SetVerticalAlignment(VAlign_Center);
 	MoneyText = ShopText(WidgetTree, TEXT("MoneyText"), FText::FromString(TEXT("金币  ¥ 0")), 26, ShopColor(TEXT("8D5817")), 1);
 	MoneyCapsule->SetContent(MoneyText);
-	ShopPlace(Design, MoneyCapsule, FVector2D(1296.f, 40.f), FVector2D(248.f, 62.f));
+	ShopPlace(Design, MoneyCapsule, FVector2D(1265.f, 112.f), FVector2D(248.f, 62.f));
 
 	// 主面板
-	UBorder* PanelShadow = ShopPanel(WidgetTree, ShopColor(TEXT("A6814F")).CopyWithNewOpacity(0.35f), 29.f);
-	ShopPlace(Design, PanelShadow, FVector2D(104.f, 178.f), FVector2D(1400.f, 656.f));
-	UBorder* PanelFrame = ShopPanel(WidgetTree, ShopColor(TEXT("FFF9E7")), 29.f, ShopColor(TEXT("E8C79C")), 3.f);
-	PanelFrame->SetPadding(FMargin(10.f));
-	ShopPlace(Design, PanelFrame, FVector2D(100.f, 170.f), FVector2D(1400.f, 656.f));
-	UBorder* PanelInner = ShopPanel(WidgetTree, ShopColor(TEXT("FFF3DC")), 22.f, ShopColor(TEXT("F1DDBA")), 2.f);
-	PanelInner->SetPadding(FMargin(0.f));
-	PanelFrame->SetContent(PanelInner);
-	UCanvasPanel* InnerCanvas = WidgetTree->ConstructWidget<UCanvasPanel>();
-	PanelInner->SetContent(InnerCanvas);
+	auto* InnerCanvas = WidgetTree->ConstructWidget<UCanvasPanel>();
+	ShopPlace(Design,InnerCanvas,FVector2D(100,162),FVector2D(1400,708));
 
 	// 页签
 	TabEquipmentButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("TabEquipment"));
@@ -401,8 +370,8 @@ TSharedRef<SWidget> UShopScreenWidget::RebuildWidget()
 	ShopPlace(InnerCanvas, TabIngredientButton, FVector2D(252.f, 34.f), FVector2D(198.f, 60.f));
 
 	// 内容区
-	ContentHost = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("ContentHost"));
-	ShopPlace(InnerCanvas, ContentHost, FVector2D(42.f, 112.f), FVector2D(1316.f, 436.f));
+	Catalog = CreateWidget<UFieldCatalogWidget>(GetOwningPlayer());
+	ShopPlace(InnerCanvas,Catalog,FVector2D(42,119),FVector2D(1316,480));
 
 	// 提示与关闭
 	ToastPanel = ShopPanel(WidgetTree, ShopColor(TEXT("FFF7DF")), 22.f, ShopColor(TEXT("EDBD76")), 2.f);
@@ -411,10 +380,10 @@ TSharedRef<SWidget> UShopScreenWidget::RebuildWidget()
 	ToastText = ShopText(WidgetTree, TEXT("ToastText"), FText(), 18, ShopColor(TEXT("8D5817")));
 	ToastPanel->SetContent(ToastText);
 	ToastPanel->SetVisibility(ESlateVisibility::Collapsed);
-	ShopPlace(InnerCanvas, ToastPanel, FVector2D(470.f, 562.f), FVector2D(420.f, 44.f));
+	ShopPlace(InnerCanvas, ToastPanel, FVector2D(470.f, 621.f), FVector2D(420.f, 44.f));
 
 	InventoryHintText = ShopText(WidgetTree, TEXT("InventoryHint"), FText(), 14, ShopColor(TEXT("8B6B3F")));
-	ShopPlace(InnerCanvas, InventoryHintText, FVector2D(44.f, 596.f), FVector2D(760.f, 30.f));
+	ShopPlace(InnerCanvas, InventoryHintText, FVector2D(44.f, 640.f), FVector2D(760.f, 30.f));
 
 	UButton* CloseButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("CloseButton"));
 	CloseButton->SetStyle(ShopButtonStyle(ShopColor(TEXT("F6C74E")), ShopColor(TEXT("FFF0AC")), 26.f, true));
@@ -422,7 +391,7 @@ TSharedRef<SWidget> UShopScreenWidget::RebuildWidget()
 	CloseText->SetJustification(ETextJustify::Center);
 	CloseButton->SetContent(CloseText);
 	CloseButton->OnClicked.AddDynamic(this, &UShopScreenWidget::OnCloseClicked);
-	ShopPlace(InnerCanvas, CloseButton, FVector2D(1124.f, 566.f), FVector2D(196.f, 62.f));
+	ShopPlace(InnerCanvas, CloseButton, FVector2D(1124.f, 621.f), FVector2D(196.f, 62.f));
 	OwnCloseButton = CloseButton;
 
 	ShopLeaf(WidgetTree, Chrome, FVector2D(132.f, 766.f), 26.f, ShopColor(TEXT("A4BD49")));
@@ -524,6 +493,7 @@ void UShopScreenWidget::OnCloseClicked()
 
 void UShopScreenWidget::SelectTab(bool bNewEquipmentTab)
 {
+	if (Catalog && bEquipmentTab != bNewEquipmentTab) Catalog->Back();
 	bEquipmentTab = bNewEquipmentTab;
 	if (TabEquipmentButton && TabIngredientButton && TabEquipmentText && TabIngredientText)
 	{
@@ -536,7 +506,7 @@ void UShopScreenWidget::SelectTab(bool bNewEquipmentTab)
 		TabEquipmentText->SetColorAndOpacity(FSlateColor(bEquipmentTab ? ShopColor(TEXT("8D5817")) : ShopColor(TEXT("A7814E"))));
 		TabIngredientText->SetColorAndOpacity(FSlateColor(!bEquipmentTab ? ShopColor(TEXT("8D5817")) : ShopColor(TEXT("A7814E"))));
 	}
-	if (ContentHost)
+	if (Catalog)
 	{
 		RebuildContent();
 	}
@@ -574,276 +544,69 @@ void UShopScreenWidget::UpdateMoneyText()
 
 void UShopScreenWidget::RebuildContent()
 {
-	if (!ContentHost)
+	if (!Catalog) return;
+	TArray<FFieldCatalogEntry> Rows;
+	const auto* GI = GetGameInstance<UBaseGameInstance>();
+	const bool bEarly = GI && ShopGrowth::IsKitchen(this) && ShopGrowth::CurrentDay(*GI) < 3;
+	auto SetPrice = [&](FFieldCatalogEntry& Row,int32 Price,const FString& Limit)
 	{
-		return;
-	}
-	ContentHost->ClearChildren();
+		Row.Section = FString::Printf(TEXT("售价   %d 金币"),Price);
+		Row.bCanBuy = Economy && !bEarly && Limit.IsEmpty() && GetMoney() >= Price;
+		if (!Limit.IsEmpty()) Row.Action = Limit;
+		else if (bEarly) Row.Action = TEXT("第三天开始采购");
+		else Row.Action = GetMoney() < Price ? TEXT("金币不足") : TEXT("购买");
+	};
 	if (bEquipmentTab)
 	{
-		RebuildEquipmentCards();
+		const int32 HighestTray = GetHighestTrayTier(Economy);
+		for (const auto& Offer : GShopOffers)
+		{
+			auto& Row = Rows.AddDefaulted_GetRef();
+			Row.ID = Offer.ItemID;
+			Row.Name = Offer.Name;
+			Row.Description = Offer.Desc;
+			const int32 Level = Economy ? Economy->GetOwnedItemCount(Offer.ItemID) : 0;
+			FString Limit;
+			if (Level >= Offer.MaxLevel) Limit = Offer.Kind == EShopOfferKind::Pan ? TEXT("已满级") : TEXT("已拥有");
+			else if (Offer.Kind == EShopOfferKind::Tray && HighestTray > Offer.TrayTier) Limit = TEXT("已有更高档");
+			SetPrice(Row,GetOfferCost(Offer,Level),Limit);
+			if (Offer.Kind == EShopOfferKind::Pan)
+			{
+				Row.Section += FString::Printf(TEXT("     Lv %d / %d"),Level,Offer.MaxLevel);
+				Row.Icon = LoadObject<UTexture2D>(nullptr,TEXT("/Game/_Demo/Textures/ICON/T_UI_Badge_Wok"));
+			}
+			else if (Offer.Kind == EShopOfferKind::Tray)
+				Row.Icon = LoadObject<UTexture2D>(nullptr,TEXT("/Game/_Demo/Textures/UI/dish_full"));
+			else if (GI && GI->foodSystem) Row.Icon = GI->foodSystem->GetFoodIcon(1013);
+		}
+		Catalog->OnPurchase.BindUObject(this,&UShopScreenWidget::BuyEquipment);
 	}
 	else
 	{
-		RebuildIngredientCards();
+		GatherIngredientSources();
+		TArray<int32> IDs;
+		IngredientClasses.GetKeys(IDs);
+		IDs.Sort();
+		for (int32 ID : IDs)
+		{
+			bool bSold = false;
+			const int32 Price = GetIngredientPrice(ID,bSold);
+			if (!bSold || Price <= 0) continue;
+			const auto* Info = IngredientRows.FindChecked(ID).GetRow<FItemActorInfo>(TEXT("Shop"));
+			if (!Info || Info->bWildOnly) continue;
+			auto& Row = Rows.AddDefaulted_GetRef();
+			Row.ID = ID;
+			Row.Name = GetItemDisplayNameSafe(ID);
+			Row.Icon = Info->Icon;
+			Row.Description = Info->ItemDes != Row.Name ? Info->ItemDes : FString();
+			Row.Description += TEXT("\n购买后放入背包。");
+			SetPrice(Row,Price,FString());
+		}
+		Catalog->OnPurchase.BindUObject(this,&UShopScreenWidget::BuyIngredient);
 	}
+	const FString Title = FString::Printf(TEXT("%s    %d"),bEquipmentTab ? TEXT("设备") : TEXT("食材"),Rows.Num());
+	Catalog->SetEntries(Title,MoveTemp(Rows),true);
 }
-
-void UShopScreenWidget::RebuildEquipmentCards()
-{
-	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
-	UUniformGridPanel* Grid = WidgetTree->ConstructWidget<UUniformGridPanel>();
-	Grid->SetMinDesiredSlotWidth(410.f);
-	Grid->SetMinDesiredSlotHeight(204.f);
-	Scroll->AddChild(Grid);
-	ShopPlace(ContentHost, Scroll, FVector2D(0.f, 0.f), FVector2D(1316.f, 436.f));
-
-	const int32 HighestTray = GetHighestTrayTier(Economy);
-	const int32 OfferCount = UE_ARRAY_COUNT(GShopOffers);
-	for (int32 Index = 0; Index < OfferCount; ++Index)
-	{
-		const FShopOffer& Offer = GShopOffers[Index];
-		const int32 Level = Economy ? Economy->GetOwnedItemCount(Offer.ItemID) : 0;
-
-		bool bOwned = Level > 0;
-		bool bSuperseded = false;
-		if (Offer.Kind == EShopOfferKind::Tray)
-		{
-			bOwned = Level > 0;
-			bSuperseded = HighestTray > Offer.TrayTier;
-		}
-
-		const bool bMaxed = bOwned || Level >= Offer.MaxLevel;
-		const bool bButtonEnabled = !bMaxed && !bSuperseded;
-
-		FString Status;
-		FString ButtonLabel;
-		if (Offer.Kind == EShopOfferKind::Pan)
-		{
-			Status = FString::Printf(TEXT("Lv %d / %d"), Level, Offer.MaxLevel);
-			ButtonLabel = bMaxed ? TEXT("已满级") : TEXT("升级");
-		}
-		else if (Offer.Kind == EShopOfferKind::Juicer)
-		{
-			Status = bOwned ? TEXT("已安装") : TEXT("未安装");
-			ButtonLabel = bMaxed ? TEXT("已安装") : TEXT("购买");
-		}
-		else
-		{
-			Status = bOwned ? TEXT("已拥有") : (bSuperseded ? TEXT("已有更高档") : TEXT("未拥有"));
-			ButtonLabel = bOwned ? TEXT("已拥有") : (bSuperseded ? TEXT("已有更高档") : TEXT("购买"));
-		}
-
-		UWidget* Card = BuildOfferCard(Index, Level, Status, bButtonEnabled, ButtonLabel);
-		UUniformGridSlot* GridSlot = Grid->AddChildToUniformGrid(Card, Index / 3, Index % 3);
-		GridSlot->SetHorizontalAlignment(HAlign_Fill);
-		GridSlot->SetVerticalAlignment(VAlign_Fill);
-	}
-}
-
-UWidget* UShopScreenWidget::BuildOfferCard(int32 OfferIndex, int32 Level, const FString& StatusText,
-	bool bButtonEnabled, const FString& ButtonLabel)
-{
-	const FShopOffer& Offer = GShopOffers[OfferIndex];
-	const FShopPalette Palette = GetShopPalette(OfferIndex);
-	const int32 Cost = GetOfferCost(Offer, Level);
-	const bool bAffordable = GetMoney() >= Cost;
-
-	UBorder* Card = ShopPanel(WidgetTree, Palette.Fill, 22.f, Palette.Rim, 2.f);
-	Card->SetPadding(FMargin(18.f, 12.f));
-	Card->SetClipping(EWidgetClipping::ClipToBounds);
-	Card->SetVisibility(ESlateVisibility::Visible);
-
-	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
-	Card->SetContent(Column);
-
-	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>();
-	Column->AddChildToVerticalBox(Header);
-	Header->AddChildToHorizontalBox(ShopText(WidgetTree, NAME_None, FText::FromString(Offer.Name), 24, Palette.Ink, 2));
-	FillSpacer(WidgetTree, Header);
-
-	UBorder* Pill = ShopPanel(WidgetTree, FMath::Lerp(Palette.Fill, FLinearColor::White, 0.45f), 12.f, Palette.Rim, 1.5f);
-	Pill->SetPadding(FMargin(10.f, 2.f));
-	Pill->SetHorizontalAlignment(HAlign_Center);
-	Pill->SetVerticalAlignment(VAlign_Center);
-	Pill->SetContent(ShopText(WidgetTree, NAME_None, FText::FromString(StatusText), 13, Palette.Ink));
-	Header->AddChildToHorizontalBox(Pill);
-
-	FString Description = Offer.Desc;
-	if (Offer.Kind == EShopOfferKind::Juicer)
-		if (const auto* GI = GetGameInstance<UBaseGameInstance>(); GI && GI->foodSystem)
-		{
-			TArray<FString> Names;
-			for (int32 ID : GI->foodSystem->GetFoodIDsByMachine(EconomyShopItemIDs::Juicer))
-			{
-				const FMenuData Dish = GI->foodSystem->GetMenuData(ID);
-				if (Dish.MachineID == EconomyShopItemIDs::Juicer && Dish.Price > 0) Names.Add(Dish.FoodName);
-			}
-			if (!Names.IsEmpty()) Description += FString::Join(Names, TEXT("、"));
-		}
-	UTextBlock* Desc = ShopText(WidgetTree, NAME_None, FText::FromString(Description), 13, ShopColor(TEXT("645039")));
-	Desc->SetAutoWrapText(true);
-	Desc->SetWrapTextAt(390.f);
-	if (UVerticalBoxSlot* DescSlot = Column->AddChildToVerticalBox(Desc))
-	{
-		DescSlot->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
-	}
-
-	USpacer* VerticalFill = WidgetTree->ConstructWidget<USpacer>();
-	if (UVerticalBoxSlot* FillSlot = Column->AddChildToVerticalBox(VerticalFill))
-	{
-		FillSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	}
-
-	UHorizontalBox* Bottom = WidgetTree->ConstructWidget<UHorizontalBox>();
-	Column->AddChildToVerticalBox(Bottom);
-	UTextBlock* PriceText = ShopText(WidgetTree, NAME_None, FText::FromString(FString::Printf(TEXT("¥ %d"), Cost)), 26,
-		bAffordable ? ShopColor(TEXT("8D5817")) : ShopColor(TEXT("B0563C")), 1);
-	Bottom->AddChildToHorizontalBox(PriceText);
-	FillSpacer(WidgetTree, Bottom);
-
-	UShopBuyButton* BuyButton = WidgetTree->ConstructWidget<UShopBuyButton>();
-	BuyButton->InitOffer(this, Offer.ItemID, true);
-	BuyButton->SetStyle(ShopButtonStyle(ShopColor(TEXT("F6C74E")), ShopColor(TEXT("FFF0AC")), 20.f, true));
-	UTextBlock* BuyText = ShopText(WidgetTree, NAME_None, FText::FromString(ButtonLabel), 17,
-		bButtonEnabled ? ShopColor(TEXT("8D5817")) : ShopColor(TEXT("9C8A6D")), 1);
-	BuyText->SetJustification(ETextJustify::Center);
-	BuyButton->SetContent(BuyText);
-	BuyButton->SetIsEnabled(bButtonEnabled);
-	USizeBox* ButtonSize = WidgetTree->ConstructWidget<USizeBox>();
-	ButtonSize->SetWidthOverride(136.f);
-	ButtonSize->SetHeightOverride(46.f);
-	ButtonSize->SetContent(BuyButton);
-	Bottom->AddChildToHorizontalBox(ButtonSize);
-
-	return Card;
-}
-
-void UShopScreenWidget::RebuildIngredientCards()
-{
-	GatherIngredientSources();
-
-	UScrollBox* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
-	UUniformGridPanel* Grid = WidgetTree->ConstructWidget<UUniformGridPanel>();
-	Grid->SetMinDesiredSlotWidth(316.f);
-	Grid->SetMinDesiredSlotHeight(206.f);
-	Scroll->AddChild(Grid);
-	ShopPlace(ContentHost, Scroll, FVector2D(0.f, 0.f), FVector2D(1316.f, 436.f));
-
-	TArray<int32> ItemIDs;
-	IngredientClasses.GetKeys(ItemIDs);
-	ItemIDs.Sort();
-
-	int32 Placed = 0;
-	for (int32 ItemID : ItemIDs)
-	{
-		bool bAvailable = false;
-		const int32 Price = GetIngredientPrice(ItemID, bAvailable);
-		if (!bAvailable || Price <= 0)
-		{
-			continue;
-		}
-
-		const FDataTableRowHandle* RowHandle = IngredientRows.Find(ItemID);
-		const FItemActorInfo* Info = RowHandle ? RowHandle->GetRow<FItemActorInfo>(TEXT("ShopScreenWidget::RebuildIngredientCards")) : nullptr;
-		const FString ItemName = GetItemDisplayNameSafe(ItemID);
-		UTexture2D* Icon = Info ? Info->Icon.Get() : nullptr;
-		const bool bWildOnly = Info ? Info->bWildOnly : false;
-
-		UWidget* Card = BuildIngredientCard(ItemID, ItemName, Icon, bWildOnly, Price, GetMoney() >= Price);
-		UUniformGridSlot* GridSlot = Grid->AddChildToUniformGrid(Card, Placed / 4, Placed % 4);
-		GridSlot->SetHorizontalAlignment(HAlign_Fill);
-		GridSlot->SetVerticalAlignment(VAlign_Fill);
-		++Placed;
-	}
-
-	if (Placed == 0)
-	{
-		UTextBlock* Empty = ShopText(WidgetTree, NAME_None,
-			FText::FromString(TEXT("暂时没有可上架的食材：请检查物品表与食材蓝图。")), 18, ShopColor(TEXT("8B6B3F")));
-		ShopPlace(ContentHost, Empty, FVector2D(20.f, 20.f), FVector2D(800.f, 40.f));
-	}
-}
-
-UWidget* UShopScreenWidget::BuildIngredientCard(int32 ItemID, const FString& ItemName, UTexture2D* Icon,
-	bool bWildOnly, int32 Price, bool bAffordable)
-{
-	const FShopPalette Palette = GetShopPalette(ItemID + 1);
-
-	UBorder* Card = ShopPanel(WidgetTree, Palette.Fill, 22.f, Palette.Rim, 2.f);
-	Card->SetPadding(FMargin(16.f, 12.f));
-	Card->SetClipping(EWidgetClipping::ClipToBounds);
-	Card->SetVisibility(ESlateVisibility::Visible);
-	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
-	Card->SetContent(Column);
-
-	UHorizontalBox* Header = WidgetTree->ConstructWidget<UHorizontalBox>();
-	Column->AddChildToVerticalBox(Header);
-
-	USizeBox* ItemIconBox = WidgetTree->ConstructWidget<USizeBox>();
-	ItemIconBox->SetWidthOverride(58.f);
-	ItemIconBox->SetHeightOverride(58.f);
-	UImage* IconImage = WidgetTree->ConstructWidget<UImage>();
-	if (Icon)
-	{
-		IconImage->SetBrushFromTexture(Icon, true);
-	}
-	IconImage->SetVisibility(ESlateVisibility::HitTestInvisible);
-	ItemIconBox->SetContent(IconImage);
-	Header->AddChildToHorizontalBox(ItemIconBox);
-
-	UVerticalBox* NameColumn = WidgetTree->ConstructWidget<UVerticalBox>();
-	if (UHorizontalBoxSlot* NameSlot = Header->AddChildToHorizontalBox(NameColumn))
-	{
-		NameSlot->SetPadding(FMargin(10.f, 2.f, 0.f, 0.f));
-		NameSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	}
-	UTextBlock* NameText = ShopText(WidgetTree, NAME_None, FText::FromString(ItemName), 19, Palette.Ink, 1);
-	NameText->SetAutoWrapText(true);
-	NameText->SetWrapTextAt(190.f);
-	NameColumn->AddChildToVerticalBox(NameText);
-
-	UBorder* TagPill = ShopPanel(WidgetTree, FMath::Lerp(Palette.Fill, FLinearColor::White, 0.45f), 10.f, Palette.Rim, 1.2f);
-	TagPill->SetPadding(FMargin(8.f, 1.f));
-	TagPill->SetHorizontalAlignment(HAlign_Left);
-	TagPill->SetVerticalAlignment(VAlign_Center);
-	TagPill->SetContent(ShopText(WidgetTree, NAME_None,
-		FText::FromString(bWildOnly ? TEXT("野外食材") : TEXT("厨房食材")), 11, Palette.Ink));
-	if (UVerticalBoxSlot* TagSlot = NameColumn->AddChildToVerticalBox(TagPill))
-	{
-		TagSlot->SetPadding(FMargin(0.f, 4.f, 0.f, 0.f));
-		TagSlot->SetHorizontalAlignment(HAlign_Left);
-	}
-
-	USpacer* VerticalFill = WidgetTree->ConstructWidget<USpacer>();
-	if (UVerticalBoxSlot* FillSlot = Column->AddChildToVerticalBox(VerticalFill))
-	{
-		FillSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	}
-
-	UHorizontalBox* Bottom = WidgetTree->ConstructWidget<UHorizontalBox>();
-	Column->AddChildToVerticalBox(Bottom);
-	UTextBlock* PriceText = ShopText(WidgetTree, NAME_None, FText::FromString(FString::Printf(TEXT("¥ %d"), Price)), 22,
-		bAffordable ? ShopColor(TEXT("8D5817")) : ShopColor(TEXT("B0563C")), 1);
-	Bottom->AddChildToHorizontalBox(PriceText);
-	FillSpacer(WidgetTree, Bottom);
-
-	UShopBuyButton* BuyButton = WidgetTree->ConstructWidget<UShopBuyButton>();
-	BuyButton->InitOffer(this, ItemID, false);
-	BuyButton->SetStyle(ShopButtonStyle(ShopColor(TEXT("F6C74E")), ShopColor(TEXT("FFF0AC")), 18.f, true));
-	UTextBlock* BuyText = ShopText(WidgetTree, NAME_None, FText::FromString(TEXT("购买")), 16, ShopColor(TEXT("8D5817")), 1);
-	BuyText->SetJustification(ETextJustify::Center);
-	BuyButton->SetContent(BuyText);
-	USizeBox* ButtonSize = WidgetTree->ConstructWidget<USizeBox>();
-	ButtonSize->SetWidthOverride(108.f);
-	ButtonSize->SetHeightOverride(42.f);
-	ButtonSize->SetContent(BuyButton);
-	Bottom->AddChildToHorizontalBox(ButtonSize);
-
-	return Card;
-}
-
-
 
 void UShopScreenWidget::BuyEquipment(int32 ItemID)
 {

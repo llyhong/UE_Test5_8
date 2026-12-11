@@ -196,8 +196,14 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
 	TArray<int32> GetDailyMenu() const { return DailyMenuIDs; }
+	FSimpleMulticastDelegate OnDailyMenuRefreshed;
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
 	bool IsDailyMenuEditable() const;
+	bool CanEditDish(int32 FoodID) const;
+	bool IsResearchedMenuDish(int32 FoodID) const;
+	int32 GetDiscoveryDish(bool bListedOnly) const;
+	bool HasPendingDish(int32 FoodID) const;
+	bool HasUnpromisedIngredients(int32 FoodID) const;
 	/** True when every ingredient has a live source, even if today's dispenser is currently empty. */
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
 	bool CanPrepareDishToday(int32 FoodID) const;

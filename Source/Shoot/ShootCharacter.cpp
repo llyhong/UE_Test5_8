@@ -1,6 +1,7 @@
  // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "ShootCharacter.h"
+#include "UI/DailyMenuWall.h"
 #include "Game/TutorialTaskManager.h"
 #include "Engine/LocalPlayer.h"
 #include "UI/CheckoutHintWidget.h"
@@ -49,6 +50,8 @@
 #include "Machine/StorageWarehouse.h"
 #include "Machine/Microwave.h"
 #include "Game/ShopGrowth.h"
+#include "Game/BusinessSimulation.h"
+#include "Game/BusinessTime.h"
 #include "UI/KitchenFridgeWidget.h"
 #include "Event/PestActor.h"
 #include "Dining/DiningMessActor.h"
@@ -2118,6 +2121,17 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 		OutOptions.Add(MoveTemp(Option));
 	};
 
+	TArray<AActor*> NearbyMenuWalls;
+	GetOverlappingActors(NearbyMenuWalls, ADailyMenuWall::StaticClass());
+	for (AActor* NearbyWall : NearbyMenuWalls)
+	{
+		auto* Board = CastChecked<ADailyMenuWall>(NearbyWall);
+		if (Board->InReach(*this))
+			AddOption(TierWorld, DistTo(Board), TEXT("编辑今日菜单"), Board, [this, Board]()
+			{
+				return Board->Open(Cast<APlayerController>(GetController()));
+			});
+	}
 	bool bCanCollectPayment = false;
 	AGuestCharacter* Following = nullptr;
 	TArray<AGuestCharacter*, TInlineAllocator<4>> Arrivals;
@@ -2248,7 +2262,8 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	// 手上拿着东西时，"把手上的东西交出去"比脚边任何东西都更符合意图。
 	if (PickingItem && !PickingItem->bIsDirtyPlate)
 	{
-		if (OverlappingResearchStove && !PickingItem->bNeedsReheating)
+		// 食谱册已并入厨房研究炉（同一 Actor 挂 RecipeJournal Tag）：Journal 身份不再屏蔽投料。
+		if (OverlappingResearchStove && PickingItem->IsLooseIngredient() && !PickingItem->bNeedsReheating)
 		{
 			AddOption(TierHandover, DistTo(OverlappingResearchStove), TEXT("投入研究炉"), OverlappingResearchStove, [this]()
 			{
@@ -2337,9 +2352,14 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	// 大门：开门营业
 	if (OverlappingGate)
 	{
-		AddOption(TierWorld, DistTo(OverlappingGate), TEXT("开门营业"), OverlappingGate, [this]()
+		const auto* Kitchen = GetGameInstance<UBaseGameInstance>();
+		auto* Clock = Kitchen && Kitchen->businessSimulation ? Kitchen->businessSimulation->TimeSystem.Get() : nullptr;
+		const bool bRest = Clock && Clock->GetBusinessDayNumber() == 1 && Clock->IsEndOfDayReached()
+			&& UGameplayStatics::GetCurrentLevelName(this) == TEXT("Kitchen_New");
+		AddOption(TierWorld, DistTo(OverlappingGate), bRest ? TEXT("休息，进入第二天") : TEXT("开门营业"), OverlappingGate, [this, bRest, Clock]()
 		{
-			OverlappingGate->OpenBusiness();
+			if (bRest) Clock->BeginNextBusinessDay();
+			else OverlappingGate->OpenBusiness();
 			return true;
 		});
 	}
@@ -2394,42 +2414,12 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 		});
 	}
 
-	// 研究炉（空手）：配方凑齐 → 手动开始研究；炉内有残留食材 → 清空；空炉 → 查看菜谱。
-	// 三种状态互斥：同层同目标的选项排序不稳定，同时挂多个会导致按 E 行为随机
-	if (OverlappingResearchStove && !PickingItem)
+	if (OverlappingResearchStove && (!PickingItem || GetEquippedBasket()))
 	{
-		AResearchStove* Stove = OverlappingResearchStove;
-		if (!Stove->bResearching && Stove->FindMatchingRecipeIndex() != INDEX_NONE)
-		{
-			AddOption(TierWorld, DistTo(Stove), TEXT("开始研究"), Stove, [Stove]()
-			{
-				return Stove->TryStartMatchingResearch();
-			});
-		}
-		else if (!Stove->bResearching && Stove->StoredItemIDs.Num() > 0)
-		{
-			AddOption(TierWorld, DistTo(Stove), TEXT("清空研究炉"), Stove, [Stove]()
-			{
-				Stove->ClearFoods();
-				if (GEngine)
-				{
-					GEngine->AddOnScreenDebugMessage(-1, 2.f, FColor::Yellow, TEXT("[研究炉] 已清空炉内食材"));
-				}
-				return true;
-			});
-		}
-		else
-		{
-			AddOption(TierWorld, DistTo(Stove), TEXT("查看菜谱"), Stove, [this]()
-			{
-				if (APlayerController* PC = Cast<APlayerController>(GetController()))
-				{
-					URecipeBookWidget::ToggleForPlayer(PC);
-					return true;
-				}
-				return false;
-			});
-		}
+		AResearchStove* Station = OverlappingResearchStove;
+		if (!Station->bResearching)
+			AddOption(TierWorld, DistTo(Station), TEXT("翻开菜谱册"), Station,
+				[this, Station]() { return Station->OpenStation(this); });
 	}
 
 	// 灶台/锅：煮好了 → 出锅（切菜生成物需要先放下手上的东西）
@@ -2711,7 +2701,7 @@ void AShootCharacter::RefreshInteractionPromptTarget()
 			if (!Options.IsEmpty())
 			{
 				InteractionPromptTarget = Options[0].Target;
-				if (Cast<AMicrowave>(InteractionPromptTarget) || (OverlappingWarehouse && InteractionPromptTarget == OverlappingWarehouse
+				if (Cast<ADailyMenuWall>(InteractionPromptTarget) || Cast<AMicrowave>(InteractionPromptTarget) || (OverlappingWarehouse && InteractionPromptTarget == OverlappingWarehouse
 					&& (!PickingItem || PickingItem->IsFinishedMeal()) && ShopGrowth::IsKitchen(this)))
 					ReceptionPrompt = TEXT("E  ") + Options[0].Name;
 				bCheckoutSelected = Options[0].Name == TEXT("收钱");
@@ -2783,6 +2773,12 @@ void AShootCharacter::UpdateInteractionPrompt()
 		InteractionPrompt->InitWidget();
 		if (auto* Label = Cast<UInteractionPromptWidget>(InteractionPrompt->GetUserWidgetObject()))
 			Label->SetTossHint(ReceptionPrompt, true);
+		if (const auto* MenuWall = Cast<ADailyMenuWall>(Target))
+		{
+			InteractionPrompt->SetPivot(FVector2D(.5f,1.f));
+			InteractionPrompt->SetWorldLocation(MenuWall->GetPromptLocation());
+			return;
+		}
 		const AChairSeat* Seat = Cast<AChairSeat>(Target);
 		const FVector Position = Seat ? Seat->GetSitTransform().GetLocation() : Target->GetActorLocation();
 		InteractionPrompt->SetWorldLocation(Position + FVector(0, 0, Seat ? 85 : 110));
@@ -3820,7 +3816,9 @@ void AShootCharacter::TryDiscoverItem(AItemActor* Item)
 		{
 			if (APlayerController* PC = Cast<APlayerController>(GetController()))
 			{
-				UDiscoveryToastWidget::ShowForPlayer(PC, OutInfo);
+				if (Item->GetItemID() == 10 || Item->GetItemID() == 11)
+					ShowSimpleToast(OutInfo.DisplayName, OutInfo.Description, FLinearColor(.85f,.75f,.48f));
+				else UDiscoveryToastWidget::ShowForPlayer(PC, OutInfo);
 			}
 		}
 	}
@@ -3934,6 +3932,8 @@ bool AShootCharacter::StoreHarvestInBasket(AItemActor* Fruit, int32 Quantity)
 	}
 
 	const int32 HarvestedID = Fruit->GetItemID();
+	const FName HarvestKey = Fruit->ItemInfoRow.RowName;
+	const auto* HarvestInfo = Fruit->ItemInfoRow.GetRow<FItemActorInfo>(TEXT("Harvest"));
 	if (!Basket->TryAddItem(Fruit, Quantity))
 	{
 		if (GEngine)
@@ -3942,6 +3942,12 @@ bool AShootCharacter::StoreHarvestInBasket(AItemActor* Fruit, int32 Quantity)
 				FString::Printf(TEXT("[背包] 已满（%d/%d），先回仓库放下再采"), Basket->GetUsedCount(), Basket->BasketCapacity));
 		}
 		return false;
+	}
+	if (auto* GI = GetGameInstance<UBaseGameInstance>(); GI && HarvestInfo)
+	{
+		FDiscoveryInfo Found;
+		if (GI->MarkItemDiscovered(HarvestKey, *HarvestInfo, Found) && (HarvestedID == 10 || HarvestedID == 11))
+			ShowSimpleToast(Found.DisplayName, Found.Description, FLinearColor(.85f,.75f,.48f));
 	}
 	ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::HarvestQuest, HarvestedID, Basket, Quantity);
 	return true;

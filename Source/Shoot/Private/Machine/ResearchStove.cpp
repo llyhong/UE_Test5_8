@@ -1,6 +1,12 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "Machine/ResearchStove.h"
+#include "Machine/ResearchCartVisual.h"
+#include "UI/TrialKitchenWidget.h"
+#include "UI/RecipeBookWidget.h"
+#include "Game/MenuShopping.h"
+#include "MySaveGame.h"
+#include "Item/OutdoorBasket.h"
 #include "Game/ShopGrowth.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -12,7 +18,9 @@
 #include "Engine/LocalPlayer.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Item/ItemActor.h"
+#include "Item/FoodSpawner.h"
 #include "ShootCharacter.h"
 #include "Interaction/InteractionConfig.h"
 #include "Game/BaseGameInstance.h"
@@ -30,6 +38,11 @@ AResearchStove::AResearchStove()
 	// 炉子外观模型作为根组件，交互球挂在其上
 	StoveMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("StoveMesh"));
 	RootComponent = StoveMesh;
+	SampleMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TraySample"));
+	SampleMesh->SetupAttachment(StoveMesh);
+	SampleMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	SampleMesh->SetRelativeLocation(FVector(0,0,95));
+	SampleMesh->SetVisibility(false);
 
 	InteractionSphere = CreateDefaultSubobject<USphereComponent>(TEXT("InteractionSphere"));
 	InteractionSphere->SetupAttachment(RootComponent);
@@ -80,6 +93,23 @@ void AResearchStove::ApplyInteractionScale()
 void AResearchStove::BeginPlay()
 {
 	Super::BeginPlay();
+	if (ActorHasTag(TEXT("ForestTrial")))
+	{
+		StoveMesh->SetVisibility(false,false);
+		CartVisual = NewObject<UResearchCartVisual>(this);
+		CartVisual->Setup(this,GetActorTransform(),false);
+		if (auto* GI = GetGameInstance<UBaseGameInstance>(); GI && GI->foodSystem)
+			for (int32 DishID : GI->foodSystem->GetAllFoodIDs())
+			{
+				const auto Menu = GI->foodSystem->GetMenuData(DishID);
+				const bool bPan = Menu.MachineID == 1001 && DishID != 1014;
+				if ((!bPan && DishID != 1014 && DishID != 1015 && DishID != 1016) || Menu.MenuItems.IsEmpty()) continue;
+				auto& Recipe = Recipes.AddDefaulted_GetRef();
+				Recipe.RequiredItems = Menu.MenuItems;
+				Recipe.UnlockFoodID = DishID;
+				Recipe.Method = bPan ? ETrialMethod::Fry : DishID == 1014 ? ETrialMethod::Roast : ETrialMethod::Boil;
+			}
+	}
 
 	// 统一交互尺度：强制覆盖蓝图里残留的旧半径
 	ApplyInteractionScale();
@@ -106,6 +136,11 @@ void AResearchStove::BeginPlay()
 void AResearchStove::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	if (CartVisual)
+	{
+		CartVisual->Display(Method,StoredItemIDs);
+		if (bResearching && ResearchTotalTime > 0) CartVisual->Animate(1.f-ResearchRemainTime/ResearchTotalTime);
+	}
 
 	if (!bResearching)
 	{
@@ -115,6 +150,11 @@ void AResearchStove::Tick(float DeltaTime)
 	}
 
 	ResearchRemainTime -= DeltaTime;
+	if (SampleMesh->IsVisible() && Method == ETrialMethod::Roast)
+	{
+		const float T = FMath::Clamp(ResearchRemainTime / ResearchTotalTime, 0.f, 1.f);
+		SampleMesh->SetVectorParameterValueOnMaterials(TEXT("Color"), FVector(.36f+.64f*T,.12f+.88f*T,.06f+.94f*T));
+	}
 	if (ResearchRemainTime <= 0.f)
 	{
 		ResearchRemainTime = 0.f;
@@ -158,49 +198,17 @@ bool AResearchStove::AddFood(AItemActor* Food)
 		return false;
 	}
 
-	// 只有当投入后仍有可能凑成某条配方时才接受，避免玩家把食材白白扔进炉里
-	if (!CanAcceptItem(ItemID))
+	if (!Food->IsLooseIngredient() || !CanAcceptItem(ItemID))
 	{
-		UE_LOG(LogTemp, Log, TEXT("[ResearchStove] 投入失败：加入 ItemID=%d 后无法凑成任何新配方（炉内 %d 份）"),
-			ItemID, StoredItemIDs.Num());
-
-		// 区分"配方全研究完了"与"这个食材不对"，并把离达成最近的配方缺什么告诉玩家，
-		// 否则玩家只能盲试（配方是数据表里手配的组合，没有提示几乎猜不到）
-		TMap<int32, int32> MissingItems;
-		int32 BestRecipeIndex = INDEX_NONE;
-		if (GetMissingItemsForBestRecipe(MissingItems, BestRecipeIndex))
-		{
-			const FString MissingText = DescribeMissingItems(MissingItems);
-			const FString RecipeName = Recipes[BestRecipeIndex].RecipeName.IsEmpty()
-				? FString::Printf(TEXT("配方 %d"), BestRecipeIndex + 1)
-				: Recipes[BestRecipeIndex].RecipeName;
-			NotifyLocalPlayers(TEXT("研究炉"),
-				FString::Printf(TEXT("这个食材配不上炉里的组合。最近的配方「%s」%s"),
-					*RecipeName,
-					MissingText.IsEmpty()
-						? TEXT("已经凑齐了，空手在炉前按 E 开始研究")
-						: *FString::Printf(TEXT("还缺：%s"), *MissingText)),
-				FLinearColor(0.95f, 0.78f, 0.35f, 1.f));
-		}
-		else
-		{
-			NotifyLocalPlayers(TEXT("研究炉"), TEXT("所有配方都已研究完成。"), FLinearColor(0.55f, 0.9f, 0.6f, 1.f));
-			OnResearchFailed(TEXT("AllResearched"));
-			return false;
-		}
-
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 2.f, FColor::Yellow,
-				TEXT("[研究炉] 这个食材凑不出任何新配方（可先清空炉内食材）"));
-		}
-		OnResearchFailed(TEXT("NoRecipe"));
+		OnResearchFailed(TEXT("TrayUnavailable"));
 		return false;
 	}
-
-	// 食材投入炉中即被消耗
 	StoredItemIDs.Add(ItemID);
-	Food->Destroy();
+	// 暂存而非销毁：研究失败/清炉时退还食材
+	Food->SetActorEnableCollision(false);
+	Food->SetActorHiddenInGame(true);
+	Food->SetOwner(this);
+	HeldFoodActors.Add(Food);
 	ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::ResearchItem, ItemID, this);
 
 	UE_LOG(LogTemp, Log, TEXT("[ResearchStove] 投入食材 ItemID=%d，炉内共 %d 份"), ItemID, StoredItemIDs.Num());
@@ -219,24 +227,81 @@ bool AResearchStove::TryStartMatchingResearch()
 		return false;
 	}
 
-	const int32 MatchIndex = FindMatchingRecipeIndex();
-	if (MatchIndex == INDEX_NONE)
-	{
-		return false;
-	}
-
-	StartResearch(MatchIndex);
+	if (IsJournalOnly() || StoredItemIDs.IsEmpty()) return false;
+	StartResearch(INDEX_NONE);
 	return true;
 }
 
 void AResearchStove::ClearFoods()
 {
+	SampleMesh->SetVisibility(false);
+	RefundHeldFoods();
 	StoredItemIDs.Empty();
 	bResearching = false;
 	ResearchRemainTime = 0.f;
 	ResearchTotalTime = 0.f;
 	ActiveRecipeIndex = INDEX_NONE;
 	UpdateProgressWidget();
+}
+
+void AResearchStove::ConsumeHeldFoods()
+{
+	for (const TWeakObjectPtr<AItemActor>& Weak : HeldFoodActors)
+	{
+		if (AItemActor* Food = Weak.Get())
+		{
+			Food->Destroy();
+		}
+	}
+	HeldFoodActors.Reset();
+	HeldFoodStock.Reset();
+}
+
+void AResearchStove::RefundHeldFoods()
+{
+	UWorld* World = GetWorld();
+	int32 Slot = 0;
+	// 1) 手持投入的实物：恢复可见/可拾取，散落在炉前
+	for (const TWeakObjectPtr<AItemActor>& Weak : HeldFoodActors)
+	{
+		AItemActor* Food = Weak.Get();
+		if (!IsValid(Food) || Food->IsActorBeingDestroyed()) continue;
+		const FVector Drop = GetActorLocation() + GetActorForwardVector() * 70.f
+			+ FVector(0.f, (Slot % 2 ? 1.f : -1.f) * 40.f * (Slot / 2 + 1), 30.f);
+		Food->SetOwner(nullptr);
+		Food->SetActorHiddenInGame(false);
+		Food->SetActorEnableCollision(true);
+		Food->SetActorLocation(Drop);
+		Food->bPickable = true;
+		Food->SetItemState(EItemState::EIS_Idle);
+		++Slot;
+	}
+	HeldFoodActors.Reset();
+	// 2) 册内选料（篮子/冰箱来源）：按记录生成等价实物丢在炉前，捡到即退还
+	if (World && HeldFoodStock.Num() > 0)
+	{
+		// ID → 物品类：走项目惯例，取食材箱（AFoodSpawner）配置的 SpawnItemActorClass
+		TMap<int32, TSubclassOf<AItemActor>> ClassByID;
+		for (TActorIterator<AFoodSpawner> It(World); It; ++It)
+		{
+			const TSubclassOf<AItemActor> Type = It->SpawnItemActorClass;
+			if (!Type) continue;
+			const AItemActor* CDO = Type->GetDefaultObject<AItemActor>();
+			if (CDO && CDO->GetItemID() >= 0) ClassByID.Add(CDO->GetItemID(), Type);
+		}
+		for (const TPair<int32,bool>& Pair : HeldFoodStock)
+		{
+			const TSubclassOf<AItemActor>* Found = ClassByID.Find(Pair.Key);
+			if (!Found) continue;
+			const FVector Drop = GetActorLocation() + GetActorForwardVector() * 70.f
+				+ FVector(0.f, (Slot % 2 ? 1.f : -1.f) * 40.f * (Slot / 2 + 1), 30.f);
+			FActorSpawnParameters SpawnParams;
+			SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			World->SpawnActor<AItemActor>(*Found, FTransform(FRotator::ZeroRotator, Drop), SpawnParams);
+			++Slot;
+		}
+	}
+	HeldFoodStock.Reset();
 }
 
 int32 AResearchStove::FindMatchingRecipeIndex() const
@@ -261,8 +326,7 @@ int32 AResearchStove::FindMatchingRecipeIndex() const
 			continue;
 		}
 
-		// 已解锁的菜谱不再参与匹配：否则同一组合会反复研究、白白烧掉食材
-		if (IsRecipeAlreadyUnlocked(Recipe.UnlockFoodID))
+		if (Recipe.Method != Method)
 		{
 			continue;
 		}
@@ -292,50 +356,7 @@ int32 AResearchStove::FindMatchingRecipeIndex() const
 
 bool AResearchStove::CanAcceptItem(int32 ItemID) const
 {
-	if (Recipes.Num() == 0)
-	{
-		return false; // 未配置任何配方：不接受投入，避免白白销毁食材
-	}
-
-	// 模拟"投入之后"的炉内食材数量
-	TMap<int32, int32> Counts;
-	for (const int32 ID : StoredItemIDs)
-	{
-		Counts.FindOrAdd(ID)++;
-	}
-	Counts.FindOrAdd(ItemID)++;
-
-	for (const FResearchRecipe& Recipe : Recipes)
-	{
-		if (Recipe.RequiredItems.Num() == 0)
-		{
-			continue;
-		}
-
-		if (IsRecipeAlreadyUnlocked(Recipe.UnlockFoodID))
-		{
-			continue;
-		}
-
-		// 该配方在"容忍多余食材"意义下仍可达成：每种已投入食材都被该配方需要，且数量不超过需求
-		bool bPossible = true;
-		for (const TPair<int32, int32>& Have : Counts)
-		{
-			const int32* Need = Recipe.RequiredItems.Find(Have.Key);
-			if (!Need || Have.Value > *Need)
-			{
-				bPossible = false;
-				break;
-			}
-		}
-
-		if (bPossible)
-		{
-			return true;
-		}
-	}
-
-	return false;
+	return !IsJournalOnly() && !bResearching && ItemID >= 0 && StoredItemIDs.Num() < TrayCapacity;
 }
 
 bool AResearchStove::GetMissingItemsForBestRecipe(TMap<int32, int32>& OutMissingItems, int32& OutRecipeIndex) const
@@ -386,30 +407,30 @@ bool AResearchStove::GetMissingItemsForBestRecipe(TMap<int32, int32>& OutMissing
 	return OutRecipeIndex != INDEX_NONE;
 }
 
-void AResearchStove::StartResearch(int32 RecipeIndex)
+bool AResearchStove::OpenStation(AShootCharacter* Cook)
 {
-	if (!Recipes.IsValidIndex(RecipeIndex))
-	{
-		return;
-	}
+	auto* PC = Cook ? Cast<APlayerController>(Cook->GetController()) : nullptr;
+	if (!PC) return false;
+	// 食谱册与研究炉已合并：研究炉空手按 E 一律翻开菜谱册（册内「探索菜肴」用本机做研究）。
+	// 研究中不打断；纯展示型旧配置（带 RecipeJournal Tag）行为不变。
+	if (!IsJournal() && bResearching) return false;
+	URecipeBookWidget::ToggleForPlayer(PC);
+	return true;
+}
 
-	const FResearchRecipe& Recipe = Recipes[RecipeIndex];
+void AResearchStove::StartResearch(int32)
+{
 	bResearching = true;
-	ActiveRecipeIndex = RecipeIndex;
-	ResearchRemainTime = FMath::Max(0.f, Recipe.ResearchTime);
-	ResearchTotalTime = ResearchRemainTime;
-
-	UE_LOG(LogTemp, Log, TEXT("[ResearchStove] 开始研究：%s -> 解锁菜谱 FoodID=%d，耗时 %.1f 秒"),
-		*Recipe.RecipeName, Recipe.UnlockFoodID, ResearchRemainTime);
-
-	OnResearchStart(Recipe.UnlockFoodID, ResearchRemainTime);
-	UpdateProgressWidget();
-
-	// 耗时为 0：立即完成
-	if (ResearchRemainTime <= 0.f)
+	ActiveRecipeIndex = INDEX_NONE;
+	ResearchRemainTime = ResearchTotalTime = 3.f;
+	if (!CartVisual && StoredItemIDs.Contains(10))
 	{
-		FinishResearch();
+		SampleMesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Game/_Demo/Models/Plants/SM_ApplePickup.SM_ApplePickup")));
+		SampleMesh->SetMaterial(0, LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/_Demo/Models/Plants/M_AppleRoasting.M_AppleRoasting")));
+		SampleMesh->SetVisibility(true);
 	}
+	OnResearchStart(INDEX_NONE, ResearchTotalTime);
+	UpdateProgressWidget();
 }
 
 void AResearchStove::FinishResearch()
@@ -418,9 +439,21 @@ void AResearchStove::FinishResearch()
 	ResearchRemainTime = 0.f;
 	ResearchTotalTime = 0.f;
 
-	const int32 Idx = ActiveRecipeIndex;
+	SampleMesh->SetVisibility(false);
+	const int32 Idx = FindMatchingRecipeIndex();
+	TMap<int32, int32> Counts;
+	for (int32 ID : StoredItemIDs) ++Counts.FindOrAdd(ID);
+	StoredItemIDs.Reset();
 	if (!Recipes.IsValidIndex(Idx))
 	{
+		Counts.KeySort([](int32 A, int32 B) { return A < B; });
+		const FString Observation = (Method == ETrialMethod::Roast ? FString(TEXT("烤 · ")) : Method == ETrialMethod::Fry ? FString(TEXT("煎 · ")) : FString(TEXT("煮 · ")))
+			+ DescribeMissingItems(Counts) + (Method == ETrialMethod::Roast ? TEXT("：边缘焦香，还没成一道菜。") : TEXT("：香气散进汤里，味道还不够协调。"));
+		if (TrialResult.IsBound()) TrialResult.Broadcast(INDEX_NONE,Observation);
+		else NotifyLocalPlayers(TEXT("试菜结果"), Observation, FLinearColor(.93f,.75f,.45f));
+		OnResearchFailed(TEXT("NoRecipe"));
+		// 研究失败：不扣除食材，炉前退还
+		RefundHeldFoods();
 		ActiveRecipeIndex = INDEX_NONE;
 		ResearchTotalTime = 0.f;
 		UpdateProgressWidget();
@@ -428,7 +461,10 @@ void AResearchStove::FinishResearch()
 	}
 
 	const int32 UnlockFoodID = Recipes[Idx].UnlockFoodID;
+	const bool bNew = !IsRecipeAlreadyUnlocked(UnlockFoodID);
 	UnlockRecipe(UnlockFoodID);
+	// 研究成功：食材此时才真正消耗
+	ConsumeHeldFoods();
 	OnResearchComplete(UnlockFoodID);
 
 	// 研究完成反馈：菜名 + "已加入菜单"，让玩家知道接下来客人会点这道菜
@@ -446,11 +482,25 @@ void AResearchStove::FinishResearch()
 			DishClass = Menu.CookedActorClass;
 		}
 	}
-	NotifyLocalPlayers(FString::Printf(TEXT("新菜谱 · %s"), *FoodName),
-		TEXT("已加入菜单：客人现在可能点这道菜，灶台也能做了。"), FLinearColor(0.55f, 0.9f, 0.6f, 1.f));
+	const int32 Portions = MenuShopping::Portions(GetWorld(), Recipes[Idx].RequiredItems);
+	FString Supply = FString::Printf(TEXT("现有食材够供应 %d 份。"), Portions);
+	if (Counts.Num() == 1 && Experimenter.IsValid())
+		if (const auto* Basket = Experimenter->GetEquippedBasket())
+		{
+			const int32 Ingredient = Counts.CreateConstIterator().Key();
+			int32 InBasket = 0;
+			for (const auto& Slot : Basket->BasketItems)
+				if (Slot.ItemClass && Slot.ItemClass->GetDefaultObject<AItemActor>()->GetItemID() == Ingredient) InBasket += Slot.Quantity;
+			if (auto* GI = GetGameInstance<UBaseGameInstance>(); GI && GI->foodSystem)
+				Supply = FString::Printf(TEXT("篮里还剩 %d 个%s，够供应 %d 份。"), InBasket, *GI->foodSystem->GetItemDisplayName(Ingredient), Portions);
+		}
+	const bool bPresented = TrialResult.IsBound();
+	if (bPresented) TrialResult.Broadcast(UnlockFoodID,Supply);
+	else NotifyLocalPlayers((bNew ? FString(TEXT("新菜谱 · ")) : FString(TEXT("试菜完成 · "))) + FoodName,
+		TEXT("可在菜谱册查看食材和做法。"), FLinearColor(.65f,.88f,.53f));
 
 	// 首次发现演出：本地玩家各自举起成品模型展示 3 秒（多人分屏互不影响）
-	if (DishClass && GetWorld())
+	if (!bPresented && bNew && DishClass && GetWorld())
 	{
 		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 		{
@@ -497,7 +547,7 @@ void AResearchStove::UnlockRecipe(int32 FoodID)
 	GI->UnlockRecipes(IDs);
 
 	UE_LOG(LogTemp, Log, TEXT("[ResearchStove] 已解锁菜谱 FoodID=%d"), FoodID);
-	if (GEngine)
+	if (GEngine && !TrialResult.IsBound())
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 4.f, FColor::Green,
 			FString::Printf(TEXT("[研究炉] 新菜谱已解锁！FoodID = %d"), FoodID));
@@ -569,27 +619,8 @@ void AResearchStove::UpdateProgressWidget()
 			if (Cook && Cook->GetOverlappingResearchStove() == this) { bTargeted = true; break; }
 		}
 	}
-	int32 Capacity = StoredItemIDs.Num();
-	if (!bRunning && (bWaiting || bTargeted))
-	{
-		TMap<int32, int32> Counts;
-		for (int32 ID : StoredItemIDs) ++Counts.FindOrAdd(ID);
-		// A complete match is ready to start: do not suggest more ingredients.
-		int32 Best = MAX_int32;
-		for (const FResearchRecipe& Recipe : Recipes)
-		{
-			if (Recipe.RequiredItems.IsEmpty() || IsRecipeAlreadyUnlocked(Recipe.UnlockFoodID)) continue;
-			bool Fits = true;
-			for (const auto& Entry : Counts)
-				if (Recipe.RequiredItems.FindRef(Entry.Key) < Entry.Value) { Fits = false; break; }
-			if (!Fits) continue;
-			int32 Units = 0;
-			for (const auto& Entry : Recipe.RequiredItems) Units += Entry.Value;
-			Best = FMath::Min(Best, Units);
-		}
-		if (Best != MAX_int32) Capacity = Best;
-	}
-	const bool bShow = bRunning || bWaiting || (bTargeted && Capacity > 0);
+	const int32 Capacity = TrayCapacity;
+	const bool bShow = !IsJournalOnly() && (bRunning || bWaiting || bTargeted);
 	ProgressWidgetComp->SetVisibility(bShow);
 	if (!bShow)
 	{
@@ -605,8 +636,7 @@ void AResearchStove::UpdateProgressWidget()
 		else
 		{
 			// 配方已凑齐时提醒玩家手动确认，避免玩家以为还会自动开始
-			const bool bReady = FindMatchingRecipeIndex() != INDEX_NONE;
-			ProgressWidget->SetPending(StoredItemIDs.Num(), bReady ? TEXT("按 E 开始研究") : TEXT("凑齐后开始研究"));
+			ProgressWidget->SetPending(StoredItemIDs.Num(), TEXT("按 E 试菜"));
 		}
 		ProgressWidget->SetIngredientList(StoredItemIDs, Capacity);
 		// 带食材图标行时卡片会变高，世界空间控件不会自动跟着长

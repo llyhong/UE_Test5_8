@@ -127,8 +127,7 @@ protected:
 private:
 	void SelectTab(bool bEquipmentTab);
 	void RebuildContent();
-	void RebuildEquipmentCards();
-	void RebuildIngredientCards();
+
 	void ApplyEquipmentEffect(int32 ItemID);
 	void UpdateMoneyText();
 	void ShowToast(const FString& Message, bool bSuccess);
@@ -140,14 +139,8 @@ private:
 
 	FString GetItemDisplayNameSafe(int32 ItemID) const;
 
-	class UWidget* BuildOfferCard(int32 OfferIndex, int32 Level, const FString& StatusText,
-		bool bButtonEnabled, const FString& ButtonLabel);
-	class UWidget* BuildIngredientCard(int32 ItemID, const FString& ItemName, class UTexture2D* Icon,
-		bool bWildOnly, int32 Price, bool bAffordable);
-
-
 	UPROPERTY()
-	TObjectPtr<UCanvasPanel> ContentHost = nullptr;
+	TObjectPtr<class UFieldCatalogWidget> Catalog;
 
 	UPROPERTY()
 	TObjectPtr<UTextBlock> MoneyText = nullptr;

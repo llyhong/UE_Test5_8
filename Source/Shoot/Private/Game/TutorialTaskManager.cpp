@@ -1,6 +1,8 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "Game/TutorialTaskManager.h"
+#include "Game/ShopGrowth.h"
+#include "UI/DailyMenuWall.h"
 
 #include "Data/TutorialTaskData.h"
 #include "Data/ItemActorInfo.h"
@@ -121,6 +123,7 @@ void ATutorialTaskManager::DebugStartFromDay3()
 	// 2) 存档标记为教程已跳过，避免读档后引导又回来
 	if (Save)
 	{
+		Save->bDiscoveryLessonStarted = false;
 		Save->bFirstServiceTutorialComplete = true;
 		Save->FirstDayOrdersServed = FMath::Max(Save->FirstDayOrdersServed, 2);
 		for (int32 Day = 1; Day <= 2; ++Day)
@@ -248,6 +251,7 @@ void ATutorialTaskManager::Tick(float DeltaSeconds)
 	}
 
 	UpdateFocusTarget();
+	ShowContextualKitchenTips();
 	RefreshWidgets();
 	SnapshotAccum += PollInterval;
 	if (bSavePending || (AppliedDay >= 2 && AppliedDay <= 3 && SnapshotAccum >= 2.f))
@@ -322,7 +326,7 @@ void ATutorialTaskManager::NotifyAction(UWorld* World, ETutorialTaskType Type, i
 			// Preparatory actions may be performed in either order. One event belongs to
 			// one matching objective; it never completes a chain of future objectives.
 			const bool bPreparation = Type == ETutorialTaskType::PickupItem || Type == ETutorialTaskType::HarvestQuest || Type == ETutorialTaskType::StoreToWarehouse
-				|| Type == ETutorialTaskType::ResearchItem;
+				|| Type == ETutorialTaskType::ResearchItem || Type == ETutorialTaskType::ViewDailyMenu;
 			if (!bPreparation && Type != ETutorialTaskType::ServeGuests && (!TS || !TS->IsBusinessOpen())) continue;
 			if (Task.Row.TaskType != Type || (Task.Row.TargetItemID >= 0 && Task.Row.TargetItemID != ItemID)) continue;
 			if (Task.Row.TargetMachineID > 0 && (!Cast<ACookingMachine>(Target)
@@ -370,7 +374,12 @@ bool ATutorialTaskManager::NeedsOpeningGuidance() const
 	const UTimeSystem* TS = GetTimeSystem();
 	if (!bEnable || ActiveTasks.IsEmpty() || !TS || TS->IsBusinessOpen() || TS->IsEndOfDayReached())
 		return false;
-	if (AppliedDay == 1) return IsFirstServiceTutorialActive();
+	if (AppliedDay == 1)
+	{
+		for (const auto& Task : ActiveTasks)
+			if (Task.Row.TaskType == ETutorialTaskType::ViewDailyMenu && !Task.bDone) return false;
+		return IsFirstServiceTutorialActive();
+	}
 	if (AppliedDay == 2)
 	{
 		for (const FActiveTask& Task : ActiveTasks)
@@ -433,7 +442,7 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 	TaskTable->GetAllRows<FTutorialTaskRow>(TEXT("TutorialTaskManager"), Rows);
 	for (FTutorialTaskRow* Row : Rows)
 	{
-		if (Row && Row->Day == Day)
+		if (Row && Row->Day == Day && !(Day == 2 && ShopGrowth::IsKitchen(this)))
 		{
 			if (Row->TaskType == ETutorialTaskType::CleanTrash
 				&& (Day < ADiningHygieneManager::FirstHygieneDay || NoMessesDays.Contains(Day) || !FindHygieneManager()))
@@ -473,7 +482,25 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 
 
 	if (bNewSave) RestoreTutorialState();
-	if (Day == 2)
+	auto AddStep = [&](int32 Key, ETutorialTaskType Type, const TCHAR* Title)
+	{
+		auto& Row = ActiveTasks.AddDefaulted_GetRef().Row;
+		Row.Day = Day;
+		Row.StepOrder = Key;
+		Row.TaskType = Type;
+		Row.Description = FText::FromString(Title);
+	};
+	if (Day == 1 && ShopGrowth::IsKitchen(this) && UGameplayStatics::GetActorOfClass(this, ADailyMenuWall::StaticClass()))
+		AddStep(-10, ETutorialTaskType::ViewDailyMenu, TEXT("去菜单墙看看今天卖什么"));
+	if (Day == 2 && ShopGrowth::IsKitchen(this) && GI && GI->curSaveGameData)
+		GI->curSaveGameData->bDiscoveryLessonStarted = true;
+	if (UsesDiscoveryLesson())
+	{
+		AddStep(301, ETutorialTaskType::DiscoverDish, TEXT("在研究炉发现一道新菜"));
+		AddStep(302, ETutorialTaskType::ListDiscoveredDish, TEXT("把自研菜挂到今日菜单上"));
+		AddStep(303, ETutorialTaskType::ServeDiscoveredDish, TEXT("给客人端上一份自研菜"));
+	}
+	else if (Day == 2 && !ShopGrowth::IsKitchen(this))
 	{
 		// Use the soup already prepared for the first day-two customer.
 		const FActiveTask* Soup = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
@@ -519,7 +546,7 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 		};
 		return SortKey(A.Row.StepOrder) < SortKey(B.Row.StepOrder);
 	});
-	if (Day == 2)
+	if (Day == 2 && !ShopGrowth::IsKitchen(this))
 		DayExtraNotes.Add(2, NSLOCTEXT("Tutorial", "Day2ResearchAndPots", "鸡蛋和番茄可以研究新菜。番茄炒鸡蛋用煎锅，番茄汤用汤锅。"));
 	if (Day == 2)
 	{
@@ -550,9 +577,17 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 			? &GI->curSaveGameData->FirstDayTutorialCompletedSteps : nullptr;
 		const FActiveTask* FirstServe = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
 			{ return Task.Row.TaskType == ETutorialTaskType::ServeGuests; });
+		for (auto& Task : ActiveTasks)
+			if (Task.Row.TaskType == ETutorialTaskType::ViewDailyMenu && Completed
+				&& (Completed->Contains(-10) || GI->curSaveGameData->FirstDayOrdersServed > 0))
+			{
+				Task.bDone = true;
+				Task.Progress = 1;
+			}
 		if (Completed && FirstServe && Completed->Contains(FirstServe->Row.StepOrder))
 			for (FActiveTask& Task : ActiveTasks)
 			{
+				if (Task.bDone) continue;
 				if (!Completed->Contains(GetFirstDaySaveKey(Task.Row))) break;
 				Task.bDone = true;
 				Task.Progress = Task.Row.TargetCount;
@@ -1120,6 +1155,7 @@ AActor* ATutorialTaskManager::FindTargetActor(const FActiveTask& Task) const
 	{
 		for (TActorIterator<AResearchStove> It(World); It; ++It)
 		{
+			if (It->IsJournalOnly()) continue;
 			if (Tag.IsNone() || It->ActorHasTag(Tag))
 			{
 				Best = Better(Best, *It);
@@ -1148,6 +1184,12 @@ void ATutorialTaskManager::UpdateFocusTarget()
 {
 	bHasFocusTarget = false;
 	FocusHint = FText::GetEmpty();
+	const auto* Current = ActiveTasks.FindByPredicate([](const FActiveTask& T){ return !T.bDone; });
+	if ((AppliedDay == 2 && UsesDiscoveryLesson()) || (Current && Current->Row.TaskType >= ETutorialTaskType::ViewDailyMenu))
+	{
+		UpdateDiscoveryGuidance();
+		return;
+	}
 	if (NeedsOpeningGuidance())
 	{
 		FText Reason;
@@ -1343,6 +1385,7 @@ TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetChecklistEntries() cons
 
 FText ATutorialTaskManager::GetDayTitle() const
 {
+	if (UsesDiscoveryLesson() && AppliedDay == 2) return FText::FromString(TEXT("第 2 天 · 小店的新菜"));
 	if (NeedsOpeningGuidance()) return FText::Format(
 		NSLOCTEXT("Tutorial", "PreparingToOpenTitle", "第 {0} 天 · 准备开门"), FText::AsNumber(AppliedDay));
 	return FText::FromString(FString::Printf(TEXT("第 %d 天任务"), FMath::Max(1, AppliedDay)));

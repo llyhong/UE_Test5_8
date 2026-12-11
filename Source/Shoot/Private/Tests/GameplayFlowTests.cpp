@@ -490,7 +490,10 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 #include "Machine/StorageWarehouse.h"
 #include "Machine/FridgeStock.h"
 #include "Game/MenuShopping.h"
+#include "Item/OutdoorBasket.h"
+#include "Item/Plant.h"
 #include "UI/RecipeBookWidget.h"
+#include "UI/DailyMenuWall.h"
 #include "UI/PlayerMenuWidget.h"
 #include "UI/ShopScreenWidget.h"
 #include "InputActionValue.h"
@@ -927,6 +930,170 @@ static FAutoConsoleCommand ValidateGrowthUiCommand(
 		UE_LOG(LogTemp, Display, TEXT("[GrowthUIValidation] Success=%d Errors=%d"), bSuccess, Info.GetErrorTotal());
 	}));
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FForestTrialTest, "Shoot.Gameplay.ForestTrial",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FForestTrialTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture;
+	auto* GI = Fixture.Instance;
+	GI->bUseTemporaryKitchenProgress = true;
+	GI->curSaveGameData = NewObject<UMySaveGame>(GI);
+	GI->foodSystem = NewObject<UFoodSystem>(GI);
+	GI->foodSystem->InitMenuData(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Menu/DT_Menu")));
+	GI->foodSystem->InitItemInfoTable(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Menu/DT_FoodID")));
+	auto* Station = Fixture.World->SpawnActor<AResearchStove>();
+	Station->Tags.Add(TEXT("ForestTrial"));
+	Station->DispatchBeginPlay();
+	auto* Basket = Fixture.World->SpawnActor<AOutdoorBasket>();
+	UClass* AppleClass = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/BP_Apple.BP_Apple_C"));
+	UClass* CapClass = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/BP_ForestCap.BP_ForestCap_C"));
+	if (!TestNotNull(TEXT("Apple class"),AppleClass) || !TestNotNull(TEXT("Forest cap class"),CapClass)) return false;
+	TestEqual(TEXT("Two wild items have distinct ingredient identities"), CapClass->GetDefaultObject<AItemActor>()->GetItemID(),11);
+	auto* Apple = Fixture.World->SpawnActor<AItemActor>(AppleClass);
+	TestEqual(TEXT("Fruit uses the apple row"),Apple->GetItemID(),10);
+	TestTrue(TEXT("Reserve the second apple in the basket"),Basket->TryAddItem(Fixture.World->SpawnActor<AItemActor>(AppleClass),1));
+	TestTrue(TEXT("Put the first apple on the tray"),Station->AddFood(Apple));
+	auto Finish = [&]{ Station->TickActor(3.1f,LEVELTICK_All,Station->PrimaryActorTick); };
+	TestTrue(TEXT("Roast starts"),Station->TryStartMatchingResearch());
+	TestFalse(TEXT("Name stays undiscovered during cooking"),GI->IsRecipeUnlocked(1014));
+	Finish();
+	TestTrue(TEXT("Roast reveals baked apple"),GI->IsRecipeUnlocked(1014));
+	TestFalse(TEXT("Boiled dish still unknown"),GI->IsRecipeUnlocked(1015));
+	TestEqual(TEXT("Remaining apple supplies one portion"),MenuShopping::Portions(Fixture.World,GI->foodSystem->GetMenuData(1014).MenuItems),1);
+	Station->Method = ETrialMethod::Boil;
+	Station->StoredItemIDs = {10};
+	TestTrue(TEXT("Same ingredient accepts the other method"),Station->TryStartMatchingResearch());
+	Finish();
+	TestTrue(TEXT("Boil reveals stewed apple"),GI->IsRecipeUnlocked(1015));
+	Station->StoredItemIDs = {11,0};
+	TestTrue(TEXT("Forest specialty accepts shop tomato"),Station->TryStartMatchingResearch());
+	Finish();
+	TestTrue(TEXT("Forest soup discovered"),GI->IsRecipeUnlocked(1016));
+	Station->StoredItemIDs = {10,11};
+	TestTrue(TEXT("Unknown combination can be cooked"),Station->TryStartMatchingResearch());
+	const auto BeforeFailure = GI->UnlockedRecipeIDs;
+	Finish();
+	TestTrue(TEXT("A failed trial leaves learned recipes intact"),GI->UnlockedRecipeIDs == BeforeFailure);
+	TestTrue(TEXT("Tray clears after failure"),Station->StoredItemIDs.IsEmpty());
+
+	GI->economySystem = NewObject<UEconomySystem>(GI);
+	GI->economySystem->Init();
+	GI->businessSimulation = NewObject<UBusinessSimulation>(GI);
+	GI->businessSimulation->Init(GI->economySystem);
+	auto* Time = GI->businessSimulation->TimeSystem.Get();
+	Time->SetTickableTickType(ETickableTickType::Never);
+	Time->bAutoOpenBusiness = false;
+	Time->CloseBusiness();
+	Time->Day = 2;
+	GI->bLinkSpawnerToWarehouse = false;
+	auto* Plant = Fixture.World->SpawnActor<APlant>();
+	Plant->PlantInfoRow.DataTable = LoadObject<UDataTable>(nullptr,TEXT("/Game/_Demo/Data/Plants/DT_PlantInfo"));
+	Plant->PlantInfoRow.RowName = TEXT("apple_tree");
+	auto* Pan = Fixture.World->SpawnActor<ACookingMachine>();
+	Pan->MachineID = 1001;
+	auto* EggBox = Fixture.World->SpawnActor<AFoodSpawner>();
+	EggBox->SpawnItemActorClass = LoadClass<AItemActor>(nullptr,TEXT("/Game/_Demo/Blueprints/Pickable/BP_Egg.BP_Egg_C"));
+	EggBox->RemainingCount = 4;
+	auto* Orders = Fixture.World->SpawnActor<AOrderSystem>();
+	auto* Config = NewObject<ULevelOrderCfg>(GI);
+	Config->bEnableDailyMenu = true;
+	Config->FixedTutorialThroughDay = 2;
+	Config->DailyMenuCapacity = 4;
+	Orders->InitCfg(Config);
+	Orders->RebuildOrderPool();
+	TestFalse(TEXT("Discovery leaves menu choice to the cook"),Orders->GetDailyMenu().Contains(1014));
+	TestTrue(TEXT("One apple lets the cook list the dish"),Orders->ToggleDailyMenuDish(1014));
+	Time->Day = 3;
+	Orders->StartSystem();
+	UClass* GuestType = LoadClass<AGuestCharacter>(nullptr,TEXT("/Game/_Demo/Blueprints/Guest/BP_Guest.BP_Guest_C"));
+	auto* Guest = Fixture.World->SpawnActor<AGuestCharacter>(GuestType);
+	const auto* Order = Orders->RequestOrderForGuest(Guest);
+	TestTrue(TEXT("Next service asks for the listed baked apple"),Order && Order->OrderData.FoodIDs == TArray<int32>{1014});
+	TestFalse(TEXT("Last apple cannot be promised to another guest"),Orders->HasUnpromisedIngredients(1014));
+	GI->businessSimulation->Shutdown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDiscoveryLessonTest, "Shoot.Gameplay.DiscoveryLesson",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FDiscoveryLessonTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture(TEXT("Kitchen_New"));
+	auto* GI = Fixture.Instance;
+	GI->bUseTemporaryKitchenProgress = true;
+	GI->curSaveGameData = NewObject<UMySaveGame>(GI);
+	GI->foodSystem = NewObject<UFoodSystem>(GI);
+	GI->foodSystem->InitMenuData(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Menu/DT_Menu")));
+	GI->foodSystem->InitItemInfoTable(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Menu/DT_FoodID")));
+	GI->economySystem = NewObject<UEconomySystem>(GI);
+	GI->economySystem->Init();
+	GI->businessSimulation = NewObject<UBusinessSimulation>(GI);
+	GI->businessSimulation->Init(GI->economySystem);
+	auto* Time = GI->businessSimulation->TimeSystem.Get();
+	Time->SetTickableTickType(ETickableTickType::Never);
+	Time->bAutoOpenBusiness = false;
+	Time->CloseBusiness();
+	Time->Day = 1;
+	GI->bLinkSpawnerToWarehouse = false;
+	auto* Level = Fixture.World->SpawnActor<ABaseLevelBP>();
+	GI->curLevelBP = Level;
+	auto* Orders = Fixture.World->SpawnActor<AOrderSystem>();
+	Level->orderSystem = Orders;
+	auto* Pan = Fixture.World->SpawnActor<ACookingMachine>();
+	Pan->MachineID = 1001;
+	auto* EggBox = Fixture.World->SpawnActor<AFoodSpawner>();
+	EggBox->SpawnItemActorClass = LoadClass<AItemActor>(nullptr,TEXT("/Game/_Demo/Blueprints/Pickable/BP_Egg.BP_Egg_C"));
+	EggBox->RemainingCount = 4;
+	auto* Plant = Fixture.World->SpawnActor<APlant>();
+	Plant->PlantInfoRow.DataTable = LoadObject<UDataTable>(nullptr,TEXT("/Game/_Demo/Data/Plants/DT_PlantInfo"));
+	Plant->PlantInfoRow.RowName = TEXT("apple_tree");
+	auto* Cfg = NewObject<ULevelOrderCfg>(GI);
+	Cfg->bEnableDailyMenu = true;
+	Cfg->DailyMenuCapacity = 4;
+	Orders->InitCfg(Cfg);
+	Fixture.World->SpawnActor<ADailyMenuWall>();
+	auto* Guide = Fixture.World->SpawnActor<ATutorialTaskManager>();
+	Guide->TaskTable = LoadObject<UDataTable>(nullptr,TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialTasks"));
+	FText Reason;
+	TestFalse(TEXT("First opening waits for the wall"), Guide->CanOpenForTutorial(Reason));
+	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::ViewDailyMenu, -1);
+	TestTrue(TEXT("Viewing the wall suffices"), Guide->CanOpenForTutorial(Reason));
+	Time->Day = 2;
+	TestTrue(TEXT("No ingredients or discovery needed to open on day two"), Guide->CanOpenForTutorial(Reason));
+	auto CountDone = [&] {
+		Guide->Tick(.6f);
+		int32 Count = 0;
+		for (const auto& Step : Guide->GetVisibleChecklistEntries()) Count += Step.bCompleted;
+		return Count;
+	};
+	TestEqual(TEXT("No starter dish is mistaken for research"), CountDone(), 0);
+	auto* Basket = Fixture.World->SpawnActor<AOutdoorBasket>();
+	auto* Apple = Fixture.World->SpawnActor<AItemActor>(LoadClass<AItemActor>(nullptr,TEXT("/Game/_Demo/Blueprints/Pickable/BP_Apple.BP_Apple_C")));
+	Basket->TryAddItem(Apple,1);
+	ShopGrowth::RecordResearch(*GI, MenuShopping::RoastApple);
+	GI->UnlockRecipes({MenuShopping::RoastApple});
+	TestEqual(TEXT("Learning the recipe only completes research"), CountDone(), 1);
+	TestTrue(TEXT("Player lists the new dish"), Orders->ToggleDailyMenuDish(MenuShopping::RoastApple));
+	TestEqual(TEXT("Posting the recipe doesn't count as serving"), CountDone(), 2);
+	TestTrue(TEXT("Player can take down the poster"), Orders->ToggleDailyMenuDish(MenuShopping::RoastApple));
+	TestEqual(TEXT("Guide returns to menu wall"), CountDone(), 1);
+	Orders->ToggleDailyMenuDish(MenuShopping::RoastApple);
+	Orders->StartSystem();
+	auto Serve = [&](int32 Dish){
+		auto* Ticket = NewObject<UOrderHandle>(Orders);
+		Ticket->OrderData.FoodIDs = {Dish};
+		Ticket->InitializePatience(Cfg, 2);
+		Orders->waitList.Add(Ticket);
+		return Orders->PushFoods({Dish});
+	};
+	TestTrue(TEXT("Ordinary dish delivered"), Serve(1001));
+	TestEqual(TEXT("An egg does not finish the lesson"), CountDone(), 2);
+	TestTrue(TEXT("Discovered dish delivered"), Serve(MenuShopping::RoastApple));
+	TestEqual(TEXT("Serving completes all three steps"), CountDone(), 3);
+	GI->businessSimulation->Shutdown();
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMenuShoppingTest, "Shoot.Gameplay.MenuShopping",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FMenuShoppingTest::RunTest(const FString&)
@@ -936,7 +1103,8 @@ bool FMenuShoppingTest::RunTest(const FString&)
 	GI->bUseTemporaryKitchenProgress = true;
 	GI->curSaveGameData = NewObject<UMySaveGame>(GI);
 	GI->foodSystem = NewObject<UFoodSystem>(GI);
-	GI->foodSystem->InitMenuData(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/MenuDataTable.MenuDataTable")));
+	GI->foodSystem->InitMenuData(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Menu/DT_Menu.DT_Menu")));
+	GI->foodSystem->InitItemInfoTable(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Menu/DT_FoodID.DT_FoodID")));
 	GI->economySystem = NewObject<UEconomySystem>(GI);
 	auto* Economy = GI->economySystem.Get();
 	Economy->DefaultConfig.IngredientCostRate = .2f;
@@ -993,20 +1161,87 @@ bool FMenuShoppingTest::RunTest(const FString&)
 	auto* Book = CreateWidget<URecipeBookWidget>(PC);
 	Book->TakeWidget();
 	Book->Refresh();
-	UButton* BuyButton = nullptr;
-	bool bCanPick = false;
-	Book->WidgetTree->ForEachWidget([&](UWidget* Widget)
+	Book->SelectDish(MenuShopping::TomatoSoup);
+	if (FApp::CanEverRender() && !FParse::Param(FCommandLine::Get(), TEXT("nullrhi")))
 	{
-		auto* Button = Cast<UButton>(Widget);
-		const auto* Label = Button ? Cast<UTextBlock>(Button->GetContent()) : nullptr;
-		if (!Label) return;
-		const FString Text = Label->GetText().ToString();
-		if (Text == TEXT("去田里摘")) bCanPick = Button->GetIsEnabled();
-		if (Text == FString::Printf(TEXT("买齐 2 个 · %d 金币"), 2 * Price)) BuyButton = Button;
+		#if WITH_EDITOR
+		FAssetCompilingManager::Get().FinishAllCompilation();
+#endif
+		Book->SelectDish(1001);
+		TestTrue(TEXT("Known recipe layout renders"), SaveTestWidget(Book,FVector2D(1440,810),TEXT("RecipeBook_Known.png"),3));
+		Book->SelectDish(MenuShopping::ForestSoup);
+		TestTrue(TEXT("Unknown recipe layout renders"), SaveTestWidget(Book,FVector2D(1280,720),TEXT("RecipeBook_Unknown.png"),3));
+		Book->SelectDish(MenuShopping::TomatoSoup);
+	}
+	auto* Journal = Fixture.World->SpawnActor<AResearchStove>();
+	Journal->Tags.Add(TEXT("RecipeJournal"));
+	auto* Trial = Fixture.World->SpawnActor<AResearchStove>();
+	Trial->SetActorLocation(Journal->GetActorLocation()+FVector(220,0,0));
+	Trial->Tags.Add(TEXT("ForestTrial"));
+	auto* ReaderType = LoadClass<AShootCharacter>(nullptr,TEXT("/Game/_Demo/Blueprints/Character/BP_RobotCharacter.BP_RobotCharacter_C"));
+	auto* Reader = Fixture.World->SpawnActor<AShootCharacter>(ReaderType,FVector(0,500,300),FRotator::ZeroRotator);
+	if (!TestNotNull(TEXT("Local cook can open the book"),Reader)) return false;
+	PC->Possess(Reader);
+	Reader->SetOverlappingResearchStove(Journal);
+	Book->SelectDish(MenuShopping::ForestSoup);
+	auto FindAction = [&](const FString& Caption) -> UButton*
+	{
+		UButton* Found = nullptr;
+		Book->WidgetTree->ForEachWidget([&](UWidget* W)
+		{
+			auto* B = Cast<UButton>(W);
+			const auto* L = B ? Cast<UTextBlock>(B->GetContent()) : nullptr;
+			if (B && ((L && L->GetText().ToString() == Caption) || B->GetToolTipText().ToString() == Caption)) Found = B;
+		});
+		return Found;
+	};
+	auto Click = [&](const FString& Caption)
+	{
+		auto* B = FindAction(Caption);
+		if (!TestTrue(*Caption,B && B->GetIsEnabled())) return false;
+		B->OnClicked.Broadcast(); return true;
+	};
+	const bool Render = FApp::CanEverRender() && !FParse::Param(FCommandLine::Get(), TEXT("nullrhi"));
+	if (!Click(TEXT("探索菜肴"))) return false;
+	if (Render) TestTrue(TEXT("Empty exploration renders"),SaveTestWidget(Book,FVector2D(1440,810),TEXT("RecipeBook_Explore.png"),3));
+	auto* Empty = FindAction(TEXT("食材不足"));
+	TestTrue(TEXT("Empty pot cannot cook"),Empty && !Empty->GetIsEnabled());
+	const int32 EggID = EggBox->SpawnItemActorClass->GetDefaultObject<AItemActor>()->GetItemID();
+	const FString Egg = GI->foodSystem->GetItemDisplayName(EggID);
+	if (!Click(Egg)) return false;
+	if (Render) TestTrue(TEXT("Selected ingredient renders"),SaveTestWidget(Book,FVector2D(1440,810),TEXT("RecipeBook_Selected.png"),3));
+	if (!Click(TEXT("− 1")) || !Click(Egg) || !Click(TEXT("返回菜谱册"))) return false;
+	TestEqual(TEXT("Browsing and backing out spend nothing"),EggBox->RemainingCount,5);
+	if (!Click(TEXT("探索菜肴")) || !Click(Egg) || !Click(TEXT("⇄   烧烤炉 · 烤")) || !Click(TEXT("开始烹饪"))) return false;
+	TestTrue(TEXT("Journal starts a single ingredient on the actual station"),Trial->bResearching && Trial->StoredItemIDs == TArray<int32>{EggID} && Trial->Method == ETrialMethod::Boil);
+	TestTrue(TEXT("Book stays empty"),Journal->StoredItemIDs.IsEmpty());
+	TestEqual(TEXT("Confirm spends just one egg"),EggBox->RemainingCount,4);
+	TestNull(TEXT("No result before the timer finishes"),FindAction(TEXT("返回")));
+	Trial->TickActor(3.1f,LEVELTICK_All,Trial->PrimaryActorTick);
+	bool bMismatchShown = false;
+	Book->WidgetTree->ForEachWidget([&](UWidget* W){const auto* L=Cast<UTextBlock>(W); bMismatchShown |= L && L->GetText().ToString()==TEXT("食材不对哦");});
+	TestTrue(TEXT("Wrong ingredients show the mismatch message"),bMismatchShown);
+	if (!Click(TEXT("返回"))) return false;
+	// Exercise the full success path on the same table, including the third tool.
+	auto& TestRecipe = Trial->Recipes.AddDefaulted_GetRef();
+	TestRecipe.RequiredItems.Add(EggID,1);
+	TestRecipe.Method = ETrialMethod::Fry;
+	TestRecipe.UnlockFoodID = 1001;
+	if (!Click(TEXT("探索菜肴")) || !Click(Egg) || !Click(TEXT("⇄   烧烤炉 · 烤")) || !Click(TEXT("⇄   煮锅 · 煮")) || !Click(TEXT("开始烹饪"))) return false;
+	TestTrue(TEXT("Frying selects the third method"),Trial->Method == ETrialMethod::Fry);
+	Trial->TickActor(3.1f,LEVELTICK_All,Trial->PrimaryActorTick);
+	bool bSuccessShown = false;
+	Book->WidgetTree->ForEachWidget([&](UWidget* W) {
+		const auto* L = Cast<UTextBlock>(W);
+		bSuccessShown |= L && L->GetText().ToString() == TEXT("研究成功");
 	});
-	TestTrue(TEXT("Picking remains available on the soup card"), bCanPick);
-	if (!TestNotNull(TEXT("The card quotes two tomatoes at the shop price"), BuyButton)) return false;
-	BuyButton->OnClicked.Broadcast();
+	TestTrue(TEXT("A matched trial reports success"),bSuccessShown);
+	if (Render) TestTrue(TEXT("Result panel renders"),SaveTestWidget(Book,FVector2D(1440,810),TEXT("RecipeBook_Success.png"),3));
+	if (!Click(TEXT("返回"))) return false;
+	Book->SelectDish(MenuShopping::TomatoSoup);
+	TestNull(TEXT("Research book keeps shopping on the shop screen"), FindAction(FString::Printf(TEXT("买齐 2 个 · %d 金币"), 2 * Price)));
+	TestNull(TEXT("Research book has no restock route"), FindAction(TEXT("去向阳坡采番茄")));
+	TestTrue(TEXT("Shop purchases two tomatoes at the quoted price"), MenuShopping::BuyTomatoes(*Orders, Message));
 	TestEqual(TEXT("Fridge receives both tomatoes"), Fridge->GetStoredQuantity(Box->SpawnItemActorClass), 2);
 	TestEqual(TEXT("One charge at the displayed unit price"), Economy->GetMoney(), 1000 - Price * 2);
 	TestTrue(TEXT("Soup immediately ready"), Orders->CanPrepareDishToday(MenuShopping::TomatoSoup));
@@ -1020,7 +1255,7 @@ bool FMenuShoppingTest::RunTest(const FString&)
 	TestEqual(TEXT("Later soup uses normal cost once"), Economy->GetMoney() - After, NextSale - 10);
 	TestTrue(TEXT("Purchase the juicer"), Economy->BuyItem(EconomyShopItemIDs::Juicer, EconomyShopItemIDs::JuicerPrice));
 	Orders->RebuildOrderPool();
-	TestFalse(TEXT("Purchase day excludes juice"), Orders->GetAvailableDailyDishes().Contains(1013));
+	TestTrue(TEXT("The purchased juicer is available immediately"), Orders->GetAvailableDailyDishes().Contains(1013));
 	Time->Day = 4;
 	Orders->RebuildOrderPool();
 	TestTrue(TEXT("Juice available tomorrow"), Orders->GetAvailableDailyDishes().Contains(1013));

@@ -1,4 +1,5 @@
 #include "UI/KitchenFridgeWidget.h"
+#include "UI/ModalHudMask.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/GameViewportClient.h"
 #include "GameFramework/PlayerController.h"
@@ -60,27 +61,36 @@ struct FFridgeHudMask
 
 void UKitchenFridgeWidget::HideGameplayUI()
 {
-	auto* PC = GetOwningPlayer();
-	auto* Viewport = GetWorld()->GetGameViewport();
-	auto SlateWidget = GetCachedWidget();
-	if (!PC || !Viewport || !Viewport->GetGameLayerManager() || !SlateWidget) return;
-	HudMask = MakeShared<FFridgeHudMask>();
+	HudMask = ModalHud::Hide(*this);
+}
+TSharedPtr<FFridgeHudMask> ModalHud::Hide(UUserWidget& Page)
+{
+	auto* PC = Page.GetOwningPlayer();
+	auto* Viewport = Page.GetWorld()->GetGameViewport();
+	auto SlateWidget = Page.GetCachedWidget();
+	if (!PC || !Viewport || !Viewport->GetGameLayerManager() || !SlateWidget) return nullptr;
+	auto HudMask = MakeShared<FFridgeHudMask>();
 	HudMask->Viewer = PC;
 	HudMask->SharedViewport = MaskSharedViewport(*Viewport);
 	HudMask->FridgeHost = SlateWidget->GetParentWidget(); // AddToPlayerScreen's canvas
-	UpdateGameplayUIMask();
+	ModalHud::Update(HudMask);
 	for (TObjectIterator<UWidgetComponent> It; It; ++It)
 	{
-		if (It->GetWorld() != GetWorld() || It->GetWidgetSpace() != EWidgetSpace::World) continue;
+		if (It->GetWorld() != Page.GetWorld() || It->GetWidgetSpace() != EWidgetSpace::World) continue;
 		if (!PC->HiddenPrimitiveComponents.Contains(*It))
 		{
 			PC->HiddenPrimitiveComponents.Add(*It);
 			HudMask->WorldLabels.Add(*It);
 		}
 	}
+	return HudMask;
 }
 
 void UKitchenFridgeWidget::UpdateGameplayUIMask()
+{
+	ModalHud::Update(HudMask);
+}
+void ModalHud::Update(const TSharedPtr<FFridgeHudMask>& HudMask)
 {
 	// New order notifications and the screen-space component layer may be attached mid-session.
 	auto Host = HudMask ? HudMask->FridgeHost.Pin() : nullptr;

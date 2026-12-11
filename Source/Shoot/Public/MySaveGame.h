@@ -92,6 +92,14 @@ class SHOOT_API UMySaveGame : public USaveGame
 	TMap<int32, FTutorialDaySave> TutorialDays;
 	UPROPERTY(SaveGame)
 	FTutorialWorldSave TutorialWorld;
+	UPROPERTY(SaveGame)
+	bool bDiscoveryLessonStarted = false;
+	UPROPERTY(SaveGame)
+	bool bServedDiscoveryDish = false;
+	UPROPERTY(SaveGame)
+	bool bSpareMealTipShown = false;
+	UPROPERTY(SaveGame)
+	bool bEveningOrchardTipShown = false;
 
 	/** 食物箱剩余数量持久化：键 = 箱子 ActorGuid 字符串，值 = 剩余可生成数量。跨存档持久化。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Spawner")

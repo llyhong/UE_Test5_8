@@ -185,6 +185,9 @@ private:
 	int32 CountItemInResearch(int32 ItemID, FName ActorTag) const;
 	const class ABaseLevelBP* GetLevelBP() const;
 
+	bool UsesDiscoveryLesson() const;
+	void UpdateDiscoveryGuidance();
+	void ShowContextualKitchenTips();
 	void UpdateProgress();
 	void SaveCompletedTask(const FActiveTask& Task);
 	void UpdateFocusTarget();

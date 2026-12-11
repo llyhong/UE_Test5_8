@@ -173,7 +173,14 @@ bool ATutorialTaskManager::CanOpenForTutorial(FText& OutReason)
 	if (!bEnable) return true;
 	if (AppliedDay != GetCurrentDay() || AppliedSave.Get() != (Cast<UBaseGameInstance>(GetGameInstance())
 		? Cast<UBaseGameInstance>(GetGameInstance())->curSaveGameData.Get() : nullptr)) ApplyDay(GetCurrentDay());
-	if (AppliedDay != 2 || ActiveTasks.IsEmpty()) return true;
+	if (AppliedDay == 1)
+		for (const auto& Task : ActiveTasks)
+			if (Task.Row.TaskType == ETutorialTaskType::ViewDailyMenu && !Task.bDone)
+			{
+				OutReason = FText::FromString(TEXT("开门前，先到「今日菜单」按 E 看看今天卖什么。"));
+				return false;
+			}
+	if (AppliedDay != 2 || UsesDiscoveryLesson() || ActiveTasks.IsEmpty()) return true;
 	UpdateProgress();
 	const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
 	const FTutorialDaySave* Saved = GI && GI->curSaveGameData ? GI->curSaveGameData->TutorialDays.Find(AppliedDay) : nullptr;
@@ -299,16 +306,16 @@ bool ATutorialTaskManager::ResolveIngredientRoute(int32 ItemID, bool bMustStore,
 		for (TActorIterator<AOutdoorBasket> It(GetWorld()); It; ++It)
 			if (!It->GetAttachParentActor())
 			{
-				FocusHint = FText::FromString(FString::Printf(TEXT("%s库存不足。先拿篮子，再去%s采集，最后存入仓库/冰箱。"), Name, ItemID == 0 ? TEXT("田地") : TEXT("鸡舍")));
+				FocusHint = FText::FromString(FString::Printf(TEXT("%s库存不足。先拿篮子，再去%s采集，最后存入仓库/冰箱。"), Name, ItemID == 0 ? TEXT("厨房侧门外的向阳坡") : TEXT("鸡舍")));
 				return Point(*It);
 			}
 	}
 	if (Source)
 	{
-		FocusHint = FText::FromString(FString::Printf(TEXT("拿着篮子去%s按 E %s；采够后到仓库/冰箱存入，再返回完成任务。"), ItemID == 0 ? TEXT("田地") : TEXT("鸡舍"), ItemID == 0 ? TEXT("摘番茄") : TEXT("捡鸡蛋")));
+		FocusHint = FText::FromString(FString::Printf(TEXT("拿着篮子去%s按 E %s；采够后到仓库/冰箱存入，再返回完成任务。"), ItemID == 0 ? TEXT("厨房侧门外的向阳坡") : TEXT("鸡舍"), ItemID == 0 ? TEXT("摘番茄") : TEXT("捡鸡蛋")));
 		return Point(Source);
 	}
-	FocusHint = FText::FromString(FString::Printf(TEXT("暂时没有可采集的%s，等待%s恢复后再采集；篮子采集后可在营业中补入仓库。"), Name, ItemID == 0 ? TEXT("田地") : TEXT("鸡舍")));
+	FocusHint = FText::FromString(FString::Printf(TEXT("暂时没有可采集的%s，等待%s恢复后再采集；篮子采集后可在营业中补入仓库。"), Name, ItemID == 0 ? TEXT("厨房侧门外的向阳坡") : TEXT("鸡舍")));
 	return false;
 }
 
@@ -334,6 +341,16 @@ FText ATutorialTaskManager::FormatObjectiveProgress(const FActiveTask& Task) con
 TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetVisibleChecklistEntries() const
 {
 	TArray<FTutorialChecklistEntry> Entries;
+	if (AppliedDay == 2 && UsesDiscoveryLesson())
+	{
+		for (const auto& Task : ActiveTasks)
+		{
+			auto& Entry = Entries.AddDefaulted_GetRef();
+			Entry.Text = Task.Row.Description;
+			Entry.bCompleted = Task.bDone;
+		}
+		return Entries;
+	}
 	int32 CurrentPhase = 2;
 	for (const FActiveTask& Task : ActiveTasks) if (!Task.bDone) { CurrentPhase = GetPhase(Task); break; }
 	if (AppliedDay == 2)

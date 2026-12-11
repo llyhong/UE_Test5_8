@@ -204,7 +204,7 @@ bool AOrderSystem::TryBuildKitchenShiftOrder(FOrderData& OutOrder)
 	{
 		return Order.FoodIDs.Num() == 1 && Order.FoodIDs[0] == ID;
 	});
-	if (!Available) return false;
+	if (!Available || !HasUnpromisedIngredients(ID)) return false;
 	OutOrder = *Available;
 	return true;
 }

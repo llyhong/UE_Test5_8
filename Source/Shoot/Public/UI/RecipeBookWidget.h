@@ -5,10 +5,11 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Components/Button.h"
+#include "UI/TrialKitchenWidget.h"
+#include "Machine/ResearchStove.h"
 #include "RecipeBookWidget.generated.h"
 
 class APlayerController;
-class AOrderSystem;
 class UButton;
 class UTextBlock;
 class UScrollBox;
@@ -19,24 +20,35 @@ class UWidget;
 class URecipeBookWidget;
 struct FMenuData;
 
-/** 单张菜谱的菜单选择按钮，保留各自 FoodID，避免共享点击状态。 */
+/** Select a recipe without changing the restaurant menu. */
 UCLASS()
-class SHOOT_API UDailyMenuButton : public UButton
+class SHOOT_API URecipeTileButton : public UButton
 {
 	GENERATED_BODY()
 public:
-	void Configure(URecipeBookWidget* InBook, AOrderSystem* InSystem, int32 InFoodID);
+	void Configure(URecipeBookWidget* OwnerBook, int32 ID);
 private:
-	UFUNCTION()
-	void ToggleDish();
+	UFUNCTION() void Select();
 	TWeakObjectPtr<URecipeBookWidget> Book;
-	TWeakObjectPtr<AOrderSystem> System;
 	int32 FoodID = INDEX_NONE;
+};
+
+/** Runtime buttons bind the ingredient or tray slot they represent. */
+UCLASS()
+class SHOOT_API URecipeChoiceButton : public UButton
+{
+	GENERATED_BODY()
+public:
+	URecipeChoiceButton();
+	void Bind(FSimpleDelegate InAction);
+private:
+	UFUNCTION() void Activate();
+	FSimpleDelegate Action;
 };
 
 /**
  * 菜谱图鉴（C++ 构建，无需 WBP）：
- * - 已解锁菜品显示成品图标 / 菜名 / 所需食材 / 售价；
+ * - 已解锁菜品显示成品图标 / 菜名 / 做法 / 所需食材；
  * - 未解锁菜品显示剪影 + 菜品表的 ResearchHint 线索，让玩家知道"还有菜可研究、大概要什么"；
  * - 站在研究炉旁空手按 E 打开，再按 E / Esc 关闭。
  * 每个本地玩家一份实例，打开时切到 UI 输入模式（可滚动、可点关闭），关闭时还原游戏输入。
@@ -50,49 +62,67 @@ public:
 	/** 为指定本地玩家开关图鉴：已打开则关闭；未打开则创建并刷新 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|UI")
 	static void ToggleForPlayer(APlayerController* PC);
+	static void OpenAtStove(APlayerController* PC);
 
 	/** 按当前解锁状态重建卡片列表（打开时调用；研究解锁后再打开即可看到新增菜谱） */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|UI")
 	void Refresh();
+	void SelectDish(int32 ID);
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 	virtual void NativeDestruct() override;
+	virtual void NativeTick(const FGeometry& Geometry,float DeltaTime) override;
 
 private:
-	/** 单张菜品卡：bUnlocked=false 时只露剪影与线索 */
-	UWidget* CreateCard(const FMenuData& Menu, int32 FoodID, bool bUnlocked);
-	UFUNCTION()
-	void BuyMissingTomatoes();
-
+	void RefreshDetail();
+	UFUNCTION() void OpenExploration();
+	UFUNCTION() void SwitchMethod();
+	UFUNCTION() void StartCooking();
+	void DrawExploration();
+	void ChooseIngredient(int32 ID);
+	void RemoveIngredient(int32 Index);
+	void FilterIngredients(int32 Source);
+	UFUNCTION() void ShowRecipes();
+	UFUNCTION() void HandleCloseButtonClicked();
 	void CloseSelf();
 	void SetUIInputEnabled(bool bEnabled);
 
-	/** 标题行右侧关闭按钮：鼠标点击关闭（E / Esc 仍可用） */
-	UFUNCTION()
-	void HandleCloseButtonClicked();
-
-	UPROPERTY()
-	TObjectPtr<UTextBlock> SummaryText = nullptr;
-
-	UPROPERTY()
-	TObjectPtr<USizeBox> ScrollSize = nullptr;
-
-	UPROPERTY()
-	TObjectPtr<UButton> CloseButton = nullptr;
-
-	UPROPERTY()
-	TObjectPtr<UScrollBox> ScrollBox = nullptr;
-
-	/** 每行卡片数：按打开时的视口宽度决定，窄视口/分屏时自动减列，避免第三列被裁掉 */
-	int32 Columns = 3;
-
-	UPROPERTY()
-	TObjectPtr<UVerticalBox> CardList = nullptr;
-
-	UPROPERTY()
-	TObjectPtr<UTextBlock> FooterText = nullptr;
-
+	int32 SelectedID = INDEX_NONE;
+	bool bExploring = false;
+	ETrialMethod Method = ETrialMethod::Roast;
+	enum class EPresentation { Browse, Cooking, Result };
+	EPresentation Presentation = EPresentation::Browse;
+	FTransform BrowseView;
+	int32 ResultDish = INDEX_NONE;
+	UPROPERTY() TObjectPtr<class UResearchCartVisual> PreviewCart;
+	UPROPERTY(Transient) TObjectPtr<class UStaticMeshComponent> ResultModel;
+	void ShowResultModel();
+	void PositionResultModel(float DeltaTime);
+	void ClearResultModel();
+	void OnTrialResult(int32 Dish,const FString& Detail);
+	void DrawPresentation();
+	UFUNCTION() void DismissResult();
+	int32 SourceFilter = 0; // All, basket, fridge
+	int32 FocusItem = INDEX_NONE;
+	TArray<TrialKitchen::FChoice> Tray;
+	TArray<int32> LoadedTray;
+	TWeakObjectPtr<class AResearchStove> Station;
+	TWeakObjectPtr<class AStorageWarehouse> Fridge;
+	UPROPERTY() TObjectPtr<class UCanvasPanel> Catalog;
+	UPROPERTY() TObjectPtr<class UCanvasPanel> Exploration;
+	UPROPERTY() TObjectPtr<UScrollBox> ScrollBox;
+	UPROPERTY() TObjectPtr<class UUniformGridPanel> Grid;
+	UPROPERTY() TObjectPtr<class UCanvasPanel> DetailLayer;
+	UPROPERTY() TObjectPtr<UTextBlock> ProgressText;
+	UPROPERTY() TObjectPtr<class UProgressBar> MasteryBar;
+	FString Feedback;
 	TWeakObjectPtr<APlayerController> OwnerController;
+	TWeakObjectPtr<class ACameraActor> ResearchCamera;
+	TWeakObjectPtr<AActor> PreviousView;
+	TArray<TWeakObjectPtr<AActor>> HiddenForResearch;
+	TSharedPtr<struct FFridgeHudMask> HudMask;
+	void FrameStation();
+	void RestoreView();
 };

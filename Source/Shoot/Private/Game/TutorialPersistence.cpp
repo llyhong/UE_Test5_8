@@ -29,7 +29,7 @@ namespace
 		// Preserve loose teaching ingredients and cooked products, not scenery,
 		// plant fruit attached to plants, empty plates, or dishes already served.
 		return IsValid(Item) && !Item->IsActorBeingDestroyed() && !Cast<AFoodSpawner>(Item) && !Cast<AOutdoorBasket>(Item)
-			&& !Item->bIsDirtyPlate && (Item->IsFinishedMeal() || Item->GetItemID() == 0 || Item->GetItemID() == 2);
+			&& !Item->bIsDirtyPlate && (Item->IsFinishedMeal() || Item->GetItemID() == 0 || Item->GetItemID() == 2 || ((Item->GetItemID() == 10 || Item->GetItemID() == 11) && Item->bPickable));
 	}
 	FString MapKey(const UWorld* World)
 	{
@@ -86,6 +86,8 @@ void ATutorialTaskManager::CaptureTutorialState()
 	{
 		FTutorialResearchSave& Research = Snapshot.Research.AddDefaulted_GetRef();
 		Research.Key = It->GetFName(); Research.Items = It->StoredItemIDs;
+		Research.bFry = It->Method == ETrialMethod::Fry;
+		Research.bBoil = It->Method == ETrialMethod::Boil;
 		Research.Recipe = It->ActiveRecipeIndex; Research.Remaining = It->ResearchRemainTime;
 		Research.Total = It->ResearchTotalTime; Research.bRunning = It->bResearching;
 	}
@@ -169,8 +171,8 @@ void ATutorialTaskManager::RestoreTutorialState()
 		if (const FTutorialResearchSave* Saved = Snapshot.Research.FindByPredicate([&](const FTutorialResearchSave& S) { return S.Key == It->GetFName(); }))
 		{
 			It->StoredItemIDs = Saved->Items;
-			It->bResearching = Saved->bRunning && It->Recipes.IsValidIndex(Saved->Recipe)
-				&& !GI->IsRecipeUnlocked(It->Recipes[Saved->Recipe].UnlockFoodID);
+			It->Method = Saved->bFry ? ETrialMethod::Fry : Saved->bBoil ? ETrialMethod::Boil : ETrialMethod::Roast;
+			It->bResearching = Saved->bRunning && !Saved->Items.IsEmpty();
 			It->ActiveRecipeIndex = It->bResearching ? Saved->Recipe : INDEX_NONE;
 			It->ResearchRemainTime = FMath::Max(.01f, Saved->Remaining);
 			It->ResearchTotalTime = FMath::Max(.01f, Saved->Total);

@@ -36,6 +36,10 @@ enum class ETutorialTaskType : uint8
 	RefrigerateMeal UMETA(DisplayName = "冷藏成品"),
 	RetrieveMeal UMETA(DisplayName = "取出冷藏成品"),
 	CollectReheatedMeal UMETA(DisplayName = "取回复热成品"),
+	ViewDailyMenu UMETA(DisplayName = "查看今日菜单"),
+	DiscoverDish UMETA(DisplayName = "发现新菜"),
+	ListDiscoveredDish UMETA(DisplayName = "上架自研菜"),
+	ServeDiscoveredDish UMETA(DisplayName = "端出自研菜"),
 };
 
 /**

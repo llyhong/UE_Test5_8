@@ -1408,46 +1408,41 @@ bool APlant::ShakeForCharacter(AShootCharacter* Character)
 
 	if (Info->bShowFruitOnPlant)
 	{
-		// 每摇一下只掉一颗：弹出一枚挂着的果实使其物理落地，其余留在树上，可连续摇逐个掉落。
-		AItemActor* Dropped = nullptr;
-		while (SpawnedFruits.Num() > 0)
+		while (!SpawnedFruits.IsEmpty())
 		{
-			AItemActor* Fruit = SpawnedFruits.Pop();
-			if (IsValid(Fruit) && Fruit->ItemMesh)
-			{
-				Dropped = Fruit;
-				break;
-			}
+			AItemActor* Fruit = SpawnedFruits.Pop(EAllowShrinking::No);
+			if (!IsValid(Fruit) || !Fruit->ItemMesh) continue;
+			Fruit->DeAttachMeshToSocket();
+			Fruit->StopRipening();
+			Fruit->SetOwner(nullptr);
+			Fruit->bPickable = true;
+			Fruit->SetActorEnableCollision(true);
+			Fruit->EnablePhysicsDrop();
+			const FVector Outward = (Fruit->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+			Fruit->ItemMesh->AddImpulse(Outward * 90.f, NAME_None, true);
+			break;
 		}
-
-		if (Dropped)
+		if (!SpawnedFruits.IsEmpty()) return true;
+		// 摇空后的重新结果等待与"连摇最小间隔"解耦：
+		// 野外树用 WildRespawnSeconds，普通树用 RefruitInterval；ShakeCooldown 只作兜底。
+		float RegrowDelay = FMath::Max(Info->ShakeCooldown, 0.55f);
+		if (Info->bWildHarvest && FMath::IsFinite(Info->WildRespawnSeconds))
 		{
-			Dropped->DeAttachMeshToSocket();
-			Dropped->StopRipening();
-			Dropped->SetOwner(nullptr);
-			Dropped->bPickable = true;
-			Dropped->SetActorEnableCollision(true);
-			Dropped->EnablePhysicsDrop();
-			const FVector Outward = (Dropped->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
-			Dropped->ItemMesh->AddImpulse(Outward * 90.f, NAME_None, true);
+			RegrowDelay = FMath::Max(1.f, Info->WildRespawnSeconds);
 		}
-
-		// 只有把树上的果实全部摇完，才开始重新结果；间隔用较长的重结果周期，而非两次摇的最小间隔。
-		if (SpawnedFruits.Num() == 0)
+		else if (!Info->bWildHarvest && Info->bAutoRefruit && FMath::IsFinite(Info->RefruitInterval) && Info->RefruitInterval > 0.f)
 		{
-			const float RegrowDelay = Info->bWildHarvest
-				? FMath::Max(1.f, Info->WildRespawnSeconds)
-				: FMath::Max(Info->ShakeCooldown, 0.55f);
-			if (Info->bWildHarvest)
-			{
-				bHarvested = true;
-				WildRegrowDeadline = FPlatformTime::Seconds() + RegrowDelay;
-				SaveWildHarvestState();
-			}
-			else
-			{
-				GetWorldTimerManager().SetTimer(RefruitTimerHandle, this, &APlant::SpawnFruit, RegrowDelay, false);
-			}
+			RegrowDelay = FMath::Max(1.f, Info->RefruitInterval);
+		}
+		if (Info->bWildHarvest)
+		{
+			bHarvested = true;
+			WildRegrowDeadline = FPlatformTime::Seconds() + RegrowDelay;
+			SaveWildHarvestState();
+		}
+		else
+		{
+			GetWorldTimerManager().SetTimer(RefruitTimerHandle, this, &APlant::SpawnFruit, RegrowDelay, false);
 		}
 		UpdateHarvestHintOutline();
 		return true;
@@ -1455,26 +1450,22 @@ bool APlant::ShakeForCharacter(AShootCharacter* Character)
 
 	const FVector TreeCenter = PlantMesh ? PlantMesh->Bounds.Origin : GetActorLocation();
 	const float TreeRadius = PlantMesh ? FMath::Max(35.f, PlantMesh->Bounds.SphereRadius * 0.18f) : 45.f;
-	const int32 DropCount = FMath::Max(1, Info->FruitCount);
-	for (int32 Index = 0; Index < DropCount; ++Index)
+	const float Angle = FMath::FRandRange(0.f, 2.f * PI);
+	const float Radius = FMath::FRandRange(0.f, TreeRadius);
+	const FVector SpawnLocation = TreeCenter + FVector(FMath::Cos(Angle) * Radius, FMath::Sin(Angle) * Radius,
+		FMath::FRandRange(30.f, 100.f));
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.Owner = this;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	AItemActor* Fruit = GetWorld()->SpawnActor<AItemActor>(Info->FruitClass, FTransform(FRotator::ZeroRotator, SpawnLocation), SpawnParams);
+	if (Fruit)
 	{
-		const float Angle = FMath::FRandRange(0.f, 2.f * PI);
-		const float Radius = FMath::FRandRange(0.f, TreeRadius);
-		const FVector SpawnLocation = TreeCenter + FVector(FMath::Cos(Angle) * Radius, FMath::Sin(Angle) * Radius,
-			FMath::FRandRange(30.f, 100.f));
-		FActorSpawnParameters SpawnParams;
-		SpawnParams.Owner = this;
-		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		AItemActor* Fruit = GetWorld()->SpawnActor<AItemActor>(Info->FruitClass, FTransform(FRotator::ZeroRotator, SpawnLocation), SpawnParams);
-		if (Fruit)
+		Fruit->bPickable = true;
+		Fruit->EnablePhysicsDrop();
+		if (Fruit->ItemMesh)
 		{
-			Fruit->bPickable = true;
-			Fruit->EnablePhysicsDrop();
-			if (Fruit->ItemMesh)
-			{
-				const FVector LaunchDirection = FVector(FMath::Cos(Angle), FMath::Sin(Angle), 1.f).GetSafeNormal();
-				Fruit->ItemMesh->AddImpulse(LaunchDirection * FMath::FRandRange(180.f, 320.f), NAME_None, true);
-			}
+			const FVector LaunchDirection = FVector(FMath::Cos(Angle), FMath::Sin(Angle), 1.f).GetSafeNormal();
+			Fruit->ItemMesh->AddImpulse(LaunchDirection * FMath::FRandRange(180.f, 320.f), NAME_None, true);
 		}
 	}
 	return true;

@@ -82,6 +82,9 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Food")
 	ABaseFoodActor* CreateFoodActor(int32 FoodID, const FVector& SpawnLocation = FVector::ZeroVector);
 
+	/** Read item details for the ingredient card. */
+	const FItemActorInfo* GetItemDetails(int32 ID) { return FindItemRow(ID); }
+
 private:
 	/** 按 ItemID 取物品行（ItemInfoTable 被换掉会自动重建索引）；取不到返回 null */
 	FItemActorInfo* FindItemRow(int32 ItemID);

@@ -19,6 +19,8 @@ enum class EPlayerMenuTab : uint8
 {
 	Shop = 0,		// 商城
 	Growth = 1,		// 小店成长簿
+	Ingredients,
+	Recipes,
 	Count UMETA(Hidden)
 };
 
@@ -97,6 +99,8 @@ private:
 
 	UFUNCTION()
 	void OnCloseClicked();
+	UPROPERTY() TObjectPtr<class UFieldCatalogWidget> Guide;
+	UPROPERTY() TObjectPtr<UWidget> GuidePaper;
 	UPROPERTY()
 	TArray<TObjectPtr<UPlayerMenuButton>> TabButtons;
 

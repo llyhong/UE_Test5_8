@@ -1,11 +1,32 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "UI/RecipeBookWidget.h"
-#include "Game/ShopGrowth.h"
+#include "SDishSparkles.h"
+#include "Components/NativeWidgetHost.h"
+#include "UI/TrialKitchenWidget.h"
+#include "UI/ModalHudMask.h"
+#include "Engine/StaticMeshActor.h"
+#include "Engine/StaticMesh.h"
+#include "Components/StaticMeshComponent.h"
+#include "Machine/ResearchStove.h"
+#include "Machine/ResearchCartVisual.h"
+#include "Materials/MaterialInterface.h"
+#include "Machine/StorageWarehouse.h"
+#include "ShootCharacter.h"
+#include "EngineUtils.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 
-#include "Blueprint/WidgetLayoutLibrary.h"
+#include "Components/ScaleBox.h"
+#include "Components/ProgressBar.h"
+#include "Components/UniformGridPanel.h"
 #include "Blueprint/WidgetTree.h"
+#include "Blueprint/GameViewportSubsystem.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Engine/LocalPlayer.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/CanvasPanel.h"
@@ -14,6 +35,7 @@
 #include "Components/HorizontalBoxSlot.h"
 #include "Components/Image.h"
 #include "Components/ScrollBox.h"
+#include "Components/ScrollBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/VerticalBox.h"
@@ -21,55 +43,131 @@
 #include "Data/MenuData.h"
 #include "Game/BaseGameInstance.h"
 #include "Game/FoodSystem.h"
-#include "Game/BaseLevelBP.h"
-#include "Game/OrderSystem.h"
 #include "Game/MenuShopping.h"
-#include "Game/EconomySystem.h"
-#include "UI/ShopScreenWidget.h"
 #include "GameFramework/PlayerController.h"
 #include "InputCoreTypes.h"
 #include "Styling/CoreStyle.h"
 
 namespace
 {
-	constexpr int32 RecipeBookZOrder = 80;
-	constexpr float CardWidth = 430.f;
-	constexpr float CardHeight = 268.f;
-	constexpr float CardGap = 12.f;
-	constexpr int32 MaxCardsPerRow = 3;
-	constexpr float PanelWidth = 1380.f;
-	constexpr float PanelHeight = 900.f;
-	constexpr float PanelPaddingX = 52.f;
+	constexpr int32 RecipeBookZOrder = 300;
+	constexpr float ResultFocusDistance = 100.f;
 
-	const FLinearColor AccentGold(0.95f, 0.78f, 0.35f, 1.f);
-	const FLinearColor TextPrimary(0.94f, 0.94f, 0.94f, 1.f);
-	const FLinearColor TextMuted(0.66f, 0.69f, 0.74f, 1.f);
+	// This camera is private to the book. Release its lens overrides when the result closes.
+	void SetResultFocus(ACameraActor& Camera, bool bActive)
+	{
+		auto& Lens = Camera.GetCameraComponent()->PostProcessSettings;
+		Lens.bOverride_DepthOfFieldEnabled = bActive;
+		Lens.bOverride_DepthOfFieldFocalDistance = bActive;
+		Lens.bOverride_DepthOfFieldSensorWidth = bActive;
+		Lens.bOverride_DepthOfFieldFstop = bActive;
+		Lens.bOverride_VignetteIntensity = bActive;
+		if (bActive)
+		{
+			Lens.DepthOfFieldEnabled = true;
+			Lens.DepthOfFieldFocalDistance = ResultFocusDistance;
+			Lens.DepthOfFieldSensorWidth = 96.f;
+			Lens.DepthOfFieldFstop = 1.2f;
+			Lens.VignetteIntensity = .64f;
+		}
+	}
 
-	/** 每个本地玩家一份，避免多人同屏共享同一个图鉴 */
+	const FLinearColor Cream(FColor(255,247,214)), Paper(FColor(250,242,213)), Ink(FColor(77,53,35));
+	const FLinearColor Muted(FColor(116,92,64)), Honey(FColor(250,198,80)), Amber(FColor(185,121,41));
+	const FLinearColor Aqua(FColor(143,196,195)), Teal(FColor(51,124,124)), Dark(FColor(60,50,40));
 	TMap<TWeakObjectPtr<APlayerController>, TWeakObjectPtr<URecipeBookWidget>> ActiveBooks;
 
-	UTextBlock* MakeText(UWidgetTree* Tree, const FString& Text, int32 Size, const FLinearColor& Color, bool bBold = false)
+	UTextBlock* Label(UWidgetTree* Tree, const FString& Text, int32 Size, FLinearColor Color = Ink)
 	{
-		UTextBlock* Label = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-		Label->SetFont(FCoreStyle::GetDefaultFontStyle(bBold ? TEXT("Bold") : TEXT("Regular"), Size));
-		Label->SetColorAndOpacity(FSlateColor(Color));
-		Label->SetText(FText::FromString(Text));
-		return Label;
+		auto* W = Tree->ConstructWidget<UTextBlock>();
+		W->SetText(FText::FromString(Text));
+		W->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), Size));
+		W->SetColorAndOpacity(Color);
+		W->SetJustification(ETextJustify::Center);
+		return W;
+	}
+
+	UBorder* Panel(UWidgetTree* Tree, FLinearColor Color, float Radius)
+	{
+		auto* W = Tree->ConstructWidget<UBorder>();
+		W->SetBrush(FSlateRoundedBoxBrush(Color, Radius));
+		W->SetPadding(FMargin(0));
+		W->SetHorizontalAlignment(HAlign_Center);
+		W->SetVerticalAlignment(VAlign_Center);
+		return W;
+	}
+
+	void Place(UCanvasPanel* Canvas, UWidget* W, float X, float Y, float Width, float Height)
+	{
+		auto* S = Canvas->AddChildToCanvas(W);
+		S->SetPosition(FVector2D(X,Y));
+		S->SetSize(FVector2D(Width,Height));
+	}
+
+	void Style(UButton* Button, FLinearColor Fill, float Radius, FLinearColor Edge, float Stroke = 0)
+	{
+		FButtonStyle S = Button->GetStyle();
+		S.SetNormal(FSlateRoundedBoxBrush(Fill, Radius, Edge, Stroke));
+		S.SetHovered(FSlateRoundedBoxBrush(FMath::Lerp(Fill, Cream, .18f), Radius, Honey, FMath::Max(2.f,Stroke)));
+		S.SetPressed(FSlateRoundedBoxBrush(Fill * .86f, Radius, Amber, FMath::Max(2.f,Stroke)));
+		S.SetDisabled(FSlateRoundedBoxBrush(FLinearColor(FColor(196,183,155)), Radius));
+		S.SetNormalPadding(FMargin(0)).SetPressedPadding(FMargin(0,1,0,0));
+		Button->SetStyle(S);
+	}
+
+	UButton* ButtonLabel(UWidgetTree* Tree, const FString& Caption, FLinearColor Fill, FLinearColor TextColor, int32 Size = 16)
+	{
+		auto* B = Tree->ConstructWidget<UButton>();
+		Style(B,Fill,20,Fill);
+		B->SetContent(Label(Tree,Caption,Size,TextColor));
+		return B;
+	}
+
+	UWidget* Medallion(UWidgetTree* Tree, UTexture2D* Tex, float Diameter, const FString& Fallback)
+	{
+		auto* Disc = Panel(Tree,Cream,Diameter/2);
+		if (!Tex)
+		{
+			Disc->SetContent(Label(Tree,Fallback,Diameter*.4f,Teal));
+			return Disc;
+		}
+		auto* Art = Tree->ConstructWidget<UImage>();
+		Art->SetBrushFromTexture(Tex);
+		auto* Box = Tree->ConstructWidget<USizeBox>();
+		Box->SetWidthOverride(Diameter*.80f);
+		Box->SetHeightOverride(Diameter*.80f);
+		Box->SetContent(Art);
+		Disc->SetContent(Box);
+		return Disc;
 	}
 }
 
-void UDailyMenuButton::Configure(URecipeBookWidget* InBook, AOrderSystem* InSystem, int32 InFoodID)
+URecipeChoiceButton::URecipeChoiceButton()
 {
-	Book = InBook;
-	System = InSystem;
-	FoodID = InFoodID;
-	OnClicked.AddDynamic(this, &UDailyMenuButton::ToggleDish);
+	InitIsFocusable(false);
 }
 
-void UDailyMenuButton::ToggleDish()
+void URecipeChoiceButton::Bind(FSimpleDelegate InAction)
 {
-	if (System.IsValid() && System->ToggleDailyMenuDish(FoodID) && Book.IsValid())
-		Book->Refresh();
+	Action = MoveTemp(InAction);
+	OnClicked.AddDynamic(this,&URecipeChoiceButton::Activate);
+}
+
+void URecipeChoiceButton::Activate()
+{
+	Action.ExecuteIfBound();
+}
+
+void URecipeTileButton::Configure(URecipeBookWidget* OwnerBook, int32 ID)
+{
+	Book = OwnerBook;
+	FoodID = ID;
+	OnClicked.AddDynamic(this,&URecipeTileButton::Select);
+}
+
+void URecipeTileButton::Select()
+{
+	if (Book.IsValid()) Book->SelectDish(FoodID);
 }
 
 void URecipeBookWidget::ToggleForPlayer(APlayerController* PC)
@@ -104,409 +202,644 @@ void URecipeBookWidget::ToggleForPlayer(APlayerController* PC)
 	}
 
 	Book->SetIsFocusable(true);
-	Book->AddToViewport(RecipeBookZOrder);
+	if (!Book->AddToPlayerScreen(RecipeBookZOrder)) return;
+	Book->HudMask = ModalHud::Hide(*Book);
+	Book->FrameStation();
 	Book->Refresh();
 	Book->SetUIInputEnabled(true);
 }
 
 TSharedRef<SWidget> URecipeBookWidget::RebuildWidget()
 {
-	if (WidgetTree->RootWidget)
-	{
-		return Super::RebuildWidget();
-	}
-
-	SetVisibility(ESlateVisibility::Visible);
-
-	UCanvasPanel* Root = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("Root"));
-	WidgetTree->RootWidget = Root;
-
-	// 半透明底遮住场景，阅读时视线集中在图鉴上
-	UBorder* Backdrop = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Backdrop"));
-	Backdrop->SetBrushColor(FLinearColor(0.f, 0.f, 0.f, 0.55f));
-	if (UCanvasPanelSlot* BackdropSlot = Root->AddChildToCanvas(Backdrop))
-	{
-		BackdropSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
-		BackdropSlot->SetOffsets(FMargin(0.f));
-	}
-
-	UBorder* Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("Panel"));
-	Panel->SetPadding(FMargin(26.f, 20.f, 26.f, 18.f));
-	Panel->SetBrushColor(FLinearColor(0.055f, 0.06f, 0.07f, 0.97f));
-
-	FSlateBrush PanelBrush;
-	PanelBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
-	PanelBrush.OutlineSettings.CornerRadii = FVector4(14.f, 14.f, 14.f, 14.f);
-	PanelBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-	PanelBrush.OutlineSettings.Width = 1.5f;
-	PanelBrush.OutlineSettings.Color = FSlateColor(FLinearColor(0.95f, 0.78f, 0.35f, 0.55f));
-	Panel->SetBrush(PanelBrush);
-
-	// 面板按视口尺寸收窄：固定宽度在较小窗口 / 分屏下会超出视口，把最右一列卡片裁掉
-	const FVector2D ViewportPixels = UWidgetLayoutLibrary::GetViewportSize(this);
-	const float ViewportScale = FMath::Max(UWidgetLayoutLibrary::GetViewportScale(this), 0.01f);
-	const FVector2D LogicalSize = (ViewportPixels.X > 0.f && ViewportPixels.Y > 0.f)
-		? ViewportPixels / ViewportScale
-		: FVector2D(PanelWidth, PanelHeight);
-	const float PanelW = FMath::Max(LogicalSize.X - 40.f, 360.f);
-	const float PanelH = FMath::Max(LogicalSize.Y - 40.f, 320.f);
-	const float FitW = FMath::Min(PanelW, PanelWidth);
-	const float FitH = FMath::Min(PanelH, PanelHeight);
-	Columns = FMath::Clamp(
-		FMath::FloorToInt((FitW - PanelPaddingX + CardGap) / (CardWidth + CardGap)), 1, MaxCardsPerRow);
-
-	if (UCanvasPanelSlot* PanelSlot = Root->AddChildToCanvas(Panel))
-	{
-		PanelSlot->SetAnchors(FAnchors(0.5f, 0.5f));
-		PanelSlot->SetAlignment(FVector2D(0.5f, 0.5f));
-		PanelSlot->SetSize(FVector2D(FitW, FitH));
-	}
-
-	UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("Column"));
-	Panel->SetContent(Column);
-
-	UTextBlock* Title = MakeText(WidgetTree, TEXT("菜谱图鉴"), 32, AccentGold, true);
-	UHorizontalBox* HeaderRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("HeaderRow"));
-	if (UHorizontalBoxSlot* TitleSlot = HeaderRow->AddChildToHorizontalBox(Title))
-	{
-		TitleSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-		TitleSlot->SetVerticalAlignment(VAlign_Center);
-	}
-
-	USizeBox* CloseSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("CloseSize"));
-	CloseSize->SetWidthOverride(42.f);
-	CloseSize->SetHeightOverride(42.f);
-
-	CloseButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("CloseButton"));
-	CloseButton->SetBackgroundColor(FLinearColor(0.22f, 0.19f, 0.12f, 1.f));
-	CloseButton->SetToolTipText(FText::FromString(TEXT("关闭图鉴（Esc）")));
-	CloseButton->OnClicked.AddDynamic(this, &URecipeBookWidget::HandleCloseButtonClicked);
-
-	UTextBlock* CloseLabel = MakeText(WidgetTree, TEXT("×"), 26, AccentGold, true);
-	CloseLabel->SetJustification(ETextJustify::Center);
-	UBorder* CloseBox = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("CloseBox"));
-	// 透明底：让按钮自身底色透出来，避免默认白底盖住
-	CloseBox->SetBrushColor(FLinearColor(0.f, 0.f, 0.f, 0.f));
-	CloseBox->SetContent(CloseLabel);
-	CloseButton->SetContent(CloseBox);
-	CloseSize->SetContent(CloseButton);
-
-	if (UHorizontalBoxSlot* CloseSlot = HeaderRow->AddChildToHorizontalBox(CloseSize))
-	{
-		CloseSlot->SetVerticalAlignment(VAlign_Center);
-		CloseSlot->SetHorizontalAlignment(HAlign_Right);
-	}
-
-	if (UVerticalBoxSlot* PanelSlot = Column->AddChildToVerticalBox(HeaderRow))
-	{
-		PanelSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 4.f));
-	}
-
-	SummaryText = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("SummaryText"));
-	SummaryText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 14));
-	SummaryText->SetColorAndOpacity(FSlateColor(TextMuted));
-	SummaryText->SetAutoWrapText(true);
-	if (UVerticalBoxSlot* PanelSlot = Column->AddChildToVerticalBox(SummaryText))
-	{
-		PanelSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 14.f));
-	}
-
-	ScrollSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), TEXT("ScrollSize"));
-	ScrollSize->SetHeightOverride(FMath::Max(FitH - 150.f, 200.f));
-	if (UVerticalBoxSlot* PanelSlot = Column->AddChildToVerticalBox(ScrollSize))
-	{
-		PanelSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 10.f));
-	}
-
-	ScrollBox = WidgetTree->ConstructWidget<UScrollBox>(UScrollBox::StaticClass(), TEXT("Scroll"));
+	if (WidgetTree->RootWidget) return Super::RebuildWidget();
+	// Keep the composition and touch targets in proportion in the owning player's viewport.
+	auto* Scale = WidgetTree->ConstructWidget<UScaleBox>();
+	Scale->SetStretch(EStretch::ScaleToFit);
+	Scale->SetClipping(EWidgetClipping::ClipToBounds);
+	WidgetTree->RootWidget = Scale;
+	auto* Page = WidgetTree->ConstructWidget<USizeBox>();
+	Page->SetWidthOverride(1440);
+	Page->SetHeightOverride(810);
+	Scale->SetContent(Page);
+	auto* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
+	auto* Pages = WidgetTree->ConstructWidget<UCanvasPanel>();
+	Page->SetContent(Pages);
+	Catalog = Canvas;
+	Place(Pages,Catalog,0,0,1440,810);
+	Exploration = WidgetTree->ConstructWidget<UCanvasPanel>();
+	Place(Pages,Exploration,0,0,1440,810);
+	Exploration->SetVisibility(ESlateVisibility::Collapsed);
+	Place(Canvas,Panel(WidgetTree,FLinearColor(.12f,.085f,.05f,.62f),18),25,76,465,686);
+	ScrollBox = WidgetTree->ConstructWidget<UScrollBox>();
 	ScrollBox->SetConsumeMouseWheel(EConsumeMouseWheel::Always);
-	ScrollSize->SetContent(ScrollBox);
+	ScrollBox->SetScrollbarThickness(FVector2D(7,7));
+	Place(Canvas,ScrollBox,33,98,454,651);
+	Grid = WidgetTree->ConstructWidget<UUniformGridPanel>();
+	Grid->SetSlotPadding(FMargin(4));
+	ScrollBox->AddChild(Grid);
 
-	CardList = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass(), TEXT("CardList"));
-	ScrollBox->AddChild(CardList);
+	DetailLayer = WidgetTree->ConstructWidget<UCanvasPanel>();
+	Place(Canvas,DetailLayer,0,0,1440,810);
+	DetailLayer->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 
-	FooterText = MakeText(WidgetTree, TEXT("开门前调整今日菜单 · 新菜优先试做 · 滚轮翻看 · E / Esc 关闭"), 12, TextMuted);
-	Column->AddChildToVerticalBox(FooterText);
+	Place(Canvas,Panel(WidgetTree,Amber,8),7,31,488,62);
+	auto* Heading = Label(WidgetTree,TEXT("菜谱册"),25,Cream);
+	Place(Canvas,Heading,33,36,146,52);
 
+	Place(Canvas,Panel(WidgetTree,Dark,32),1090,17,231,61);
+	auto* Seal = Panel(WidgetTree,Honey,34);
+	Seal->SetContent(Label(WidgetTree,TEXT("谱"),24));
+	Place(Canvas,Seal,1083,12,69,69);
+	ProgressText = Label(WidgetTree,TEXT("菜谱收集"),16,Cream);
+	Place(Canvas,ProgressText,1154,24,150,30);
+	MasteryBar = WidgetTree->ConstructWidget<UProgressBar>();
+	MasteryBar->SetFillColorAndOpacity(Honey);
+	Place(Canvas,MasteryBar,1165,58,128,8);
+	auto* Close = ButtonLabel(WidgetTree,TEXT("×"),Dark,Cream,30);
+	Close->SetToolTipText(FText::FromString(TEXT("关闭菜谱册（Esc）")));
+	Close->OnClicked.AddDynamic(this,&URecipeBookWidget::HandleCloseButtonClicked);
+	Place(Canvas,Close,1346,20,62,55);
 	return Super::RebuildWidget();
+}
+
+void URecipeBookWidget::SelectDish(int32 ID)
+{
+	SelectedID = ID;
+	bExploring = false;
+	Feedback.Reset();
+	Refresh();
+}
+
+void URecipeBookWidget::ShowRecipes()
+{
+	bExploring = false;
+	Tray.Reset();
+	Feedback.Reset();
+	Refresh();
 }
 
 void URecipeBookWidget::Refresh()
 {
-	if (!CardList || !ScrollBox)
+	if (!Grid || !DetailLayer) return;
+	if (Presentation != EPresentation::Browse) { DrawPresentation(); return; }
+	if (PreviewCart)
 	{
-		return;
+		TArray<int32> Items;
+		if (bExploring) { Items=LoadedTray; for (auto Pick : Tray) Items.Add(Pick.ID); }
+		PreviewCart->Display(Method,Items);
 	}
-
-	CardList->ClearChildren();
-	ScrollBox->SetScrollOffset(0.f);
-
-	UWorld* World = GetWorld();
-	UBaseGameInstance* GI = World ? Cast<UBaseGameInstance>(World->GetGameInstance()) : nullptr;
-	UFoodSystem* FS = GI ? GI->foodSystem.Get() : nullptr;
-	if (!FS)
+	Catalog->SetVisibility(bExploring ? ESlateVisibility::Collapsed : ESlateVisibility::SelfHitTestInvisible);
+	Exploration->SetVisibility(bExploring ? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	Exploration->ClearChildren();
+	if (bExploring) { DrawExploration(); return; }
+	auto* GI = GetGameInstance<UBaseGameInstance>();
+	auto* FS = GI ? GI->foodSystem.Get() : nullptr;
+	Grid->ClearChildren();
+	DetailLayer->ClearChildren();
+	if (!FS) return;
+	TArray<int32> Known, Unknown;
+	for (int32 ID : FS->GetAllFoodIDs())
 	{
-		if (SummaryText)
-		{
-			SummaryText->SetText(FText::FromString(TEXT("菜品表未初始化（GameInstance->foodSystem 为空），暂时无法显示菜谱。")));
-		}
-		return;
+		const auto Recipe = FS->GetMenuData(ID);
+		if (Recipe.MenuItems.IsEmpty() || Recipe.FoodID < 0 || !Recipe.CookedActorClass) continue;
+		(GI->IsRecipeUnlocked(ID) ? Known : Unknown).Add(ID);
 	}
-
-	// 已解锁在前、未解锁在后，同组内按 FoodID 升序（GetAllFoodIDs 已排序）
-	TArray<int32> UnlockedIDs;
-	TArray<int32> LockedIDs;
-	for (const int32 FoodID : FS->GetAllFoodIDs())
+	TArray<int32> IDs = Known;
+	IDs.Append(Unknown);
+	if (!IDs.Contains(SelectedID)) SelectedID = IDs.IsEmpty() ? INDEX_NONE : IDs[0];
+	ProgressText->SetText(FText::FromString(FString::Printf(TEXT("已学会  %d / %d"),Known.Num(),IDs.Num())));
+	MasteryBar->SetPercent(IDs.IsEmpty() ? 0.f : float(Known.Num()) / IDs.Num());
+	for (int32 Index = 0; Index < IDs.Num(); ++Index)
 	{
-		const FMenuData Menu = FS->GetMenuData(FoodID);
-		if (Menu.FoodID < 0)
+		const int32 ID = IDs[Index];
+		const bool bKnown = Index < Known.Num();
+		const bool bCurrent = SelectedID == ID;
+		auto* Tile = WidgetTree->ConstructWidget<URecipeTileButton>();
+		Tile->Configure(this,ID);
+		Style(Tile,bKnown ? Aqua : FLinearColor(FColor(127,162,162)),15,bCurrent ? Honey : Cream,bCurrent ? 6 : 3);
+		auto* Size = WidgetTree->ConstructWidget<USizeBox>();
+		Size->SetWidthOverride(135);
+		Size->SetHeightOverride(156);
+		auto* Face = WidgetTree->ConstructWidget<UCanvasPanel>();
+		Size->SetContent(Face);
+		Tile->SetContent(Size);
+		auto* Stamp = Panel(WidgetTree,bKnown ? FLinearColor(FColor(193,221,211)) : FLinearColor(FColor(157,187,179)),45);
+		Place(Face,Stamp,23,10,90,90);
+		auto* Preview = Medallion(WidgetTree,FS->GetMenuData(ID).MenuIcon,74,TEXT("?"));
+		Preview->SetRenderOpacity(bKnown ? 1.f : .55f);
+		Place(Face,Preview,31,18,74,74);
+		auto* Ribbon = Panel(WidgetTree,bKnown ? FLinearColor(FColor(221,238,224)) : Teal,9);
+		Ribbon->SetContent(Label(WidgetTree,bKnown ? FS->GetMenuData(ID).FoodName : FString(TEXT("待探索")),16,bKnown ? Ink : Cream));
+		Place(Face,Ribbon,7,111,121,34);
+		for (int32 Corner = 0; Corner < 2; ++Corner)
 		{
-			continue;
+			Place(Face,Panel(WidgetTree,FLinearColor(1,1,1,.15f),3),9+Corner*103,82,13,13);
+			Place(Face,Panel(WidgetTree,FLinearColor(1,1,1,.15f),3),20+Corner*81,94,10,10);
 		}
-		if (GI->IsRecipeUnlocked(FoodID))
-		{
-			UnlockedIDs.Add(FoodID);
-		}
-		else
-		{
-			LockedIDs.Add(FoodID);
-		}
+		Grid->AddChildToUniformGrid(Tile,Index/3,Index%3);
 	}
-
-	if (SummaryText)
-	{
-		const AOrderSystem* Orders = GI->curLevelBP ? GI->curLevelBP->orderSystem.Get() : nullptr;
-		const FString MenuInfo = Orders && Orders->orderCfg && Orders->orderCfg->bEnableDailyMenu
-			? FString::Printf(TEXT(" · 今日菜单 %d / %d · %s"), Orders->GetDailyMenu().Num(),
-				Orders->orderCfg->DailyMenuCapacity, Orders->IsDailyMenuEditable() ? TEXT("点击菜品按钮调整") : TEXT("营业或首日教学期间锁定")) : FString();
-		SummaryText->SetText(FText::FromString(FString::Printf(
-			TEXT("已解锁 %d / %d%s · 未解锁菜谱可在研究炉研究"),
-			UnlockedIDs.Num(), UnlockedIDs.Num() + LockedIDs.Num(), *MenuInfo)));
-	}
-
-	TArray<int32> OrderedIDs = UnlockedIDs;
-	OrderedIDs.Append(LockedIDs);
-
-	UHorizontalBox* CurrentRow = nullptr;
-	for (int32 Index = 0; Index < OrderedIDs.Num(); ++Index)
-	{
-		const int32 FoodID = OrderedIDs[Index];
-		const bool bUnlocked = Index < UnlockedIDs.Num();
-
-		if (Index % FMath::Max(Columns, 1) == 0)
-		{
-			CurrentRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-			if (UVerticalBoxSlot* RowSlot = CardList->AddChildToVerticalBox(CurrentRow))
-			{
-				RowSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 12.f));
-			}
-		}
-
-		if (CurrentRow)
-		{
-			const FMenuData Menu = FS->GetMenuData(FoodID);
-			if (UHorizontalBoxSlot* CardSlot = CurrentRow->AddChildToHorizontalBox(CreateCard(Menu, FoodID, bUnlocked)))
-			{
-				CardSlot->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
-			}
-		}
-	}
+	RefreshDetail();
 }
 
-UWidget* URecipeBookWidget::CreateCard(const FMenuData& Menu, int32 FoodID, bool bUnlocked)
-{
-	UWorld* World = GetWorld();
-	UBaseGameInstance* GI = World ? Cast<UBaseGameInstance>(World->GetGameInstance()) : nullptr;
-	UFoodSystem* FS = GI ? GI->foodSystem.Get() : nullptr;
-
-	const FLinearColor OutlineColor = bUnlocked ? FLinearColor(0.95f, 0.78f, 0.35f, 0.85f) : FLinearColor(0.34f, 0.36f, 0.4f, 0.8f);
-
-	USizeBox* CardSize = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	CardSize->SetWidthOverride(CardWidth);
-	CardSize->SetHeightOverride(CardHeight);
-
-	UBorder* Card = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass());
-	Card->SetPadding(FMargin(14.f));
-	Card->SetBrushColor(bUnlocked ? FLinearColor(0.095f, 0.1f, 0.115f, 0.96f) : FLinearColor(0.06f, 0.064f, 0.074f, 0.96f));
-
-	FSlateBrush CardBrush;
-	CardBrush.DrawAs = ESlateBrushDrawType::RoundedBox;
-	CardBrush.OutlineSettings.CornerRadii = FVector4(10.f, 10.f, 10.f, 10.f);
-	CardBrush.OutlineSettings.RoundingType = ESlateBrushRoundingType::FixedRadius;
-	CardBrush.OutlineSettings.Width = 1.2f;
-	CardBrush.OutlineSettings.Color = FSlateColor(OutlineColor);
-	Card->SetBrush(CardBrush);
-	CardSize->SetContent(Card);
-
-	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-	Card->SetContent(Row);
-
-	// 成品图标：未解锁只显示暗剪影，不暴露具体菜品
-	USizeBox* IconBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	IconBox->SetWidthOverride(76.f);
-	IconBox->SetHeightOverride(76.f);
-	UImage* Icon = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
-	if (bUnlocked)
-	{
-		if (UTexture2D* Tex = FS ? FS->GetFoodIcon(FoodID) : nullptr)
-		{
-			Icon->SetBrushFromTexture(Tex, true);
-		}
-		else
-		{
-			Icon->SetColorAndOpacity(FLinearColor(0.32f, 0.32f, 0.34f, 1.f));
-		}
-	}
-	else
-	{
-		Icon->SetColorAndOpacity(FLinearColor(0.12f, 0.12f, 0.14f, 1.f));
-	}
-	IconBox->SetContent(Icon);
-
-	if (UHorizontalBoxSlot* IconSlot = Row->AddChildToHorizontalBox(IconBox))
-	{
-		IconSlot->SetVerticalAlignment(VAlign_Center);
-		IconSlot->SetPadding(FMargin(0.f, 0.f, 12.f, 0.f));
-	}
-
-	UVerticalBox* Info = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	if (UHorizontalBoxSlot* InfoSlot = Row->AddChildToHorizontalBox(Info))
-	{
-		InfoSlot->SetVerticalAlignment(VAlign_Center);
-		InfoSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	}
-
-	const FString DisplayName = bUnlocked && !Menu.FoodName.IsEmpty()
-		? Menu.FoodName
-		: (bUnlocked ? FString::Printf(TEXT("菜品 %d"), FoodID) : FString(TEXT("？？？")));
-	UTextBlock* NameText = MakeText(WidgetTree, DisplayName, 20, bUnlocked ? TextPrimary : FLinearColor(0.55f, 0.57f, 0.62f, 1.f), true);
-	if (const FShopGrowth* Growth = ShopGrowth::Read(this); bUnlocked && Growth && Growth->IsSignature(FoodID))
-	{
-		auto* Seal = WidgetTree->ConstructWidget<UBorder>();
-		Seal->SetBrush(FSlateRoundedBoxBrush(FLinearColor(0.52f, 0.18f, 0.11f), 6.f));
-		Seal->SetPadding(FMargin(7.f, 2.f));
-		Seal->SetContent(MakeText(WidgetTree, TEXT("本店招牌"), 11, FLinearColor(1.f, 0.87f, 0.63f), true));
-		Info->AddChildToVerticalBox(Seal)->SetHorizontalAlignment(HAlign_Left);
-	}
-	if (UVerticalBoxSlot* PanelSlot = Info->AddChildToVerticalBox(NameText))
-	{
-		PanelSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
-	}
-
-	if (bUnlocked)
-	{
-		// 所需食材：小图标 + 数量
-		UHorizontalBox* ItemRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-		for (const TPair<int32, int32>& Item : Menu.MenuItems)
-		{
-			UTexture2D* ItemTex = FS ? FS->GetItemIcon(Item.Key) : nullptr;
-			USizeBox* MiniBox = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-			MiniBox->SetWidthOverride(26.f);
-			MiniBox->SetHeightOverride(26.f);
-			UImage* MiniIcon = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass());
-			if (ItemTex)
-			{
-				MiniIcon->SetBrushFromTexture(ItemTex, true);
-			}
-			else
-			{
-				MiniIcon->SetColorAndOpacity(FLinearColor(0.45f, 0.45f, 0.48f, 1.f));
-			}
-			MiniBox->SetContent(MiniIcon);
-
-			UHorizontalBox* PairBox = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
-			if (UHorizontalBoxSlot* MiniSlot = PairBox->AddChildToHorizontalBox(MiniBox))
-			{
-				MiniSlot->SetVerticalAlignment(VAlign_Center);
-			}
-			if (UHorizontalBoxSlot* CountSlot = PairBox->AddChildToHorizontalBox(
-				MakeText(WidgetTree, FString::Printf(TEXT("×%d"), Item.Value), 12, TextMuted)))
-			{
-				CountSlot->SetVerticalAlignment(VAlign_Center);
-				CountSlot->SetPadding(FMargin(2.f, 0.f, 10.f, 0.f));
-			}
-			ItemRow->AddChildToHorizontalBox(PairBox);
-		}
-		if (UVerticalBoxSlot* PanelSlot = Info->AddChildToVerticalBox(ItemRow))
-		{
-			PanelSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
-		}
-
-		UTextBlock* MetaText = MakeText(WidgetTree, FString::Printf(TEXT("售价 %d · 最长等待 %.0f 秒"),
-			Menu.Price, Menu.MaxWaitTime), 12, TextMuted);
-		Info->AddChildToVerticalBox(MetaText);
-		AOrderSystem* Orders = GI && GI->curLevelBP ? GI->curLevelBP->orderSystem.Get() : nullptr;
-		if (Orders && Orders->orderCfg && Orders->orderCfg->bEnableDailyMenu)
-		{
-			const bool bSelected = Orders->GetDailyMenu().Contains(FoodID);
-			const FString Issue = Orders->PreparationIssue(FoodID);
-			const bool bAvailable = Issue.IsEmpty();
-			UTextBlock* PreparationText = MakeText(WidgetTree, bAvailable ? TEXT("可以备餐") : Issue, 13,
-				bAvailable ? FLinearColor(0.5f, 0.9f, 0.6f) : AccentGold, true);
-			if (UVerticalBoxSlot* PreparationSlot = Info->AddChildToVerticalBox(PreparationText))
-				PreparationSlot->SetPadding(FMargin(0.f, 5.f, 0.f, 0.f));
-			const int32 Missing = FoodID == MenuShopping::TomatoSoup ? MenuShopping::TomatoesMissing(*Orders) : 0;
-			if (Missing > 0)
-			{
-				auto* Choices = WidgetTree->ConstructWidget<UHorizontalBox>();
-				PreparationText->SetText(FText::FromString(FString::Printf(TEXT("%s · 缺 %d 个番茄"),
-					bAvailable ? TEXT("可以备餐，备足两份") : TEXT("首批两份"), Missing)));
-				Info->AddChildToVerticalBox(Choices)->SetPadding(FMargin(0.f, 5.f));
-				auto* Pick = WidgetTree->ConstructWidget<UButton>();
-				Pick->SetContent(MakeText(WidgetTree, TEXT("去田里摘"), 12, FLinearColor::Black));
-				Pick->OnClicked.AddDynamic(this, &URecipeBookWidget::HandleCloseButtonClicked);
-				Choices->AddChildToHorizontalBox(Pick);
-				bool bOnSale = false;
-				const int32 Cost = Missing * UShopScreenWidget::GetIngredientPrice(MenuShopping::Tomato, bOnSale);
-				auto* Buy = WidgetTree->ConstructWidget<UButton>();
-				Buy->SetIsEnabled(bOnSale && GI->economySystem && GI->economySystem->GetMoney() >= Cost);
-				Buy->SetContent(MakeText(WidgetTree, FString::Printf(TEXT("买齐 %d 个 · %d 金币"), Missing, Cost), 12, FLinearColor::Black));
-				Buy->OnClicked.AddDynamic(this, &URecipeBookWidget::BuyMissingTomatoes);
-				Choices->AddChildToHorizontalBox(Buy)->SetPadding(FMargin(6.f, 0.f));
-			}
-			UDailyMenuButton* Button = WidgetTree->ConstructWidget<UDailyMenuButton>();
-			Button->Configure(this, Orders, FoodID);
-			Button->SetIsEnabled(Orders->IsDailyMenuEditable() && !Menu.bRequiresWildIngredient && (bSelected || (bAvailable && Menu.Price > 0 && Menu.Probabilitys > 0))
-				&& (bSelected ? Orders->GetDailyMenu().Num() > 1
-					: Orders->GetDailyMenu().Num() < Orders->orderCfg->DailyMenuCapacity));
-			Button->SetBackgroundColor(bSelected ? FLinearColor(0.16f, 0.42f, 0.25f) : FLinearColor(0.25f, 0.22f, 0.14f));
-			const FString Label = Menu.bRequiresWildIngredient ? TEXT("野味委托 · 备料时段提供")
-				: bSelected ? TEXT("今日菜单 · 点击移出") : bAvailable ? TEXT("加入今日菜单") : TEXT("暂不能备餐");
-			Button->SetContent(MakeText(WidgetTree, Label, 12, TextPrimary));
-			Button->SetToolTipText(FText::FromString(TEXT("开门前选择 1～4 道菜；营业期间菜单锁定")));
-			if (UVerticalBoxSlot* ButtonSlot = Info->AddChildToVerticalBox(Button))
-				ButtonSlot->SetPadding(FMargin(0.f, 8.f, 0.f, 0.f));
-		}
-	}
-	else
-	{
-		const FString Hint = Menu.ResearchHint.IsEmpty()
-			? FString(TEXT("尚无研究记录：试着在研究炉里投入看起来能搭配的食材。"))
-			: Menu.ResearchHint.ToString();
-		UTextBlock* HintText = MakeText(WidgetTree, Hint, 12, FLinearColor(0.82f, 0.74f, 0.55f, 1.f));
-		HintText->SetAutoWrapText(true);
-		HintText->SetWrapTextAt(300.f);
-		if (UVerticalBoxSlot* PanelSlot = Info->AddChildToVerticalBox(HintText))
-		{
-			PanelSlot->SetPadding(FMargin(0.f, 0.f, 0.f, 6.f));
-		}
-
-		Info->AddChildToVerticalBox(MakeText(WidgetTree, TEXT("未解锁 · 在研究炉投入食材研究"), 12, FLinearColor(0.55f, 0.57f, 0.62f, 1.f)));
-	}
-
-	return CardSize;
-}
-
-void URecipeBookWidget::BuyMissingTomatoes()
+void URecipeBookWidget::RefreshDetail()
 {
 	auto* GI = GetGameInstance<UBaseGameInstance>();
-	if (!GI || !GI->curLevelBP || !GI->curLevelBP->orderSystem) return;
-	FString Message;
-	MenuShopping::BuyTomatoes(*GI->curLevelBP->orderSystem, Message);
-	const float Offset = ScrollBox ? ScrollBox->GetScrollOffset() : 0.f;
+	auto* FS = GI->foodSystem.Get();
+	auto* Layer = DetailLayer.Get();
+	Place(Layer,Panel(WidgetTree,Paper,23),503,115,269,403);
+	Place(Layer,Panel(WidgetTree,FLinearColor(FColor(232,218,180)),15),513,126,249,56);
+	const bool bKnown = SelectedID != INDEX_NONE && GI->IsRecipeUnlocked(SelectedID);
+	auto* Rim = Panel(WidgetTree,Aqua,53);
+	Place(Layer,Rim,585,74,106,106);
+	auto* Preview = Medallion(WidgetTree,bKnown ? FS->GetFoodIcon(SelectedID) : FS->GetMenuData(SelectedID).MenuIcon.Get(),90,TEXT("?"));
+	Preview->SetRenderOpacity(bKnown ? 1.f : .6f);
+	Place(Layer,Preview,593,82,90,90);
+	if (!bKnown)
+	{
+		Place(Layer,Label(WidgetTree,TEXT("待探索的菜"),24),516,210,243,46);
+		auto* Hint = Label(WidgetTree,TEXT("根据食材的香气和口感，\n选一种做法试试。"),16,Muted);
+		Place(Layer,Hint,516,283,243,80);
+		for (int32 I = 0; I < 2; ++I)
+			Place(Layer,Medallion(WidgetTree,nullptr,70,TEXT("?")),1312,321+I*98,70,70);
+		auto* Explore = ButtonLabel(WidgetTree,TEXT("探索菜肴"),Aqua,Ink,21);
+		Explore->OnClicked.AddDynamic(this,&URecipeBookWidget::OpenExploration);
+		Explore->SetIsEnabled(SelectedID != INDEX_NONE);
+		Place(Layer,Label(WidgetTree,TEXT("尚未掌握"),17,Cream),875,728,180,50);
+		Place(Layer,Explore,1150,724,250,57);
+		return;
+	}
+	const auto Menu = FS->GetMenuData(SelectedID);
+	Place(Layer,Label(WidgetTree,Menu.FoodName,24),514,199,247,43);
+	const TCHAR* MethodName = SelectedID == MenuShopping::RoastApple ? TEXT("烤") : Menu.MachineID == 1002 ? TEXT("煮")
+		: Menu.MachineID == 1004 ? TEXT("切配") : Menu.MachineID == 2005 ? TEXT("榨汁") : TEXT("煎烤");
+	auto* MethodBand = Panel(WidgetTree,FLinearColor(FColor(234,223,192)),17);
+	MethodBand->SetContent(Label(WidgetTree,MethodName,15));
+	Place(Layer,MethodBand,582,250,112,32);
+	auto* Details = WidgetTree->ConstructWidget<UScrollBox>();
+	Place(Layer,Details,519,299,237,201);
+	TArray<int32> Ingredients;
+	Menu.MenuItems.GetKeys(Ingredients);
+	Ingredients.Sort();
+	for (int32 I = 0; I < Ingredients.Num(); ++I)
+	{
+		const int32 ID = Ingredients[I];
+		const FString Name = FS->GetItemDisplayName(ID);
+		auto* Ingredient = Label(WidgetTree,FString::Printf(TEXT("%s × %d"),*Name,Menu.MenuItems[ID]),16);
+		Ingredient->SetAutoWrapText(true);
+		CastChecked<UScrollBoxSlot>(Details->AddChild(Ingredient))->SetPadding(FMargin(0,3));
+		if (I < 4)
+		{
+			auto* Icon = Medallion(WidgetTree,FS->GetItemIcon(ID),66,Name.Left(1));
+			Icon->SetToolTipText(FText::FromString(Name));
+			Place(Layer,Icon,1314,306+I*94,66,66);
+			auto* Count = Panel(WidgetTree,Dark,10);
+			Count->SetContent(Label(WidgetTree,FString::Printf(TEXT("×%d"),Menu.MenuItems[ID]),12,Cream));
+			Place(Layer,Count,1360,352+I*94,30,22);
+		}
+	}
+}
+
+namespace
+{
+	AResearchStove* NearbyKitchen(AShootCharacter* Player)
+	{
+		auto* Entry = Player ? Player->GetOverlappingResearchStove() : nullptr;
+		if (!Entry) return nullptr;
+		if (!Entry->IsJournal()) return Entry;
+		AResearchStove* Found = nullptr;
+		float Best = 350.f;
+		for (TActorIterator<AResearchStove> It(Entry->GetWorld()); It; ++It)
+		{
+			const float Distance = It->GetDistanceTo(Entry);
+			if (!It->IsJournal() && It->ActorHasTag(TEXT("ForestTrial")) && Distance < Best)
+			{ Best = Distance; Found = *It; }
+		}
+		// 食谱册已并入厨房研究炉：找不到独立 ForestTrial 炉时，用本机（Journal 即研究炉）。
+		return Found ? Found : Entry;
+	}
+
+	int32 Remaining(const TArray<TrialKitchen::FChoice>& Tray, int32 ID, int32 Stock, bool bBasket)
+	{
+		if (Stock < 0) return MAX_int32;
+		for (const auto& Choice : Tray)
+			if (Choice.ID == ID && Choice.bBasket == bBasket) --Stock;
+		return FMath::Max(0, Stock);
+	}
+}
+
+void URecipeBookWidget::FrameStation()
+{
+	auto* Player = Cast<AShootCharacter>(GetOwningPlayerPawn());
+	auto* Stove = NearbyKitchen(Player);
+	auto* PC = GetOwningPlayer();
+	if (!Stove || !PC || ResearchCamera.IsValid()) return;
+	const FTransform Frame = Stove->GetActorTransform();
+	// Look past the counter over the cook's shoulder line, leaving the left half for the book.
+	const FVector Eye = Frame.TransformPositionNoScale(FVector(145,292,207));
+	FActorSpawnParameters Params;
+	Params.Owner = Player;
+	Params.ObjectFlags |= RF_Transient;
+	auto* Camera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(),Eye,FRotator::ZeroRotator,Params);
+	if (!Camera) return;
+	ResearchCamera = Camera;
+	PreviousView = PC->GetViewTarget();
+	Camera->GetCameraComponent()->SetFieldOfView(53.f);
+	Camera->GetCameraComponent()->SetConstraintAspectRatio(false);
+	// UE camera right is +Y when looking along +X. Aim left of the subject in screen space.
+	const FVector Center = Frame.TransformPositionNoScale(FVector(0,0,101));
+	const FVector Toward = (Center-Eye).GetSafeNormal();
+	const FVector ScreenRight = FVector::CrossProduct(FVector::UpVector,Toward).GetSafeNormal();
+	Camera->SetActorRotation((Center - ScreenRight*77.f - Eye).Rotation());
+	Player->GetCharacterMovement()->StopMovementImmediately();
+	const FVector Feet = Frame.TransformPositionNoScale(FVector(-18,-70,29));
+	FRotator Facing = (Eye-Feet).Rotation();
+	Facing.Pitch = Facing.Roll = 0.f;
+	const FTransform Stage(Facing,Feet+FVector::UpVector*Player->GetCapsuleComponent()->GetScaledCapsuleHalfHeight(),Player->GetActorScale3D());
+	TInlineComponentArray<USkeletalMeshComponent*> Parts(Player);
+	bool bHasCook = false;
+	for (auto* Part : Parts)
+	{
+		if (!Part->GetSkeletalMeshAsset() || !Part->IsVisible() || Part->bHiddenInGame) continue;
+		auto* Display = NewObject<USkeletalMeshComponent>(Camera);
+		Display->SetSkeletalMeshAsset(Part->GetSkeletalMeshAsset());
+		for (int32 M=0; M<Part->GetNumMaterials(); ++M) Display->SetMaterial(M,Part->GetMaterial(M));
+		Display->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Display->SetCanEverAffectNavigation(false);
+		Display->SetOnlyOwnerSee(true);
+		Display->SetLeaderPoseComponent(Part);
+		Camera->AddInstanceComponent(Display);
+		Display->SetWorldTransform(Part->GetComponentTransform().GetRelativeTransform(Player->GetActorTransform()) * Stage);
+		Display->RegisterComponent();
+		bHasCook = true;
+	}
+	if (bHasCook)
+	{
+		TArray<AActor*> Attached;
+		Player->GetAttachedActors(Attached,true,true);
+		Attached.Add(Player);
+		for (auto* Actor : Attached)
+			if (IsValid(Actor) && !PC->HiddenActors.Contains(Actor))
+			{ PC->HiddenActors.Add(Actor); HiddenForResearch.Add(Actor); }
+	}
+	if (Stove->ActorHasTag(TEXT("ForestTrial")))
+	{
+		// The open-sided laboratory is one mesh. Its near posts can cut straight through this shot.
+		for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
+		{
+			const UStaticMesh* Mesh = It->GetStaticMeshComponent()->GetStaticMesh();
+			if (Mesh && Mesh->GetFName() == TEXT("SM_ResearchShelter") && It->GetDistanceTo(Stove) < 400.f && !PC->HiddenActors.Contains(*It))
+			{ PC->HiddenActors.Add(*It); HiddenForResearch.Add(*It); }
+		}
+		if (!PC->HiddenActors.Contains(Stove))
+		{ PC->HiddenActors.Add(Stove); HiddenForResearch.Add(Stove); }
+		PreviewCart = NewObject<UResearchCartVisual>(Camera);
+		PreviewCart->Setup(Camera,Frame,true);
+	}
+	BrowseView = Camera->GetActorTransform();
+	if (auto* Focus = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/_Demo/ResearchCart/M_ResearchFocus")))
+		Camera->GetCameraComponent()->AddOrUpdateBlendable(Focus,1.f);
+	PC->SetViewTarget(Camera);
+}
+
+void URecipeBookWidget::RestoreView()
+{
+	if (auto* PC = GetOwningPlayer())
+	{
+		for (const auto& Actor : HiddenForResearch) PC->HiddenActors.Remove(Actor.Get());
+		if (ResearchCamera.IsValid() && PC->GetViewTarget() == ResearchCamera.Get())
+			PC->SetViewTarget(PreviousView.IsValid() ? PreviousView.Get() : PC->GetPawn());
+	}
+	HiddenForResearch.Reset();
+	if (ResearchCamera.IsValid()) ResearchCamera->Destroy();
+	ResearchCamera.Reset();
+}
+
+void URecipeBookWidget::OpenAtStove(APlayerController* PC)
+{
+	ToggleForPlayer(PC);
+	if (auto Book = ActiveBooks.FindRef(PC); Book.IsValid() && Book->IsInViewport())
+		Book->OpenExploration();
+}
+
+void URecipeBookWidget::OpenExploration()
+{
+	auto* Player = Cast<AShootCharacter>(GetOwningPlayerPawn());
+	Station = NearbyKitchen(Player);
+	LoadedTray.Reset();
+	if (Station.IsValid() && Player->GetOverlappingResearchStove() == Station.Get())
+		LoadedTray = Station->StoredItemIDs;
+	Fridge = TrialKitchen::FindFridge(Station.Get());
+	FocusItem = INDEX_NONE;
+	Tray.Reset();
+	Feedback.Reset();
+	SourceFilter = 0;
+	Method = ETrialMethod::Roast;
+	bExploring = true;
 	Refresh();
-	if (ScrollBox) ScrollBox->SetScrollOffset(Offset);
-	if (FooterText) FooterText->SetText(FText::FromString(Message));
+}
+
+void URecipeBookWidget::SwitchMethod()
+{
+	Method = Method == ETrialMethod::Roast ? ETrialMethod::Boil : Method == ETrialMethod::Boil ? ETrialMethod::Fry : ETrialMethod::Roast;
+	Refresh();
+}
+
+void URecipeBookWidget::FilterIngredients(int32 Source)
+{
+	SourceFilter = Source;
+	Refresh();
+}
+
+void URecipeBookWidget::ChooseIngredient(int32 ID)
+{
+	FocusItem = ID;
+	Feedback.Reset();
+	auto* Player = Cast<AShootCharacter>(GetOwningPlayerPawn());
+	if (LoadedTray.Num() + Tray.Num() < AResearchStove::TrayCapacity)
+	{
+		for (bool bBasket : {true, false})
+		{
+			if ((bBasket && SourceFilter == 2) || (!bBasket && SourceFilter == 1)) continue;
+			const int32 Count = TrialKitchen::Stock(Player,Fridge.Get(),bBasket).FindRef(ID);
+			if (Remaining(Tray,ID,Count,bBasket) > 0)
+			{
+				Tray.Add({ID,bBasket});
+				break;
+			}
+		}
+	}
+	else Feedback = TEXT("锅里已满，先移除一份食材。");
+	Refresh();
+}
+
+void URecipeBookWidget::RemoveIngredient(int32 Index)
+{
+	if (!Tray.IsValidIndex(Index)) return;
+	Tray.RemoveAt(Index);
+	FocusItem = Tray.IsEmpty() ? INDEX_NONE : Tray.Last().ID;
+	Feedback.Reset();
+	Refresh();
+}
+
+void URecipeBookWidget::StartCooking()
+{
+	if (Presentation != EPresentation::Browse) return;
+	auto* Player = Cast<AShootCharacter>(GetOwningPlayerPawn());
+	if (!Station.IsValid() || Station.Get() != NearbyKitchen(Player))
+		Feedback = TEXT("请到研究所的菜谱册旁试菜。");
+	else if (Station->bResearching || Station->StoredItemIDs != LoadedTray)
+		Feedback = TEXT("试菜台已被占用，请先到台前查看。");
+	else if (TrialKitchen::Submit(Player,Station.Get(),Fridge.Get(),Tray,Method,Feedback))
+	{
+		Station->TrialResult.AddUObject(this,&URecipeBookWidget::OnTrialResult);
+		Presentation = EPresentation::Cooking;
+		DrawPresentation();
+		return;
+	}
+	else { Tray.Reset(); FocusItem = INDEX_NONE; }
+	Refresh();
+}
+
+void URecipeBookWidget::DrawPresentation()
+{
+	Catalog->SetVisibility(ESlateVisibility::Collapsed);
+	Exploration->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	Exploration->ClearChildren();
+	if (Presentation == EPresentation::Cooking) return;
+	const bool Success = ResultDish != INDEX_NONE;
+	auto* GI = GetGameInstance<UBaseGameInstance>();
+	auto* FS = GI ? GI->foodSystem.Get() : nullptr;
+	auto* Layer = Exploration.Get();
+	auto* Back = ButtonLabel(WidgetTree,TEXT("返回"),Honey,Ink,21);
+	Back->OnClicked.AddDynamic(this,&URecipeBookWidget::DismissResult);
+	if (Success)
+	{
+		// The middle of the layout stays open for the dish on the camera's optical axis.
+		auto* Sparkles = WidgetTree->ConstructWidget<UNativeWidgetHost>();
+		Sparkles->SetContent(SNew(SDishSparkles));
+		Sparkles->SetVisibility(ESlateVisibility::HitTestInvisible);
+		Place(Layer,Sparkles,440,240,560,330);
+		auto* Heading = Panel(WidgetTree,Aqua,29);
+		Heading->SetContent(Label(WidgetTree,TEXT("研究成功"),30));
+		Place(Layer,Heading,572,174,296,58);
+		if (!ResultModel && FS)
+			Place(Layer,Medallion(WidgetTree,FS->GetFoodIcon(ResultDish),188,TEXT("✓")),626,311,188,188);
+
+		if (FS)
+		{
+			auto* DishName = Panel(WidgetTree,Paper,24);
+			DishName->SetContent(Label(WidgetTree,FS->GetMenuData(ResultDish).FoodName,26));
+			Place(Layer,DishName,568,670,304,50);
+		}
+		Place(Layer,Back,1224,728,176,50);
+		return;
+	}
+
+	Place(Layer,Panel(WidgetTree,Paper,28),64,212,382,354);
+	auto* Band = Panel(WidgetTree,Honey,15);
+	Band->SetContent(Label(WidgetTree,TEXT("研究失败"),25));
+	Place(Layer,Band,83,232,344,58);
+	Place(Layer,Label(WidgetTree,TEXT("食材不对哦"),25,Ink),90,336,330,70);
+	Place(Layer,Back,167,500,176,48);
+}
+void URecipeBookWidget::ShowResultModel()
+{
+	auto* Camera = ResearchCamera.Get();
+	auto* GI = GetGameInstance<UBaseGameInstance>();
+	if (!Camera || ResultDish == INDEX_NONE) return;
+	Camera->SetActorTransform(BrowseView);
+	SetResultFocus(*Camera,true);
+	if (!GI || !GI->foodSystem) return;
+
+	const auto DishClass = GI->foodSystem->GetMenuData(ResultDish).CookedActorClass;
+	const auto* Source = DishClass ? DishClass.GetDefaultObject()->FindComponentByClass<UStaticMeshComponent>() : nullptr;
+	if (!Source || !Source->GetStaticMesh()) return;
+
+	ResultModel = NewObject<UStaticMeshComponent>(Camera, NAME_None, RF_Transient);
+	ResultModel->SetStaticMesh(Source->GetStaticMesh());
+	for (int32 MaterialIndex = 0; MaterialIndex < Source->GetNumMaterials(); ++MaterialIndex)
+		ResultModel->SetMaterial(MaterialIndex, Source->GetMaterial(MaterialIndex));
+	ResultModel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ResultModel->SetCanEverAffectNavigation(false);
+	ResultModel->SetCastShadow(false);
+	ResultModel->SetOnlyOwnerSee(true);
+	Camera->AddInstanceComponent(ResultModel);
+
+	const FVector Extent = Source->GetStaticMesh()->GetBounds().BoxExtent;
+	const FVector AuthoredScale = Source->GetRelativeScale3D();
+	const double HalfWidth = (Extent * AuthoredScale).GetAbsMax();
+	ResultModel->SetWorldScale3D(AuthoredScale * (9.0 / FMath::Max(HalfWidth, 0.01)));
+	ResultModel->SetWorldRotation(FRotator(0.f, Camera->GetActorRotation().Yaw + 150.f, 0.f).Quaternion() * Source->GetRelativeRotation().Quaternion());
+	PositionResultModel(0.f);
+	ResultModel->RegisterComponent();
+}
+
+void URecipeBookWidget::PositionResultModel(float DeltaTime)
+{
+	const auto* Camera = ResearchCamera.Get();
+	if (!Camera || !ResultModel) return;
+
+	const FVector Center = Camera->GetActorLocation() + Camera->GetActorForwardVector() * ResultFocusDistance;
+	const FQuat Turn(FVector::UpVector, FMath::DegreesToRadians(12.0 * DeltaTime));
+	const FQuat Rotation = (Turn * ResultModel->GetComponentQuat()).GetNormalized();
+	const FVector MeshCenter = ResultModel->GetStaticMesh()->GetBounds().Origin * ResultModel->GetComponentScale();
+	ResultModel->SetWorldLocationAndRotation(Center - Rotation.RotateVector(MeshCenter), Rotation);
+}
+
+void URecipeBookWidget::ClearResultModel()
+{
+	if (auto* Camera = ResearchCamera.Get()) SetResultFocus(*Camera,false);
+	if (ResultModel) ResultModel->DestroyComponent();
+	ResultModel = nullptr;
+}
+
+void URecipeBookWidget::OnTrialResult(int32 Dish,const FString&)
+{
+	if (Presentation != EPresentation::Cooking) return;
+	if (Station.IsValid()) Station->TrialResult.RemoveAll(this);
+	ResultDish=Dish;
+	Presentation=EPresentation::Result;
+	if (PreviewCart) PreviewCart->Display(Method,{});
+	ShowResultModel();
+	DrawPresentation();
+}
+void URecipeBookWidget::DismissResult()
+{
+	if (Presentation != EPresentation::Result) return;
+	ClearResultModel();
+	if (Station.IsValid()) Station->TrialResult.RemoveAll(this);
+	if (ResearchCamera.IsValid()) ResearchCamera->SetActorTransform(BrowseView);
+	Presentation=EPresentation::Browse;
+	if (ResultDish != INDEX_NONE) SelectedID=ResultDish;
+	LoadedTray.Reset();
+	ShowRecipes();
+}
+
+void URecipeBookWidget::DrawExploration()
+{
+	auto* GI = GetGameInstance<UBaseGameInstance>();
+	auto* FS = GI ? GI->foodSystem.Get() : nullptr;
+	if (!FS) return;
+	auto* Layer = Exploration.Get();
+	auto* Player = Cast<AShootCharacter>(GetOwningPlayerPawn());
+	const auto BasketStock = TrialKitchen::Stock(Player,Fridge.Get(),true);
+	const auto ColdStock = TrialKitchen::Stock(Player,Fridge.Get(),false);
+	const auto Milk = FLinearColor(FColor(248,238,209));
+	auto Badge = [&](const FString& Caption, FLinearColor Fill, FLinearColor Font, int32 Size, float Radius)
+	{
+		auto* B = Panel(WidgetTree,Fill,Radius);
+		B->SetContent(Label(WidgetTree,Caption,Size,Font));
+		return B;
+	};
+	auto Choice = [&](FSimpleDelegate Action, FLinearColor Fill, float Radius)
+	{
+		auto* B = WidgetTree->ConstructWidget<URecipeChoiceButton>();
+		B->Bind(MoveTemp(Action));
+		Style(B,Fill,Radius,Fill);
+		return B;
+	};
+	Place(Layer,Panel(WidgetTree,Paper,32),28,40,438,754);
+	Place(Layer,Panel(WidgetTree,Aqua,10),16,15,472,76);
+	Place(Layer,Medallion(WidgetTree,FS->GetMenuData(SelectedID).MenuIcon,70,TEXT("?")),28,16,70,70);
+	Place(Layer,Label(WidgetTree,TEXT("菜谱册  /  试菜台"),14,Teal),108,21,230,26);
+	Place(Layer,Label(WidgetTree,TEXT("探索未知菜肴"),24),108,43,230,40);
+	Place(Layer,Badge(TEXT("?    ???"),Milk,Muted,19,16),47,103,173,45);
+	Place(Layer,Badge(TEXT("?    ???"),Milk,Muted,19,16),239,103,173,45);
+	Place(Layer,Panel(WidgetTree,Aqua,2),47,162,391,3);
+	const TCHAR* Filters[] = {TEXT("全部"),TEXT("篮子"),TEXT("冰箱")};
+	for (int32 I = 0; I < 3; ++I)
+	{
+		auto* B = Choice(FSimpleDelegate::CreateUObject(this,&URecipeBookWidget::FilterIngredients,I),SourceFilter == I ? Teal : Milk,20);
+		B->SetContent(Label(WidgetTree,Filters[I],14,SourceFilter == I ? Cream : Ink));
+		Place(Layer,B,39,208+I*67,60,50);
+	}
+	Place(Layer,Label(WidgetTree,Filters[SourceFilter],17,Muted),108,177,309,34);
+	TArray<int32> IDs;
+	if (SourceFilter != 2) BasketStock.GetKeys(IDs);
+	if (SourceFilter != 1) for (auto Pair : ColdStock) IDs.AddUnique(Pair.Key);
+	IDs.Sort();
+	auto* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
+	Place(Layer,Scroll,104,219,346,541);
+	auto* Ingredients = WidgetTree->ConstructWidget<UUniformGridPanel>();
+	Ingredients->SetSlotPadding(FMargin(4));
+	Scroll->AddChild(Ingredients);
+	for (int32 I = 0; I < IDs.Num(); ++I)
+	{
+		const int32 ID = IDs[I];
+		const FString Name = FS->GetItemDisplayName(ID);
+		int64 Left = 0;
+		if (SourceFilter != 2) Left += Remaining(Tray,ID,BasketStock.FindRef(ID),true);
+		if (SourceFilter != 1) Left += Remaining(Tray,ID,ColdStock.FindRef(ID),false);
+		int32 Last = INDEX_NONE, Count = 0;
+		for (int32 SlotIndex = 0; SlotIndex < Tray.Num(); ++SlotIndex)
+			if (Tray[SlotIndex].ID == ID) { Last = SlotIndex; ++Count; }
+		auto* Box = WidgetTree->ConstructWidget<USizeBox>();
+		Box->SetWidthOverride(73); Box->SetHeightOverride(95);
+		auto* Face = WidgetTree->ConstructWidget<UCanvasPanel>(); Box->SetContent(Face);
+		auto* B = Choice(FSimpleDelegate::CreateUObject(this,&URecipeBookWidget::ChooseIngredient,ID),Milk,36);
+		B->SetToolTipText(FText::FromString(Name));
+		Style(B,Milk,36,Count ? Honey : Aqua,Count ? 4 : 2);
+		B->SetContent(Medallion(WidgetTree,FS->GetItemIcon(ID),58,Name.Left(1)));
+		Place(Face,B,0,7,72,72);
+		auto* Amount = Label(WidgetTree,Left >= MAX_int32 ? TEXT("不限") : FString::Printf(TEXT("×%lld"),Left),13,Muted);
+		Place(Face,Amount,5,76,62,19);
+		if (Count)
+		{
+			auto* Minus = Choice(FSimpleDelegate::CreateUObject(this,&URecipeBookWidget::RemoveIngredient,Last),Dark,12);
+			Minus->SetContent(Label(WidgetTree,FString::Printf(TEXT("− %d"),Count),11,Cream));
+			Place(Face,Minus,35,0,38,23);
+		}
+		Ingredients->AddChildToUniformGrid(Box,I/4,I%4);
+	}
+	if (IDs.IsEmpty()) Place(Layer,Label(WidgetTree,TEXT("这里还没有食材"),17,Muted),112,265,310,48);
+
+	Place(Layer,Panel(WidgetTree,Paper,35),476,142,291,325);
+	const bool HasItem = FocusItem != INDEX_NONE;
+	const FString Name = HasItem ? FS->GetItemDisplayName(FocusItem) : FString(TEXT("待选食材"));
+	Place(Layer,Medallion(WidgetTree,HasItem ? FS->GetItemIcon(FocusItem) : nullptr,104,HasItem ? Name.Left(1) : FString(TEXT("?"))),569,119,104,104);
+	Place(Layer,Label(WidgetTree,Name,24),490,238,263,50);
+	Place(Layer,Panel(WidgetTree,Aqua,2),519,295,205,3);
+	const auto* Info = HasItem ? FS->GetItemDetails(FocusItem) : nullptr;
+	auto* Hint = Label(WidgetTree,HasItem ? (Info && !Info->ItemDes.IsEmpty() ? Info->ItemDes : FString(TEXT("可用于试菜"))) : FString(TEXT("点选食材放入锅中")),16,Muted);
+	Hint->SetAutoWrapText(true);
+	Place(Layer,Hint,498,308,246,92);
+	if (HasItem) Place(Layer,Label(WidgetTree,Info && Info->bWildOnly ? TEXT("野外特产") : TEXT("食材"),14,Teal),503,414,235,28);
+
+	for (int32 I = 0; I < FMath::Max(2,LoadedTray.Num()+Tray.Num()); ++I)
+	{
+		const float Y = 302 + I*90;
+		if (LoadedTray.IsValidIndex(I))
+		{
+			const int32 ID = LoadedTray[I];
+			auto* Fixed = Medallion(WidgetTree,FS->GetItemIcon(ID),76,FS->GetItemDisplayName(ID).Left(1));
+			Fixed->SetToolTipText(FText::FromString(TEXT("已在炉中")));
+			Place(Layer,Fixed,1323,Y,76,76);
+			continue;
+		}
+		const int32 Pick = I-LoadedTray.Num();
+		if (!Tray.IsValidIndex(Pick)) { Place(Layer,Badge(TEXT("?"),Teal,Cream,31,39),1323,Y,76,76); continue; }
+		const int32 ID = Tray[Pick].ID;
+		auto* Remove = Choice(FSimpleDelegate::CreateUObject(this,&URecipeBookWidget::RemoveIngredient,Pick),Cream,39);
+		Remove->SetContent(Medallion(WidgetTree,FS->GetItemIcon(ID),66,FS->GetItemDisplayName(ID).Left(1)));
+		Place(Layer,Remove,1323,Y,76,76);
+		auto* Minus = Badge(TEXT("−"),Amber,Cream,15,12);
+		Minus->SetVisibility(ESlateVisibility::HitTestInvisible);
+		Place(Layer,Minus,1381,Y-2,23,23);
+	}
+	auto* Back = ButtonLabel(WidgetTree,TEXT("←"),Dark,Cream,26);
+	Back->SetToolTipText(FText::FromString(TEXT("返回菜谱册")));
+	Back->OnClicked.AddDynamic(this,&URecipeBookWidget::ShowRecipes);
+	Place(Layer,Back,1346,20,62,55);
+	auto* MethodButton = ButtonLabel(WidgetTree,Method == ETrialMethod::Boil ? TEXT("⇄   煮锅 · 煮") : Method == ETrialMethod::Fry ? TEXT("⇄   煎锅 · 煎") : TEXT("⇄   烧烤炉 · 烤"),Teal,Cream,18);
+	MethodButton->OnClicked.AddDynamic(this,&URecipeBookWidget::SwitchMethod);
+	Place(Layer,MethodButton,849,722,210,58);
+	const bool bEmpty = Tray.IsEmpty() && LoadedTray.IsEmpty();
+	auto* Cook = ButtonLabel(WidgetTree,bEmpty ? TEXT("食材不足") : TEXT("开始烹饪"),Honey,Ink,21);
+	Cook->SetIsEnabled(!bEmpty);
+	Cook->OnClicked.AddDynamic(this,&URecipeBookWidget::StartCooking);
+	Place(Layer,Cook,1150,722,250,58);
+	const FString Message = !Feedback.IsEmpty() ? Feedback : !Station.IsValid() ? FString(TEXT("在研究所的菜谱册旁可以试菜。")) : FString();
+	if (!Message.IsEmpty()) Place(Layer,Badge(Message,Dark,Cream,15,16),831,657,569,45);
 }
 
 FReply URecipeBookWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
@@ -516,11 +849,12 @@ FReply URecipeBookWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKe
 	// 打开状态下 E / Esc 关闭：图鉴是模态界面，关闭由自己处理，避免 E 又被世界交互拿走
 	if (Key == EKeys::E || Key == EKeys::Escape)
 	{
-		CloseSelf();
+		if (Presentation == EPresentation::Result) DismissResult();
+		else if (Presentation == EPresentation::Browse) { if (bExploring) ShowRecipes(); else CloseSelf(); }
 		return FReply::Handled();
 	}
 
-	if (ScrollBox)
+	if (!bExploring && ScrollBox)
 	{
 		float Delta = 0.f;
 		if (Key == EKeys::Up) Delta = -120.f;
@@ -572,8 +906,36 @@ void URecipeBookWidget::SetUIInputEnabled(bool bEnabled)
 	}
 }
 
+void URecipeBookWidget::NativeTick(const FGeometry& Geometry,float DeltaTime)
+{
+	Super::NativeTick(Geometry,DeltaTime);
+	ModalHud::Update(HudMask);
+	if (ResultModel) PositionResultModel(DeltaTime);
+	if (Presentation == EPresentation::Cooking)
+	{
+		if (!Station.IsValid() || !Station->bResearching) { CloseSelf(); return; }
+		const float Progress = 1.f-Station->ResearchRemainTime/FMath::Max(.01f,Station->ResearchTotalTime);
+		if (PreviewCart) PreviewCart->Animate(Progress);
+		if (ResearchCamera.IsValid())
+		{
+			const auto& Frame = Station->GetActorTransform();
+			const FVector Eye = Frame.TransformPositionNoScale(FVector(18,270,158));
+			const FVector Look = Frame.TransformPositionNoScale(FVector(0,0,110));
+			FTransform View;
+			View.Blend(BrowseView,FTransform((Look-Eye).Rotation(),Eye),FMath::SmoothStep(.05f,.55f,Progress));
+			ResearchCamera->SetActorTransform(View);
+		}
+	}
+}
+
 void URecipeBookWidget::NativeDestruct()
 {
+	ClearResultModel();
+	if (Station.IsValid()) Station->TrialResult.RemoveAll(this);
+	PreviewCart = nullptr;
+	Presentation = EPresentation::Browse;
+	HudMask.Reset();
+	RestoreView();
 	if (APlayerController* PC = OwnerController.Get())
 	{
 		ActiveBooks.Remove(TWeakObjectPtr<APlayerController>(PC));

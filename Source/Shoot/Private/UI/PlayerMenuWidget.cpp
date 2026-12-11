@@ -15,6 +15,7 @@
 #include "Styling/CoreStyle.h"
 #include "UI/ShopGrowthWidget.h"
 #include "UI/ShopScreenWidget.h"
+#include "UI/FieldCatalogWidget.h"
 
 namespace
 {
@@ -28,7 +29,9 @@ namespace
 		switch (static_cast<EPlayerMenuTab>(TabIndex))
 		{
 		case EPlayerMenuTab::Shop:   return TEXT("商城");
-		case EPlayerMenuTab::Growth: return TEXT("小店成长簿");
+		case EPlayerMenuTab::Growth: return TEXT("小店成长铺");
+		case EPlayerMenuTab::Ingredients: return TEXT("食材图鉴");
+		case EPlayerMenuTab::Recipes: return TEXT("食谱图鉴");
 		default:                     return TEXT("");
 		}
 	}
@@ -199,8 +202,8 @@ TSharedRef<SWidget> UPlayerMenuWidget::RebuildWidget()
 	FitSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
 	FitSlot->SetOffsets(FMargin(0.f));
 	USizeBox* DesignSize = WidgetTree->ConstructWidget<USizeBox>();
-	DesignSize->SetWidthOverride(1600.f);
-	DesignSize->SetHeightOverride(900.f);
+	DesignSize->SetWidthOverride(FieldCatalog::PageSize.X);
+	DesignSize->SetHeightOverride(FieldCatalog::PageSize.Y);
 	DesignSize->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	ScreenFit->SetContent(DesignSize);
 	UCanvasPanel* Design = WidgetTree->ConstructWidget<UCanvasPanel>();
@@ -208,8 +211,18 @@ TSharedRef<SWidget> UPlayerMenuWidget::RebuildWidget()
 	Design->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	DesignSize->SetContent(Design);
 
+	GuidePaper = FieldCatalog::Paper(WidgetTree);
+	auto* PaperSlot = Root->AddChildToCanvas(GuidePaper);
+	PaperSlot->SetAnchors(FAnchors(0,0,1,1));
+	PaperSlot->SetOffsets(FMargin(0));
+	PaperSlot->SetZOrder(-1);
+	GuidePaper->SetVisibility(ESlateVisibility::Collapsed);
+	Guide = CreateWidget<UFieldCatalogWidget>(GetOwningPlayer());
+	MenuPlace(Design,Guide,FieldCatalog::ContentOrigin,FieldCatalog::ContentSize);
+	Guide->SetVisibility(ESlateVisibility::Collapsed);
+
 	// 顶部页签
-	const float TabWidth = 252.f;
+	const float TabWidth = 216.f;
 	const float TabGap = 14.f;
 	const float TabTotal = TabWidth * MenuTabCount + TabGap * (MenuTabCount - 1);
 	const float TabStartX = (1600.f - TabTotal) * 0.5f;
@@ -235,38 +248,25 @@ TSharedRef<SWidget> UPlayerMenuWidget::RebuildWidget()
 	PrevButton = WidgetTree->ConstructWidget<UPlayerMenuButton>(UPlayerMenuButton::StaticClass(), TEXT("MenuPrev"));
 	PrevButton->SetStyle(MenuButtonStyle(MenuColor(TEXT("F4E4C2")), MenuColor(TEXT("E3CFA5")), 26.f));
 	PrevButton->InitMenuButton(this, INDEX_NONE, -1);
-	PrevButton->SetContent(MenuText(WidgetTree, TEXT("‹"), 54, MenuColor(TEXT("8D5817"))));
-	MenuPlace(Design, PrevButton, FVector2D(12.f, 388.f), FVector2D(78.f, 148.f));
+	PrevButton->SetContent(MenuText(WidgetTree, TEXT("‹"), 30, MenuColor(TEXT("8D5817"))));
+	MenuPlace(Design, PrevButton, FVector2D(17.f, 419.f), FVector2D(60.f, 64.f));
 
 	NextButton = WidgetTree->ConstructWidget<UPlayerMenuButton>(UPlayerMenuButton::StaticClass(), TEXT("MenuNext"));
 	NextButton->SetStyle(MenuButtonStyle(MenuColor(TEXT("F4E4C2")), MenuColor(TEXT("E3CFA5")), 26.f));
 	NextButton->InitMenuButton(this, INDEX_NONE, 1);
-	NextButton->SetContent(MenuText(WidgetTree, TEXT("›"), 54, MenuColor(TEXT("8D5817"))));
-	MenuPlace(Design, NextButton, FVector2D(1510.f, 388.f), FVector2D(78.f, 148.f));
+	NextButton->SetContent(MenuText(WidgetTree, TEXT("›"), 30, MenuColor(TEXT("8D5817"))));
+	MenuPlace(Design, NextButton, FVector2D(1523.f, 419.f), FVector2D(60.f, 64.f));
 
 	// 关闭
 	CloseButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("MenuClose"));
 	CloseButton->SetStyle(MenuButtonStyle(MenuColor(TEXT("F6C74E")), MenuColor(TEXT("FFF0AC")), 22.f));
 	CloseButton->SetContent(MenuText(WidgetTree, TEXT("关闭"), 22, MenuColor(TEXT("8D5817"))));
 	CloseButton->OnClicked.AddDynamic(this, &UPlayerMenuWidget::OnCloseClicked);
-	MenuPlace(Design, CloseButton, FVector2D(26.f, 20.f), FVector2D(176.f, 66.f));
+	MenuPlace(Design, CloseButton, FVector2D(1440.f, 20.f), FVector2D(122.f, 62.f));
 
 	// 操作提示
 	HintText = MenuText(WidgetTree, TEXT(""), 16, MenuColor(TEXT("8B6B3F")), false);
 	MenuPlace(Design, HintText, FVector2D(400.f, 92.f), FVector2D(800.f, 26.f));
-
-	// 装饰小叶
-	UImage* LeafA = WidgetTree->ConstructWidget<UImage>();
-	LeafA->SetBrush(FSlateRoundedBoxBrush(MenuColor(TEXT("A4BD49")), FVector4(2.f, 18.f, 2.f, 18.f)));
-	LeafA->SetVisibility(ESlateVisibility::HitTestInvisible);
-	LeafA->SetRenderTransformAngle(26.f);
-	MenuPlace(Design, LeafA, FVector2D(212.f, 40.f), FVector2D(19.f, 34.f));
-
-	UImage* LeafB = WidgetTree->ConstructWidget<UImage>();
-	LeafB->SetBrush(FSlateRoundedBoxBrush(MenuColor(TEXT("A4BD49")), FVector4(2.f, 18.f, 2.f, 18.f)));
-	LeafB->SetVisibility(ESlateVisibility::HitTestInvisible);
-	LeafB->SetRenderTransformAngle(58.f);
-	MenuPlace(Design, LeafB, FVector2D(228.f, 58.f), FVector2D(19.f, 34.f));
 
 	// 第一次构建时没有开着的页签，等 Open 再刷新
 	RefreshTabVisuals();
@@ -436,7 +436,16 @@ void UPlayerMenuWidget::ShowCurrentPage()
 	}
 	if (IsValid(GrowthPage))
 	{
-		GrowthPage->SetHostedVisible(!bShopTab);
+		GrowthPage->SetHostedVisible(CurrentTab == static_cast<int32>(EPlayerMenuTab::Growth));
+	}
+
+	const bool bRecipes = CurrentTab == static_cast<int32>(EPlayerMenuTab::Recipes);
+	const bool bGuide = bRecipes || CurrentTab == static_cast<int32>(EPlayerMenuTab::Ingredients);
+	if (Guide && GuidePaper)
+	{
+		GuidePaper->SetVisibility(bGuide ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		Guide->SetVisibility(bGuide ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		if (bGuide) Guide->LoadGuide(bRecipes);
 	}
 
 	// 切页后把键盘焦点收回菜单：托管页面自己也是 Focusable，焦点若跑到页面上，

@@ -8,6 +8,11 @@
 #include "Components/WidgetComponent.h"
 #include "Machine/GateCounter.h"
 #include "Machine/ResearchStove.h"
+#include "UI/RecipeBookWidget.h"
+#include "UI/DailyMenuWall.h"
+#include "UI/FieldCatalogWidget.h"
+#include "Camera/CameraActor.h"
+#include "Components/TextBlock.h"
 #include "MySaveGame.h"
 #include "Game/TutorialTaskManager.h"
 
@@ -403,6 +408,140 @@ void ABaseLevelBP::ScheduleAutoUIShots()
 					}
 				}
 			}
+		}
+
+		if (FParse::Param(FCommandLine::Get(),TEXT("DailyMenuWallShot")))
+		{
+			auto* PC = WeakThis->GetWorld()->GetFirstPlayerController();
+			auto* Cook = PC ? Cast<AShootCharacter>(PC->GetPawn()) : nullptr;
+			TActorIterator<ADailyMenuWall> Wall(WeakThis->GetWorld());
+			if (!Cook || !Wall || *Elapsed < 4.f + *Step) return *Elapsed < 30.f;
+			UDailyMenuWallEditor* Page = nullptr;
+			for (TObjectIterator<UDailyMenuWallEditor> It; It; ++It)
+				if (It->GetOwningPlayer() == PC && It->IsInViewport()) Page = *It;
+			UFieldCatalogWidget* Catalog = nullptr;
+			if (Page)
+				Page->WidgetTree->ForEachWidget([&](UWidget* W){ if (auto* C=Cast<UFieldCatalogWidget>(W)) Catalog=C; });
+			auto Click = [](UUserWidget* Host,const FString& Name)
+			{
+				if (!Host) return;
+				UButton* Match = nullptr;
+				Host->WidgetTree->ForEachWidget([&](UWidget* W) {
+					auto* B = Cast<UButton>(W);
+					const auto* T = B ? Cast<UTextBlock>(B->GetContent()) : nullptr;
+					if (T && T->GetText().ToString()==Name && B->GetIsEnabled()) Match=B;
+				});
+				if (Match) Match->OnClicked.Broadcast();
+			};
+			switch ((*Step)++)
+			{
+			case 0:
+			{
+				auto* GI = WeakThis->GetGameInstance<UBaseGameInstance>();
+				GI->businessSimulation->TimeSystem->Day = 4;
+				WeakThis->orderSystem->RebuildOrderPool();
+				const auto* Sheet = Wall->FindComponentByClass<UWidgetComponent>();
+				const auto Loc = Sheet->GetComponentLocation();
+				const auto Out = Sheet->GetForwardVector();
+				Cook->SetActorLocation(Loc + Out*95.f - FVector(0,0,48),false,nullptr,ETeleportType::TeleportPhysics);
+				Cook->SetActorRotation((-Out).Rotation());
+				auto* Camera = Cook->GetWorld()->SpawnActor<ACameraActor>(Loc + Out*320.f + FVector(0,0,20),(-Out*320.f-FVector(0,0,20)).Rotation());
+				PC->SetViewTarget(Camera);
+				break;
+			}
+			case 1: Shot(TEXT("Wall_Before.png")); break;
+			case 2: Cook->AIPartnerDoInteract(); break;
+			case 3: Shot(TEXT("Wall_List.png")); break;
+			case 4: if (Catalog) Catalog->Select(0); break;
+			case 5: Shot(TEXT("Wall_Edit.png")); break;
+			case 6: Click(Catalog,TEXT("下架")); Click(Page,TEXT("完成")); break;
+			case 7: Shot(TEXT("Wall_Removed.png")); break;
+			case 8: Cook->AIPartnerDoInteract(); break;
+			case 9: if (Catalog) Catalog->Select(WeakThis->orderSystem->GetDailyMenu().Num()); break;
+			case 10: Click(Catalog,TEXT("上架")); Click(Page,TEXT("完成")); break;
+			case 11: Shot(TEXT("Wall_Restored.png")); break;
+			default: PC->ConsoleCommand(TEXT("quit")); return false;
+			}
+			return true;
+		}
+		if (FParse::Param(FCommandLine::Get(),TEXT("ResearchUIShot")) && *Step >= 5)
+		{
+			auto* PC = WeakThis->GetWorld()->GetFirstPlayerController();
+			auto* Cook = PC ? Cast<AShootCharacter>(PC->GetPawn()) : nullptr;
+			if (!Cook) return false;
+			if (*Step == 5 && *Elapsed >= 9.f) { ++*Step; OpenMenu(static_cast<int32>(EPlayerMenuTab::Ingredients)); }
+			else if (*Step == 6 && *Elapsed >= 10.f) { ++*Step; Shot(TEXT("Menu_Ingredients.png")); }
+			else if (*Step == 7 && *Elapsed >= 11.f) { ++*Step; OpenMenu(static_cast<int32>(EPlayerMenuTab::Recipes)); }
+			else if (*Step == 8 && *Elapsed >= 12.f) { ++*Step; Shot(TEXT("Menu_Recipes.png")); }
+			else if (*Step == 9 && *Elapsed >= 13.f)
+			{
+				++*Step;
+				CloseMenu();
+				AResearchStove* Journal = nullptr;
+				for (TActorIterator<AResearchStove> It(Cook->GetWorld()); It; ++It)
+				{
+					if (It->IsJournal()) { Journal = *It; break; }
+					if (!Journal && !It->IsJournalOnly()) Journal = *It; // 无 Tag 回退：食谱册已并入研究炉
+				}
+				if (Journal)
+				{
+					Cook->SetActorLocation(Journal->GetActorLocation()+FVector(0,-78,95),false,nullptr,ETeleportType::TeleportPhysics);
+					Cook->SetOverlappingResearchStove(Journal);
+					Journal->OpenStation(Cook);
+				}
+			}
+			else if (*Step == 10 && *Elapsed >= 17.f) { ++*Step; Shot(TEXT("Research_Station.png")); }
+			else if (FParse::Param(FCommandLine::Get(),TEXT("CartResultShot")) && *Step >= 11)
+			{
+				const bool bSuccessShot = FParse::Param(FCommandLine::Get(), TEXT("CartSuccessShot"));
+				auto Click = [PC](const FString& Text)
+				{
+					for (TObjectIterator<URecipeBookWidget> It; It; ++It)
+						if (It->GetOwningPlayer() == PC && It->IsInViewport())
+						{
+							UButton* Found=nullptr;
+							It->WidgetTree->ForEachWidget([&](UWidget* W){
+								auto* B=Cast<UButton>(W);
+								const auto* L=B ? Cast<UTextBlock>(B->GetContent()) : nullptr;
+								if (L && L->GetText().ToString()==Text) Found=B;
+							});
+							if (Found) Found->OnClicked.Broadcast();
+							return;
+						}
+				};
+				if (*Step == 11 && *Elapsed>=18.f)
+				{
+					++*Step;
+					URecipeBookWidget::ToggleForPlayer(PC);
+					for (TActorIterator<AResearchStove> It(Cook->GetWorld()); It; ++It)
+						if (It->ActorHasTag(TEXT("ForestTrial")))
+						{
+							Cook->SetOverlappingResearchStove(*It);
+							It->StoredItemIDs={10};
+							It->OpenStation(Cook);
+							break;
+						}
+				}
+				else if (*Step==12 && *Elapsed>=19.f) { ++*Step; Shot(TEXT("Cart_Grill.png")); }
+				else if (*Step==13 && *Elapsed>=20.f) { ++*Step; if (!bSuccessShot) Click(TEXT("⇄   烧烤炉 · 烤")); }
+				else if (*Step==14 && *Elapsed>=21.f) { ++*Step; Shot(TEXT("Cart_Soup.png")); }
+				else if (*Step==15 && *Elapsed>=22.f) { ++*Step; if (!bSuccessShot) Click(TEXT("⇄   煮锅 · 煮")); }
+				else if (*Step==16 && *Elapsed>=23.f) { ++*Step; Shot(TEXT("Cart_Pan.png")); }
+				else if (*Step==17 && *Elapsed>=24.f) { ++*Step; Click(TEXT("开始烹饪")); }
+				else if (*Step==18 && *Elapsed>=25.8f) { ++*Step; Shot(TEXT("Cart_Cooking.png")); }
+				else if (*Step==19 && *Elapsed>=28.3f) { ++*Step; Shot(TEXT("Cart_Result.png")); }
+				else if (*Step==20 && *Elapsed>=31.f) { ++*Step; Shot(TEXT("Cart_ResultHeld.png")); }
+				else if (*Step==21 && *Elapsed>=32.f) { ++*Step; Click(TEXT("返回")); }
+				else if (*Step==22 && *Elapsed>=33.f) { ++*Step; Shot(TEXT("Cart_ResultDismissed.png")); }
+				else if (*Step==23 && *Elapsed>=34.f) { PC->ConsoleCommand(TEXT("quit")); return false; }
+			}
+			else if (*Step == 11 && *Elapsed >= 20.f)
+			{
+				URecipeBookWidget::ToggleForPlayer(PC);
+				PC->ConsoleCommand(TEXT("quit"));
+				return false;
+			}
+			return true;
 		}
 
 		if (*Step == 0 && *Elapsed >= 3.f)

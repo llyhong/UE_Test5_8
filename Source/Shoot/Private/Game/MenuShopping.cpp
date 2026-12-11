@@ -5,6 +5,7 @@
 #include "Game/OrderSystem.h"
 #include "Game/ShopGrowth.h"
 #include "Item/FoodSpawner.h"
+#include "Item/OutdoorBasket.h"
 #include "Machine/StorageWarehouse.h"
 #include "UI/ShopScreenWidget.h"
 #include "EngineUtils.h"
@@ -38,6 +39,9 @@ int32 MenuShopping::Stock(UWorld* World, int32 ItemID)
 			if (Slot.ItemClass && !BoxTypes.Contains(Slot.ItemClass.Get()) &&
 				Slot.ItemClass->GetDefaultObject<AItemActor>()->GetItemID() == ItemID)
 				Total += Slot.Quantity;
+	for (TActorIterator<AOutdoorBasket> It(World); It; ++It)
+		for (const auto& Slot : It->BasketItems)
+			if (Slot.ItemClass && Slot.ItemClass->GetDefaultObject<AItemActor>()->GetItemID() == ItemID) Total += Slot.Quantity;
 	for (TActorIterator<AShootCharacter> It(World); It; ++It)
 	{
 		for (const auto& Slot : It->GetInventoryItems())
@@ -47,6 +51,14 @@ int32 MenuShopping::Stock(UWorld* World, int32 ItemID)
 			++Total;
 	}
 	return Total;
+}
+
+int32 MenuShopping::Portions(UWorld* World, const TMap<int32,int32>& Ingredients)
+{
+	int32 Count = MAX_int32;
+	for (const auto& Pair : Ingredients)
+		if (Pair.Value > 0) Count = FMath::Min(Count, Stock(World,Pair.Key) / Pair.Value);
+	return Ingredients.IsEmpty() ? 0 : Count;
 }
 
 int32 MenuShopping::TomatoesMissing(const AOrderSystem& Orders)
@@ -70,7 +82,7 @@ bool MenuShopping::BuyTomatoes(AOrderSystem& Orders, FString& Result)
 	}
 	if (GI->economySystem->GetMoney() < int64(Price) * Quantity)
 	{
-		Result = TEXT("金币不足，可以去田里摘");
+		Result = TEXT("金币不足，从厨房侧门到向阳坡采野番茄");
 		return false;
 	}
 	FInventorySlot Slot;

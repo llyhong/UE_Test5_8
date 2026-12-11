@@ -35,6 +35,8 @@ struct FTutorialResearchSave
 	UPROPERTY() FName Key;
 	UPROPERTY() TArray<int32> Items;
 	UPROPERTY() int32 Recipe = INDEX_NONE;
+	UPROPERTY() bool bBoil = false;
+	UPROPERTY() bool bFry = false;
 	UPROPERTY() float Remaining = 0.f;
 	UPROPERTY() float Total = 0.f;
 	UPROPERTY() bool bRunning = false;

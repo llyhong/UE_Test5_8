@@ -1,4 +1,5 @@
 #include "UI/ShopGrowthWidget.h"
+#include "UI/FieldCatalogWidget.h"
 #include "Game/ShopGrowth.h"
 #include "Game/BaseGameInstance.h"
 #include "Game/BusinessSimulation.h"
@@ -50,7 +51,7 @@ namespace
 	const FLinearColor LockedRim = FLinearColor(FColor::FromHex(TEXT("E6DFD2")));
 	const FLinearColor InnerRim = FLinearColor(FColor::FromHex(TEXT("E4C68A")));
 	constexpr float ChapterWidth = 402.f;
-	constexpr float NodeSize = 132.f;
+	constexpr float NodeSize = 50.f;
 
 	UCanvasPanelSlot* Place(UCanvasPanel* Canvas, UWidget* Widget, FAnchors Anchors,
 		FVector2D Position, FVector2D Size, FVector2D Alignment = FVector2D::ZeroVector)
@@ -102,6 +103,7 @@ namespace
 
 void UShopGrowthWidget::NativeConstruct()
 {
+	if (Backdrop) Backdrop->SetContent(FieldCatalog::Paper(WidgetTree));
 	Super::NativeConstruct();
 	if (const auto* Player = GetOwningPlayer()) PlayerBooks.Add(Player, this);
 }
@@ -252,7 +254,8 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	BlurSlot->SetOffsets(FMargin(0.f));
 
 	Backdrop = WidgetTree->ConstructWidget<UBorder>();
-	Backdrop->SetBrushColor(FLinearColor(0.99f, 0.94f, 0.83f, 0.30f));
+	Backdrop->SetPadding(FMargin(0));
+	Backdrop->SetContent(FieldCatalog::Paper(WidgetTree));
 	Backdrop->SetVisibility(ESlateVisibility::Collapsed);
 	auto* BackdropSlot = Root->AddChildToCanvas(Backdrop);
 	BackdropSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
@@ -286,17 +289,17 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	// 投影 + 面板：与商城主面板同一位置、同一尺寸
 	// 投影必须跟面板一起显隐，否则界面没打开时屏幕上会残留一块半透明矩形
 	auto* PanelShadow = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("GrowthPanelShadow"));
-	PanelShadow->SetBrush(FSlateRoundedBoxBrush(FLinearColor(0.651f, 0.506f, 0.310f).CopyWithNewOpacity(0.35f), 29.f));
+	PanelShadow->SetBrush(FSlateRoundedBoxBrush(FLinearColor::Transparent, 29.f));
 	PanelShadow->SetVisibility(ESlateVisibility::Collapsed);
 	Place(DesignCanvas, PanelShadow, FAnchors(0.f, 0.f), FVector2D(104.f, 178.f), FVector2D(1400.f, 656.f));
 
 	Panel = WidgetTree->ConstructWidget<UBorder>();
-	Panel->SetBrush(FSlateRoundedBoxBrush(Paper, 28.f, Gold, 3));
+	Panel->SetBrush(FSlateRoundedBoxBrush(FLinearColor::Transparent,0.f));
 	Panel->SetPadding(FMargin(8));
 	DesignCanvas->AddChildToCanvas(Panel);
 	ApplyPanelAnchors();
 	auto* Inset = WidgetTree->ConstructWidget<UBorder>();
-	Inset->SetBrush(FSlateRoundedBoxBrush(InnerPaper, 22, InnerRim, 1.5f));
+	Inset->SetBrush(FSlateRoundedBoxBrush(FLinearColor::Transparent,0.f));
 	Inset->SetPadding(FMargin(24, 12));
 	Panel->SetContent(Inset);
 	// Design the page at one size and scale it down uniformly so small screens keep the mockup proportions.
@@ -304,8 +307,8 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	Fit->SetStretch(EStretch::ScaleToFit);
 	Fit->SetStretchDirection(EStretchDirection::DownOnly);
 	auto* Design = WidgetTree->ConstructWidget<USizeBox>();
-	Design->SetWidthOverride(1620);
-	Design->SetHeightOverride(880);
+	Design->SetWidthOverride(1440);
+	Design->SetHeightOverride(670);
 	Fit->SetContent(Design);
 	Inset->SetContent(Fit);
 	auto* Column = WidgetTree->ConstructWidget<UVerticalBox>();
@@ -317,10 +320,10 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	auto* Header = WidgetTree->ConstructWidget<UCanvasPanel>();
 	HeaderSize->SetContent(Header);
 	auto* Title = WidgetTree->ConstructWidget<UBorder>();
-	Title->SetBrush(FSlateRoundedBoxBrush(Amber, 24, GoldDeep, 4));
+	Title->SetBrush(FSlateRoundedBoxBrush(FLinearColor::Transparent,0.f));
 	Title->SetPadding(FMargin(34, 6));
-	Title->SetContent(Line(WidgetTree, TEXT("小店成长路线"), 36, TitleInk));
-	Place(Header, Title, FAnchors(0.5f, 0.5f), FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D(0.5f))->SetAutoSize(true);
+	Title->SetContent(Line(WidgetTree, TEXT("小店成长铺"), 36, TitleInk));
+	Place(Header, Title, FAnchors(0.f, 0.5f), FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D(0.f,0.5f))->SetAutoSize(true);
 
 	auto* CountBadge = WidgetTree->ConstructWidget<UBorder>();
 	CountBadge->SetBrush(FSlateRoundedBoxBrush(CardPaper, 20, InnerRim, 1.5f));
@@ -389,26 +392,16 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 		TrailSlot->SetAnchors(FAnchors(0, 0, 1, 1));
 		TrailSlot->SetOffsets(FMargin(0));
 		ChapterTrails.Add(Trail);
-		auto AddDot = [this, Trail](FVector2D Location, FVector2D Size, FLinearColor Tint)
-		{
-			auto* Dot = WidgetTree->ConstructWidget<UBorder>();
-			Dot->SetBrush(FSlateRoundedBoxBrush(Tint, FMath::Min(Size.X, Size.Y) * 0.5));
-			Place(Trail, Dot, FAnchors(Location.X / ChapterWidth, 0.5f), FVector2D(0, Location.Y), Size);
-		};
-		for (int32 Dash = 0; Dash < 25; ++Dash)
-			AddDot(FVector2D(Dash * 16, 0), FVector2D(9, 2.5f), Gold);
-		for (const int32 X : {25, 73, 121, 267, 315, 363})
-		{
-			const int32 Y = (X / 24) % 4 == 1 ? -19 : -9;
-			for (const FVector2D Toe : {FVector2D(-10, -4), FVector2D(-1, -9), FVector2D(8, -4)})
-				AddDot(FVector2D(X, Y) + Toe, FVector2D(6.5f, 8), Gold);
-			AddDot(FVector2D(X - 6, Y + 3), FVector2D(16, 12), Gold);
-		}
+		auto* Rail = WidgetTree->ConstructWidget<UBorder>();
+		Rail->SetBrush(FSlateRoundedBoxBrush(Ink,0.f));
+		auto* RailSlot = Trail->AddChildToCanvas(Rail);
+		RailSlot->SetAnchors(FAnchors(0,.23f,1,.23f));
+		RailSlot->SetOffsets(FMargin(0,-4,0,8));
 
 		auto* Halo = WidgetTree->ConstructWidget<UBorder>();
 		Halo->SetBrush(FSlateRoundedBoxBrush(FLinearColor(0.965f, 0.78f, 0.30f, 0.30f), 88));
 		Halo->SetVisibility(ESlateVisibility::Collapsed);
-		Place(Canvas, Halo, FAnchors(0.5f, 0.5f), FVector2D::ZeroVector, FVector2D(NodeSize + 56), FVector2D(0.5f));
+		Place(Canvas, Halo, FAnchors(0.5f, .23f), FVector2D::ZeroVector, FVector2D(NodeSize + 15), FVector2D(0.5f));
 		ChapterHalos.Add(Halo);
 
 		auto* Marker = WidgetTree->ConstructWidget<UBorder>();
@@ -416,8 +409,8 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 		Marker->SetPadding(FMargin(12, 4));
 		Marker->SetContent(Line(WidgetTree, TEXT("当前阶段"), 14, TitleInk, true));
 		Marker->SetVisibility(ESlateVisibility::Collapsed);
-		Place(Canvas, Marker, FAnchors(0.5f, 0.5f), FVector2D(0, Index % 2 ? -84 : 84),
-			FVector2D::ZeroVector, FVector2D(0.5f, Index % 2 ? 1 : 0))->SetAutoSize(true);
+		Place(Canvas, Marker, FAnchors(0.5f, .23f), FVector2D(0,-34),
+			FVector2D::ZeroVector, FVector2D(.5f,1))->SetAutoSize(true);
 		ChapterMarkers.Add(Marker);
 
 		auto* Node = WidgetTree->ConstructWidget<UBorder>();
@@ -425,13 +418,13 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 		Node->SetVerticalAlignment(VAlign_Center);
 		auto* SymbolBox = WidgetTree->ConstructWidget<UCanvasPanel>();
 		Node->SetContent(SymbolBox);
-		auto* Symbol = Line(WidgetTree, TEXT(""), 46, Green, true);
+		auto* Symbol = Line(WidgetTree, TEXT(""), 22, Green, true);
 		Place(SymbolBox, Symbol, FAnchors(0.5f, 0.5f), FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D(0.5f))->SetAutoSize(true);
 		ChapterSymbols.Add(Symbol);
 		auto* Star = WidgetTree->ConstructWidget<UImage>();
 		if (StarTexture) Star->SetBrush(TextureBrush(StarTexture, 78));
 		Star->SetVisibility(ESlateVisibility::Collapsed);
-		Place(SymbolBox, Star, FAnchors(0.5f, 0.5f), FVector2D(0, -1), FVector2D(78), FVector2D(0.5f));
+		Place(SymbolBox, Star, FAnchors(0.5f, 0.5f), FVector2D(0, -1), FVector2D(34), FVector2D(0.5f));
 		ChapterStars.Add(Star);
 		auto* Lock = WidgetTree->ConstructWidget<UCanvasPanel>();
 		Place(SymbolBox, Lock, FAnchors(0.5f, 0.5f), FVector2D::ZeroVector, FVector2D(36, 40), FVector2D(0.5f));
@@ -445,15 +438,15 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 		AddLockPart(FVector2D(2, 15), FVector2D(32, 22), FSlateRoundedBoxBrush(Muted, 6));
 		AddLockPart(FVector2D(16, 23), FVector2D(4, 7), FSlateRoundedBoxBrush(CardPaper, 2));
 		ChapterLocks.Add(Lock);
-		Place(Canvas, Node, FAnchors(0.5f, 0.5f), FVector2D::ZeroVector, FVector2D(NodeSize), FVector2D(0.5f));
+		Place(Canvas, Node, FAnchors(0.5f, .23f), FVector2D::ZeroVector, FVector2D(NodeSize), FVector2D(0.5f));
 		ChapterNodes.Add(Node);
 
 		auto* Scale = WidgetTree->ConstructWidget<UScaleBox>();
 		Scale->SetStretch(EStretch::ScaleToFit);
 		Scale->SetStretchDirection(EStretchDirection::DownOnly);
 		auto* CardSlot = Canvas->AddChildToCanvas(Scale);
-		CardSlot->SetAnchors(Index % 2 ? FAnchors(0, 0.5f, 1, 1) : FAnchors(0, 0, 1, 0.5f));
-		CardSlot->SetOffsets(Index % 2 ? FMargin(10, 86, 10, 1) : FMargin(10, 1, 10, 86));
+		CardSlot->SetAnchors(FAnchors(0,.23f,1,1));
+		CardSlot->SetOffsets(FMargin(10,48,10,4));
 		auto* CardSize = WidgetTree->ConstructWidget<USizeBox>();
 		CardSize->SetWidthOverride(368);
 		CardSize->SetMinDesiredHeight(176);
@@ -461,7 +454,7 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 		Scale->SetContent(CardSize);
 		auto* ScaleSlot = CastChecked<UScaleBoxSlot>(CardSize->Slot);
 		ScaleSlot->SetHorizontalAlignment(HAlign_Center);
-		ScaleSlot->SetVerticalAlignment(Index % 2 ? VAlign_Top : VAlign_Bottom);
+		ScaleSlot->SetVerticalAlignment(VAlign_Top);
 		auto* Card = WidgetTree->ConstructWidget<UBorder>();
 		Card->SetPadding(FMargin(16, 11));
 		CardSize->SetContent(Card);
@@ -735,7 +728,7 @@ void UShopGrowthWidget::NativeTick(const FGeometry& Geometry, float DeltaTime)
 		const float ViewWidth = Route->GetCachedGeometry().GetLocalSize().X;
 		if (ViewWidth > 0)
 		{
-			const float Step = FMath::Max(330.f, (ViewWidth - 56.f) / 4.f);
+			const float Step = FMath::Max(345.f, (ViewWidth - 56.f) / 3.35f);
 			if (!FMath::IsNearlyEqual(RouteStep, Step, 1.f))
 			{
 				RouteStep = Step;
@@ -841,7 +834,7 @@ void UShopGrowthWidget::Refresh()
 			bCurrent ? FLinearColor(FColor::FromHex(TEXT("FFF8E5"))) : bLocked ? LockedFill : CardPaper,
 			NodeSize / 2, bCurrent ? GoldDeep : bLocked ? LockedRim : Gold, bCurrent ? 7 : 5));
 		ChapterHalos[Index]->SetVisibility(bCurrent ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-		ChapterTrails[Index]->SetRenderOpacity(bLocked ? 0.42f : 1.f);
+		ChapterTrails[Index]->SetRenderOpacity(.90f);
 		ChapterMarkers[Index]->SetVisibility(bCurrent ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		ChapterSymbols[Index]->SetText(FText::FromString(bDone ? TEXT("✓") : TEXT("")));
 		ChapterSymbols[Index]->SetVisibility(bDone ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);

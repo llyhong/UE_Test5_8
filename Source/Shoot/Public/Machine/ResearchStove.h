@@ -15,6 +15,9 @@ class AItemActor;
 class AShootCharacter;
 class UResearchProgressWidget;
 
+UENUM(BlueprintType)
+enum class ETrialMethod : uint8 { Roast, Boil, Fry };
+
 /** 一条研究配方：投入指定食材（ItemID-数量）后研究一段时间，完成即解锁对应菜谱（FoodID） */
 USTRUCT(BlueprintType)
 struct FResearchRecipe
@@ -28,6 +31,9 @@ struct FResearchRecipe
 	/** 研究成功后解锁的菜谱（菜品 FoodID，见 DT_Foods） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Research")
 	int32 UnlockFoodID = -1;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Research")
+	ETrialMethod Method = ETrialMethod::Roast;
 
 	/** 该配方的研究耗时（秒） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Research", meta = (ClampMin = "0"))
@@ -54,6 +60,29 @@ class SHOOT_API AResearchStove : public AActor
 
 public:
 	AResearchStove();
+	DECLARE_MULTICAST_DELEGATE_TwoParams(FTrialResult,int32,const FString&);
+	FTrialResult TrialResult;
+	UPROPERTY(Transient) TObjectPtr<class UResearchCartVisual> CartVisual;
+	static constexpr int32 TrayCapacity = 4;
+	ETrialMethod Method = ETrialMethod::Roast;
+	bool IsJournal() const { return ActorHasTag(TEXT("RecipeJournal")); }
+	// 纯册子（只开食谱、不能当研究炉）。合并型食谱册（厨房研究炉）不打 JournalOnly。
+	bool IsJournalOnly() const { return IsJournal() && ActorHasTag(TEXT("JournalOnly")); }
+
+	// 研究失败退还机制：投料只暂存（实物隐藏保留 / 库存来源记 ID），研究成功才真正消耗。
+	UPROPERTY(Transient)
+	TArray<TWeakObjectPtr<class AItemActor>> HeldFoodActors;
+	// (ItemID, bFromBasket) — 册内选料路径的来源记录（非反射类型，普通成员）
+	TArray<TPair<int32,bool>> HeldFoodStock;
+	/** 失败/清炉退还：恢复暂存实物或按记录生成等价实物，丢在炉前供玩家捡回 */
+	void RefundHeldFoods();
+	/** 成功消耗：销毁暂存实物、清空来源记录 */
+	void ConsumeHeldFoods();
+	TWeakObjectPtr<AShootCharacter> Experimenter;
+	bool OpenStation(AShootCharacter* Cook);
+	// Used only for the ingredient on the tray, never for previewing a finished dish.
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UStaticMeshComponent> SampleMesh;
 
 	virtual void BeginPlay() override;
 	virtual void Tick(float DeltaTime) override;
@@ -140,8 +169,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Research")
 	int32 FindMatchingRecipeIndex() const;
 
-	/** 投入指定食材后是否仍"有可能"凑成某条配方（用于避免玩家把食材白白扔进炉里）。
-	 *  已解锁的配方不参与判断，因此"全部研究完成"后恒为 false */
+	/** Checks the physical capacity only; recipe matching happens when cooking finishes. */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Research")
 	bool CanAcceptItem(int32 ItemID) const;
 

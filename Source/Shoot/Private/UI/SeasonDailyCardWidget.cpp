@@ -486,6 +486,8 @@ void USeasonDailyCardWidget::ShowForPlayer(APlayerController* PC, const USeasonS
 	Card->bRevealFinished = false;
 	Card->bRevealActive = false;
 	Card->Apply(Season);
+	if (bAwaitNextDay && ShopGrowth::IsKitchen(Card) && ShopGrowth::CurrentDay(*CastChecked<UBaseGameInstance>(PC->GetGameInstance())) == 1 && Card->GapText)
+		Card->GapText->SetText(FText::FromString(TEXT("林边的苹果熟了。按 Esc / 手柄 B 可以先去看看，回来在大门休息。")));
 	Card->Elapsed = 0.f;
 	Card->HudSuppressAccum = 0.f;
 	Card->bShowing = true;
@@ -679,6 +681,15 @@ FReply USeasonDailyCardWidget::NativeOnPreviewKeyDown(const FGeometry& InGeometr
 	}
 	FSlateApplication& Slate = FSlateApplication::Get();
 	const EUINavigationAction Action = Slate.GetNavigationActionFromKey(InKeyEvent);
+	if ((Action == EUINavigationAction::Back || InKeyEvent.GetKey() == EKeys::Escape) && ShopGrowth::IsKitchen(this))
+	{
+		const auto* GI = GetGameInstance<UBaseGameInstance>();
+		if (GI && ShopGrowth::CurrentDay(*GI) == 1)
+		{
+			DismissAll();
+			return FReply::Handled();
+		}
+	}
 	if (Action == EUINavigationAction::Accept || InKeyEvent.GetKey() == EKeys::SpaceBar)
 	{
 		if (!InKeyEvent.IsRepeat())
