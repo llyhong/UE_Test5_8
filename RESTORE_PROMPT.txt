@@ -1,0 +1,6 @@
+收齐本目录全部分片、parts.json、git-snapshot.mjs 和本提示词，保持原文件名，放在目标仓库外。分片是二进制段，不能单独解压或按文本编辑。
+先检查工具安全性；工具 SHA-256：4cbe699732799e574000295f2e1dc7122ea0b9526409d10bfb2c5965f38ed73c。
+完整 JSON 为 33415495 字节，SHA-256：408bef47b385c0b68bba128386729bbf0ca22981c87e78080676438d4df7defe；工具会在恢复或合并前校验全部分片及完整内容，缺片或损坏则停止。
+node "<分片目录>/git-snapshot.mjs" restore "<分片目录>/parts.json" "<目标项目目录>"
+node "<分片目录>/git-snapshot.mjs" verify "<分片目录>/parts.json" "<目标项目目录>"
+需 Git、Node.js 18+，目标工作区与暂存区干净，目标 UE 已关闭。目标 HEAD 无需相同；相关文件基准冲突时整批停止，不覆盖或跳过。保留文件字节、模式、删除和暂存状态；不 commit、push、reset、clean 或强杀进程。JSON 与根目录工具自身不属于迁移内容。验证失败须明确报告，不声称成功；恢复后编译与 UE 验证另行进行。
