@@ -561,6 +561,26 @@ bool AOrderSystem::HasUnpromisedIngredients(int32 FoodID) const
 	return true;
 }
 
+int32 AOrderSystem::GetChefRecommendation() const
+{
+	if (DailyMenuIDs.Contains(ChefPickID)) return ChefPickID;
+	const auto* Growth = ShopGrowth::Read(this);
+	if (Growth)
+		for (int32 FoodID : DailyMenuIDs)
+			if (Growth->IsSignature(FoodID)) return FoodID;
+	return DailyMenuIDs.IsEmpty() ? INDEX_NONE : DailyMenuIDs[0];
+}
+
+bool AOrderSystem::SetChefRecommendation(int32 FoodID)
+{
+	if (!orderCfg || !orderCfg->bEnableDailyMenu || !DailyMenuIDs.Contains(FoodID)) return false;
+	if (ChefPickID == FoodID) return true;
+	ChefPickID = FoodID;
+	SaveDailyMenu();
+	OnDailyMenuRefreshed.Broadcast();
+	return true;
+}
+
 void AOrderSystem::SaveDailyMenu() const
 {
 	if (UBaseGameInstance* GI = GetWorld() ? Cast<UBaseGameInstance>(GetWorld()->GetGameInstance()) : nullptr)
@@ -568,6 +588,7 @@ void AOrderSystem::SaveDailyMenu() const
 		if (GI->curSaveGameData)
 		{
 			GI->curSaveGameData->DailyMenuFoodIDs = DailyMenuIDs;
+			GI->curSaveGameData->DailyMenuChefPickID = DailyMenuIDs.Contains(ChefPickID) ? ChefPickID : INDEX_NONE;
 			GI->SaveGameData();
 		}
 	}
@@ -579,7 +600,10 @@ void AOrderSystem::RefreshDailyMenu()
 	const TArray<int32> Available = GetAvailableDailyDishes();
 	UBaseGameInstance* GI = GetWorld() ? Cast<UBaseGameInstance>(GetWorld()->GetGameInstance()) : nullptr;
 	if (DailyMenuIDs.IsEmpty() && GI && GI->curSaveGameData)
+	{
 		DailyMenuIDs = GI->curSaveGameData->DailyMenuFoodIDs;
+		ChefPickID = GI->curSaveGameData->DailyMenuChefPickID;
+	}
 	DailyMenuIDs.RemoveAll([&](int32 ID) { return !Available.Contains(ID); });
 	const int32 Capacity = FMath::Max(1, orderCfg->DailyMenuCapacity);
 	if (DailyMenuIDs.Num() > Capacity) DailyMenuIDs.SetNum(Capacity);
@@ -593,6 +617,7 @@ void AOrderSystem::RefreshDailyMenu()
 			DailyMenuIDs.AddUnique(ID);
 	}
 	KnownAvailableDishes = TSet<int32>(Available);
+	if (!DailyMenuIDs.Contains(ChefPickID)) ChefPickID = INDEX_NONE;
 	bDailyMenuInitialized = true;
 }
 
@@ -1280,6 +1305,7 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 	// 优先于常规出单逻辑，依次发放；序列发完后当天剩余订单走随机池（该天不再用配置顺序单）
 	const auto* GI = GetGameInstance<UBaseGameInstance>();
 	const bool bDiscoveryDay = Today == 2 && GI && GI->curSaveGameData && GI->curSaveGameData->bDiscoveryLessonStarted;
+	bool bGuideTasting = false;
 	bool bTutorialOrder = false;
 	if (Today >= 2 && GI && GI->curSaveGameData && GI->curSaveGameData->bDiscoveryLessonStarted
 		&& !GI->curSaveGameData->bServedDiscoveryDish && ShopGrowth::IsKitchen(this))
@@ -1288,6 +1314,7 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 		if (Dish != INDEX_NONE && !HasPendingDish(Dish) && CanPrepareDishToday(Dish) && HasUnpromisedIngredients(Dish))
 		{
 			OrderData.FoodIDs = {Dish};
+			bGuideTasting = true;
 			bTutorialOrder = true;
 		}
 	}
@@ -1410,6 +1437,11 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 	orderHandle->OrderData = OrderData;
 	orderHandle->waitTime = 0.f;
 	orderHandle->Guest = Guest;
+	if (bGuideTasting)
+		orderHandle->TutorialGuestName = TEXT("李爷爷");
+	else if (Today == 1 && GetFirstDayOrdersServed() == 0 && GetFirstDayServiceTarget() > 0
+		&& OrderData.FoodIDs.Contains(1001) && ShopGrowth::IsKitchen(this))
+		orderHandle->TutorialGuestName = TEXT("小杨");
 	orderHandle->SetPrepWindowGraceSeconds(ActivePrepWindowGrace);
 	if (bWildOrder)
 	{

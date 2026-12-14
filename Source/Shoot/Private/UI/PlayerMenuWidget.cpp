@@ -1,4 +1,6 @@
 #include "UI/PlayerMenuWidget.h"
+#include "UI/MenuNavigation.h"
+#include "Components/ButtonSlot.h"
 
 #include "Blueprint/WidgetTree.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
@@ -218,30 +220,63 @@ TSharedRef<SWidget> UPlayerMenuWidget::RebuildWidget()
 	PaperSlot->SetZOrder(-1);
 	GuidePaper->SetVisibility(ESlateVisibility::Collapsed);
 	Guide = CreateWidget<UFieldCatalogWidget>(GetOwningPlayer());
-	MenuPlace(Design,Guide,FieldCatalog::ContentOrigin,FieldCatalog::ContentSize);
+	Guide->UseShopGrid();
+	MenuPlace(Design,Guide,FieldCatalog::ShopContentOrigin,FieldCatalog::ShopContentSize);
 	Guide->SetVisibility(ESlateVisibility::Collapsed);
 
 	// 顶部页签
-	const float TabWidth = 216.f;
-	const float TabGap = 14.f;
+	const float TabWidth = 242.f;
+	const float TabGap = 0.f;
 	const float TabTotal = TabWidth * MenuTabCount + TabGap * (MenuTabCount - 1);
 	const float TabStartX = (1600.f - TabTotal) * 0.5f;
 
 	TabButtons.Reset();
-	TabTexts.Reset();
+	TabIcons.Reset();
+	TabRules.Reset();
+	const TCHAR* Art[] = {TEXT("Store"), TEXT("Growth"), TEXT("Ingredients"), TEXT("Recipes")};
+	auto* Strip = WidgetTree->ConstructWidget<UBorder>();
+	Strip->SetBrush(FSlateRoundedBoxBrush(MenuColor(TEXT("F7EFD8")), 18.f));
+	Strip->SetVisibility(ESlateVisibility::HitTestInvisible);
+	MenuPlace(Design, Strip, FVector2D(TabStartX-12,12), FVector2D(TabTotal+24,79));
 	for (int32 Index = 0; Index < MenuTabCount; ++Index)
 	{
 		UPlayerMenuButton* TabButton = WidgetTree->ConstructWidget<UPlayerMenuButton>(UPlayerMenuButton::StaticClass(),
 			*FString::Printf(TEXT("MenuTab_%d"), Index));
-		TabButton->SetStyle(MenuButtonStyle(MenuColor(TEXT("F4E4C2")), MenuColor(TEXT("E3CFA5")), 22.f));
 		TabButton->InitMenuButton(this, Index, 0);
 
-		UTextBlock* TabText = MenuText(WidgetTree, GetTabLabel(Index), 26, MenuColor(TEXT("A7814E")));
-		TabButton->SetContent(TabText);
-
+		auto* Face = WidgetTree->ConstructWidget<UCanvasPanel>();
+		Face->SetVisibility(ESlateVisibility::HitTestInvisible);
+		TabButton->SetContent(Face);
+		auto* ContentSlot = CastChecked<UButtonSlot>(Face->Slot);
+		ContentSlot->SetHorizontalAlignment(HAlign_Fill);
+		ContentSlot->SetVerticalAlignment(VAlign_Fill);
+		ContentSlot->SetPadding(FMargin(0));
+		auto* Icon = MenuNavigation::Image(WidgetTree, Art[Index], 40);
+		MenuPlace(Face, Icon, FVector2D(15,4), FVector2D(40,40));
+		TabIcons.Add(Icon);
+		auto* Caption = MenuText(WidgetTree, GetTabLabel(Index), 22, FLinearColor::White);
+		Caption->SetJustification(ETextJustify::Left);
+		Caption->SetColorAndOpacity(FSlateColor::UseForeground());
+		MenuPlace(Face, Caption, FVector2D(66,4), FVector2D(TabWidth-70,44));
+		auto Mark = [&](float X,float Y,float W,float H,FLinearColor Ink){
+			auto* Shape = WidgetTree->ConstructWidget<UBorder>();
+			Shape->SetBrush(FSlateRoundedBoxBrush(Ink,H*.5f));
+			MenuPlace(Face,Shape,FVector2D(X,Y),FVector2D(W,H));
+			return Shape;
+		};
+		for (float X=4; X<TabWidth; X+=8)
+			Mark(X,53,3,3,MenuColor(TEXT("C4B8A0")));
+		auto* Rule = WidgetTree->ConstructWidget<UCanvasPanel>();
+		MenuPlace(Face,Rule,FVector2D(0,0),FVector2D(TabWidth,66));
+		auto* Bar = WidgetTree->ConstructWidget<UBorder>();
+		Bar->SetBrush(FSlateRoundedBoxBrush(MenuColor(TEXT("503E30")),5.f));
+		MenuPlace(Rule,Bar,FVector2D(1,50),FVector2D(TabWidth-2,9));
+		auto* Dot = WidgetTree->ConstructWidget<UBorder>();
+		Dot->SetBrush(FSlateRoundedBoxBrush(MenuColor(TEXT("503E30")),11.f));
+		MenuPlace(Rule,Dot,FVector2D(25,44),FVector2D(20,20));
+		TabRules.Add(Rule);
 		MenuPlace(Design, TabButton, FVector2D(TabStartX + Index * (TabWidth + TabGap), 20.f), FVector2D(TabWidth, 66.f));
 		TabButtons.Add(TabButton);
-		TabTexts.Add(TabText);
 	}
 
 	// 左右切换页签按钮（鼠标点击切换）
@@ -259,10 +294,9 @@ TSharedRef<SWidget> UPlayerMenuWidget::RebuildWidget()
 
 	// 关闭
 	CloseButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("MenuClose"));
-	CloseButton->SetStyle(MenuButtonStyle(MenuColor(TEXT("F6C74E")), MenuColor(TEXT("FFF0AC")), 22.f));
-	CloseButton->SetContent(MenuText(WidgetTree, TEXT("关闭"), 22, MenuColor(TEXT("8D5817"))));
+	MenuNavigation::Back(WidgetTree,CloseButton);
 	CloseButton->OnClicked.AddDynamic(this, &UPlayerMenuWidget::OnCloseClicked);
-	MenuPlace(Design, CloseButton, FVector2D(1440.f, 20.f), FVector2D(122.f, 62.f));
+	MenuPlace(Design, CloseButton, FVector2D(1502,20), FVector2D(58,58));
 
 	// 操作提示
 	HintText = MenuText(WidgetTree, TEXT(""), 16, MenuColor(TEXT("8B6B3F")), false);
@@ -337,6 +371,7 @@ void UPlayerMenuWidget::SelectTab(int32 TabIndex)
 		return;
 	}
 	CurrentTab = NewTab;
+	TabPopTime = 0.f;
 	ShowCurrentPage();
 	RefreshTabVisuals();
 }
@@ -468,18 +503,28 @@ void UPlayerMenuWidget::RefreshTabVisuals()
 			continue;
 		}
 		const bool bActive = Index == CurrentTab;
-		TabButtons[Index]->SetStyle(bActive
-			? MenuButtonStyle(MenuColor(TEXT("F6C74E")), MenuColor(TEXT("FFF0AC")), 22.f)
-			: MenuButtonStyle(MenuColor(TEXT("F4E4C2")), MenuColor(TEXT("E3CFA5")), 22.f));
-		if (TabTexts.IsValidIndex(Index) && TabTexts[Index])
-		{
-			TabTexts[Index]->SetColorAndOpacity(FSlateColor(bActive ? MenuColor(TEXT("8D5817")) : MenuColor(TEXT("A7814E"))));
-		}
+		TabButtons[Index]->SetStyle(MenuNavigation::TabStyle(bActive));
+		TabRules[Index]->SetVisibility(bActive ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		TabIcons[Index]->SetRenderScale(FVector2D(bActive ? 1.15f : .90f));
+		TabIcons[Index]->SetRenderTranslation(FVector2D::ZeroVector);
+		TabIcons[Index]->SetRenderOpacity(1.f);
 	}
 	if (HintText)
 	{
 		HintText->SetText(FText::FromString(TEXT("点击上方页签或两侧 ‹ › 切换界面 · Tab / Esc 关闭")));
 	}
+}
+
+void UPlayerMenuWidget::NativeTick(const FGeometry& Geometry, float DeltaTime)
+{
+	Super::NativeTick(Geometry, DeltaTime);
+	constexpr float Duration = .16f;
+	if (TabPopTime >= Duration || !TabIcons.IsValidIndex(CurrentTab)) return;
+	TabPopTime = FMath::Min(TabPopTime + DeltaTime, Duration);
+	const float T = TabPopTime / Duration;
+	auto* Icon = TabIcons[CurrentTab].Get();
+	Icon->SetRenderTranslation(FVector2D(0, (1.f-T)*(1.f-T)*16.f - 4.f*FMath::Sin(PI*T)));
+	Icon->SetRenderOpacity(FMath::Min(1.f, .25f + 2.f*T));
 }
 
 void UPlayerMenuWidget::SetMenuInputEnabled(bool bEnabled)

@@ -111,8 +111,7 @@ enum class EMoneySource : uint8
 	Maintenance		UMETA(DisplayName = "设施维护"),
 	Wages			UMETA(DisplayName = "工资支出"),
 	IngredientCost	UMETA(DisplayName = "食材成本"),
-	SeasonReset		UMETA(DisplayName = "赛季回退"),
-	Debug			UMETA(DisplayName = "调试"),
+	Debug = 9       UMETA(DisplayName = "调试"),
 	Tip				UMETA(DisplayName = "小费"),
 };
 
@@ -177,7 +176,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Economy")
 	void OnOrderFailed();
 
-	/** 记一笔未付账单（钱不够付食材/维护/工资时）；赛季用连续未付天数判定“入不敷出” */
+	/** Record an unpaid expense for the daily settlement. */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Economy")
 	void AddUnpaidBill(int32 Amount);
 

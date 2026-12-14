@@ -26,7 +26,6 @@ class UKitchenFridgeWidget : public UUserWidget
 {
 	GENERATED_BODY()
 public:
-	UKitchenFridgeWidget(const FObjectInitializer& Initializer);
 	void Open(AShootCharacter& Character);
 	void Select(TSubclassOf<AItemActor> Ingredient);
 	void SelectMeal(AItemActor* Meal);
@@ -53,8 +52,6 @@ private:
 	TObjectPtr<class UScrollBox> ShelfScroll;
 	UPROPERTY()
 	TObjectPtr<class USizeBox> ShelfListSize;
-	UPROPERTY()
-	TObjectPtr<UTexture2D> ShelfLiner;
 	UPROPERTY()
 	TObjectPtr<class UCanvasPanel> Panel;
 	UPROPERTY()

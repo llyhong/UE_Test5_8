@@ -26,8 +26,6 @@ enum class EWidgetZOrder : int32
 	HUD = 0,
 	Order = 10,
 	SeasonCard = 20,
-	SeasonWarning = 25,
-	SeasonEnding = 30,
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSocceEvent,float,s);
@@ -345,7 +343,7 @@ public:
 	UFUNCTION()
 	void HandleClosingFinished();
 
-	// —— 赛季 UI 事件（转给各本地玩家的日结卡 / 警告条 / 结局界面） ——
+	// Daily settlement for local players.
 	UFUNCTION()
 	void HandleSeasonDailyGrade(ESeasonGrade Grade, int32 GradeScore, int32 Served, int32 Failed);
 
@@ -359,9 +357,10 @@ public:
 	/** 营业结束日结卡的延迟句柄 */
 	FTimerHandle DailyCardTimerHandle;
 
-	UFUNCTION()
-	void HandleSeasonWarning(FString Reason, int32 StreakDays, int32 DaysLeft);
-
-	UFUNCTION()
-	void HandleSeasonEnded(bool bWon, ESeasonEnding Ending);
+	UPROPERTY(Transient)
+	TObjectPtr<class UPhotoStoryWidget> StoryWidget;
+	FTimerHandle StoryTimer;
+	bool bStoryBeforeCard = false;
+	void CheckPhotoStory();
+	void OpenPhotoAlbum();
 };

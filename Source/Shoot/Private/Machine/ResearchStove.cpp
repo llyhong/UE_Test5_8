@@ -304,54 +304,73 @@ void AResearchStove::RefundHeldFoods()
 	HeldFoodStock.Reset();
 }
 
-int32 AResearchStove::FindMatchingRecipeIndex() const
+namespace
 {
-	if (StoredItemIDs.Num() == 0)
+	struct FTrialMatch
 	{
-		return INDEX_NONE;
-	}
+		int32 Exact = INDEX_NONE;
+		int32 OtherMethod = INDEX_NONE;
+		int32 MissingItem = INDEX_NONE;
+	};
 
-	// 统计当前炉内各食材数量
-	TMap<int32, int32> StoredCount;
-	for (const int32 ID : StoredItemIDs)
+	FTrialMatch MatchTrial(const AResearchStove& Stove, const TMap<int32,int32>& Counts)
 	{
-		StoredCount.FindOrAdd(ID)++;
-	}
-
-	for (int32 i = 0; i < Recipes.Num(); ++i)
-	{
-		const FResearchRecipe& Recipe = Recipes[i];
-		if (Recipe.RequiredItems.Num() == 0)
+		FTrialMatch Match;
+		const auto* GI = Stove.GetGameInstance<UBaseGameInstance>();
+		int32 FewestMissing = AResearchStove::TrayCapacity + 1;
+		for (int32 Index = 0; Index < Stove.Recipes.Num(); ++Index)
 		{
-			continue;
-		}
-
-		if (Recipe.Method != Method)
-		{
-			continue;
-		}
-
-		bool bMatch = (StoredCount.Num() == Recipe.RequiredItems.Num());
-		if (bMatch)
-		{
-			for (const TPair<int32, int32>& Require : Recipe.RequiredItems)
+			const auto& Recipe = Stove.Recipes[Index];
+			if (Recipe.RequiredItems.IsEmpty() || Recipe.UnlockFoodID < 0) continue;
+			const bool bKnown = GI && GI->IsRecipeUnlocked(Recipe.UnlockFoodID);
+			if (Recipe.RequiredItems.OrderIndependentCompareEqual(Counts))
 			{
-				const int32* Found = StoredCount.Find(Require.Key);
-				if (!Found || *Found != Require.Value)
+				if (Recipe.Method == Stove.Method)
 				{
-					bMatch = false;
-					break;
+					Match.Exact = Index;
+					if (!bKnown) return Match;
+				}
+				else if (!bKnown && (Match.OtherMethod == INDEX_NONE || Recipe.Method == ETrialMethod::Roast))
+					Match.OtherMethod = Index;
+				continue;
+			}
+			if (bKnown || Recipe.Method != Stove.Method || Counts.IsEmpty()) continue;
+
+			// Only suggest adding an ingredient if nothing already in the pot needs removing.
+			int32 Missing = 0;
+			int32 FirstMissing = INDEX_NONE;
+			int32 Used = 0;
+			for (const auto& Need : Recipe.RequiredItems)
+			{
+				const int32 Have = Counts.FindRef(Need.Key);
+				Used += FMath::Min(Have, Need.Value);
+				if (Have < Need.Value)
+				{
+					Missing += Need.Value - Have;
+					if (FirstMissing == INDEX_NONE || Need.Key < FirstMissing) FirstMissing = Need.Key;
 				}
 			}
+			if (Used == Stove.StoredItemIDs.Num() && Used + Missing <= AResearchStove::TrayCapacity
+				&& Missing > 0 && Missing < FewestMissing)
+			{
+				Match.MissingItem = FirstMissing;
+				FewestMissing = Missing;
+			}
 		}
-
-		if (bMatch)
-		{
-			return i;
-		}
+		return Match;
 	}
 
-	return INDEX_NONE;
+	TMap<int32,int32> CountIngredients(const TArray<int32>& Items)
+	{
+		TMap<int32,int32> Counts;
+		for (int32 ID : Items) ++Counts.FindOrAdd(ID);
+		return Counts;
+	}
+}
+
+int32 AResearchStove::FindMatchingRecipeIndex() const
+{
+	return MatchTrial(*this, CountIngredients(StoredItemIDs)).Exact;
 }
 
 bool AResearchStove::CanAcceptItem(int32 ItemID) const
@@ -440,18 +459,38 @@ void AResearchStove::FinishResearch()
 	ResearchTotalTime = 0.f;
 
 	SampleMesh->SetVisibility(false);
-	const int32 Idx = FindMatchingRecipeIndex();
-	TMap<int32, int32> Counts;
-	for (int32 ID : StoredItemIDs) ++Counts.FindOrAdd(ID);
+	const auto Counts = CountIngredients(StoredItemIDs);
+	const auto Match = MatchTrial(*this, Counts);
+	const int32 Idx = Match.Exact;
 	StoredItemIDs.Reset();
-	if (!Recipes.IsValidIndex(Idx))
+	if (!Recipes.IsValidIndex(Idx) || IsRecipeAlreadyUnlocked(Recipes[Idx].UnlockFoodID))
 	{
-		Counts.KeySort([](int32 A, int32 B) { return A < B; });
-		const FString Observation = (Method == ETrialMethod::Roast ? FString(TEXT("烤 · ")) : Method == ETrialMethod::Fry ? FString(TEXT("煎 · ")) : FString(TEXT("煮 · ")))
-			+ DescribeMissingItems(Counts) + (Method == ETrialMethod::Roast ? TEXT("：边缘焦香，还没成一道菜。") : TEXT("：香气散进汤里，味道还不够协调。"));
+		FString Observation = TEXT("这些味道不太合拍，试试换一种搭配。");
+		const TCHAR* Reason = TEXT("NoRecipe");
+		if (Recipes.IsValidIndex(Idx))
+		{
+			Reason = TEXT("AlreadyKnown");
+			Observation = TEXT("这道菜已经记录在菜谱册中。");
+		}
+		else if (Recipes.IsValidIndex(Match.OtherMethod))
+		{
+			Reason = TEXT("WrongMethod");
+			const auto Better = Recipes[Match.OtherMethod].Method;
+			const TCHAR* Verb = Better == ETrialMethod::Roast ? TEXT("烤") : Better == ETrialMethod::Fry ? TEXT("煎") : TEXT("煮");
+			Observation = FString::Printf(TEXT("%s直接%s，似乎更能激发香味。"), Counts.Num() == 1 ? TEXT("这种食材") : TEXT("这些食材"), Verb);
+		}
+		else if (Match.MissingItem != INDEX_NONE)
+		{
+			Reason = TEXT("MissingIngredient");
+			auto* GI = GetGameInstance<UBaseGameInstance>();
+			FString Name = GI && GI->foodSystem ? GI->foodSystem->GetItemDisplayName(Match.MissingItem) : FString();
+			if (Name == TEXT("林菇")) Name = TEXT("菌菇");
+			if (Name.IsEmpty() || Name.StartsWith(TEXT("食材")) || Name.Len() > 8) Name = TEXT("别的食材");
+			Observation = FString::Printf(TEXT("味道有些单调，也许可以加点%s。"), *Name);
+		}
 		if (TrialResult.IsBound()) TrialResult.Broadcast(INDEX_NONE,Observation);
 		else NotifyLocalPlayers(TEXT("试菜结果"), Observation, FLinearColor(.93f,.75f,.45f));
-		OnResearchFailed(TEXT("NoRecipe"));
+		OnResearchFailed(Reason);
 		// 研究失败：不扣除食材，炉前退还
 		RefundHeldFoods();
 		ActiveRecipeIndex = INDEX_NONE;
@@ -461,7 +500,6 @@ void AResearchStove::FinishResearch()
 	}
 
 	const int32 UnlockFoodID = Recipes[Idx].UnlockFoodID;
-	const bool bNew = !IsRecipeAlreadyUnlocked(UnlockFoodID);
 	UnlockRecipe(UnlockFoodID);
 	// 研究成功：食材此时才真正消耗
 	ConsumeHeldFoods();
@@ -496,11 +534,11 @@ void AResearchStove::FinishResearch()
 		}
 	const bool bPresented = TrialResult.IsBound();
 	if (bPresented) TrialResult.Broadcast(UnlockFoodID,Supply);
-	else NotifyLocalPlayers((bNew ? FString(TEXT("新菜谱 · ")) : FString(TEXT("试菜完成 · "))) + FoodName,
+	else NotifyLocalPlayers(FString(TEXT("新菜谱 · ")) + FoodName,
 		TEXT("可在菜谱册查看食材和做法。"), FLinearColor(.65f,.88f,.53f));
 
 	// 首次发现演出：本地玩家各自举起成品模型展示 3 秒（多人分屏互不影响）
-	if (!bPresented && bNew && DishClass && GetWorld())
+	if (!bPresented && DishClass && GetWorld())
 	{
 		for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 		{
@@ -565,20 +603,6 @@ bool AResearchStove::IsRecipeAlreadyUnlocked(int32 FoodID) const
 	return GI && GI->IsRecipeUnlocked(FoodID);
 }
 
-FString AResearchStove::DescribeMissingItems(const TMap<int32, int32>& MissingItems) const
-{
-	const UBaseGameInstance* GI = GetWorld() ? Cast<UBaseGameInstance>(GetWorld()->GetGameInstance()) : nullptr;
-	UFoodSystem* FS = GI ? GI->foodSystem.Get() : nullptr;
-
-	TArray<FString> Parts;
-	for (const TPair<int32, int32>& Pair : MissingItems)
-	{
-		const FString ItemName = FS ? FS->GetItemDisplayName(Pair.Key) : FString::Printf(TEXT("食材%d"), Pair.Key);
-		Parts.Add(FString::Printf(TEXT("%s×%d"), *ItemName, Pair.Value));
-	}
-	return FString::Join(Parts, TEXT("、"));
-}
-
 void AResearchStove::NotifyLocalPlayers(const FString& Title, const FString& Body, FLinearColor Accent) const
 {
 	UWorld* World = GetWorld();
@@ -636,7 +660,7 @@ void AResearchStove::UpdateProgressWidget()
 		else
 		{
 			// 配方已凑齐时提醒玩家手动确认，避免玩家以为还会自动开始
-			ProgressWidget->SetPending(StoredItemIDs.Num(), TEXT("按 E 试菜"));
+			ProgressWidget->SetPending(StoredItemIDs.Num(), TEXT("待试菜"));
 		}
 		ProgressWidget->SetIngredientList(StoredItemIDs, Capacity);
 		// 带食材图标行时卡片会变高，世界空间控件不会自动跟着长

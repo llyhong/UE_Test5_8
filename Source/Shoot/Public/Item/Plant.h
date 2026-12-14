@@ -66,6 +66,8 @@ public:
 	/** 摇树并按 PlantInfo 配置掉落果实；返回 true 表示本次交互已由摇树处理。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Plant|Fruit")
 	bool ShakeForCharacter(AShootCharacter* Character);
+	bool IsShakeTree() const;
+	const TCHAR* GetInteractionVerb() const;
 
 	/** 野外采摘使用调用者本人，不依赖最后进入范围的角色缓存。普通模式不走此接口。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Plant|WildHarvest")
@@ -349,6 +351,9 @@ protected:
 	bool bWildHarvestInProgress = false;
 	bool bWildStateInitialized = false;
 	FString WildSaveKey;
+	FVector ForestCapAnchor = FVector::ZeroVector;
+	bool IsForestCap() const;
+	bool RelocateForestCap();
 
 	FString BuildWildSaveKey() const;
 	void ApplyWildHarvestVisualState();

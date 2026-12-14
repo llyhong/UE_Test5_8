@@ -8,6 +8,7 @@
 #include "Game/SeasonSystem.h"
 #include "Data/TutorialSaveData.h"
 #include "Game/ShopGrowth.h"
+#include "Game/PhotoStory.h"
 #include "MySaveGame.generated.h"
 
 /**
@@ -78,6 +79,8 @@ class SHOOT_API UMySaveGame : public USaveGame
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Recipe")
 	TArray<int32> DailyMenuFoodIDs;
+	UPROPERTY(SaveGame)
+	int32 DailyMenuChefPickID = INDEX_NONE;
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Recipe")
 	TArray<int32> TastedFoodIDs;
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial")
@@ -109,6 +112,9 @@ class SHOOT_API UMySaveGame : public USaveGame
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, SaveGame, Category = "Shoot|Plant")
 	TMap<FString, float> WildPlantRegrowRemaining;
 
+	UPROPERTY(SaveGame)
+	TMap<FString, FVector> ForestCapOffsets;
+
 	/** 已发现过的物品键（DT 行名，如 "7"）：用于首次发现弹窗与奖励只触发一次。跨存档持久化。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Discovery")
 	TArray<FName> DiscoveredItemKeys;
@@ -117,33 +123,16 @@ class SHOOT_API UMySaveGame : public USaveGame
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Role")
 	int32 SelectedRoleID = 0;
 
-	// —— 赛季（USeasonSystem）持久化字段：48 天三幕 + 幕检查点 ——
+	// Daily restaurant records and progression.
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
 	int32 SeasonDay = 1;
-	/** 空值是升级前的 48 天存档；新游戏记住所选赛季配置。 */
+	/** Settings profile selected when this restaurant was created. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
 	FName SeasonConfigProfile = NAME_None;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
-	int32 SeasonAct = 1;
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
 	int32 SeasonMoneyEarned = 0;
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
 	int32 SeasonLastGrade = 0;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
-	int32 SeasonPoorDays = 0;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
-	int32 SeasonLowRepDays = 0;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
-	int32 SeasonDebtDays = 0;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
-	bool bSeasonFailed = false;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
-	bool bSeasonWon = false;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
-	bool bSeasonEnded = false;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
-	int32 SeasonEnding = 0;
-
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, SaveGame, Category = "Shoot|Season|Finance")
 	TArray<FDailyFinancialRecord> SeasonDailyFinancialHistory;
 
@@ -153,22 +142,8 @@ class SHOOT_API UMySaveGame : public USaveGame
 	UPROPERTY(SaveGame)
 	FShopGrowth ShopGrowth;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Checkpoint")
-	bool bSeasonCheckpointValid = false;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Checkpoint")
-	int32 CheckpointDay = 1;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Checkpoint")
-	int32 CheckpointMoney = 0;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Checkpoint")
-	int32 CheckpointReputation = 0;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Checkpoint")
-	int32 CheckpointSeasonMoneyEarned = 0;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Checkpoint")
-	int32 CheckpointYear = 1;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Checkpoint")
-	int32 CheckpointMonth = 1;
-	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Checkpoint")
-	int32 CheckpointDayOfMonth = 1;
+	UPROPERTY(SaveGame)
+	FPhotoStory PhotoStory;
 
 	UMySaveGame();
 };

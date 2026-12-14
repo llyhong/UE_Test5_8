@@ -126,7 +126,7 @@ protected:
 
 private:
 	void SelectTab(bool bEquipmentTab);
-	void RebuildContent();
+	void RebuildContent(bool bKeepSelection = true);
 
 	void ApplyEquipmentEffect(int32 ItemID);
 	void UpdateMoneyText();
@@ -158,14 +158,6 @@ private:
 	TObjectPtr<UButton> TabEquipmentButton = nullptr;
 	UPROPERTY()
 	TObjectPtr<UButton> TabIngredientButton = nullptr;
-
-	UPROPERTY()
-	TObjectPtr<UTextBlock> TabEquipmentText = nullptr;
-
-	UPROPERTY()
-	TObjectPtr<UTextBlock> TabIngredientText = nullptr;
-
-
 
 	UPROPERTY()
 	TObjectPtr<USoundBase> BuySound = nullptr;

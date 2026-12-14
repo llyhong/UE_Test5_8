@@ -7,7 +7,7 @@
 #include "OrderHUDWidget.generated.h"
 
 class UCanvasPanel;
-class UHorizontalBox;
+class UUniformGridPanel;
 class UImage;
 class UProgressBar;
 class USizeBox;
@@ -25,7 +25,7 @@ class UTexture2D;
  *   - 成品图标（菜品表 MenuIcon）
  *   - 菜名（Handle->GetOrderDisplayName）
  *   - 金币 + 价格（Handle->GetOrderPrice）
- *   - 食材图标（Handle->GetOrderFoodIcons，最多 4 个，超出显示 +N）
+ *   - 食材图标（Handle->GetOrderFoodIcons，底部三格，超出显示 +N）
  *   - 时钟 + 等待进度条（Handle->GetPercent，每帧刷新）
  *
  * 数据同步走 WaitingOrders（由 UOrderWidget 基类维护），本类在 Tick 中比对句柄列表做增量
@@ -40,6 +40,7 @@ public:
 	UOrderHUDWidget(const FObjectInitializer& ObjectInitializer);
 
 protected:
+	friend class FOrderPosterWarningTest;
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
@@ -50,6 +51,7 @@ protected:
 	{
 		TObjectPtr<UOrderHandle> Handle = nullptr;
 		TObjectPtr<USizeBox> Root = nullptr;
+		TObjectPtr<USizeBox> Cell = nullptr;
 		TObjectPtr<UImage> DishIcon = nullptr;
 		TObjectPtr<UTextBlock> NameText = nullptr;
 		TObjectPtr<UTextBlock> PriceText = nullptr;
@@ -90,7 +92,7 @@ private:
 	TObjectPtr<UCanvasPanel> RootCanvas;
 
 	UPROPERTY()
-	TObjectPtr<UHorizontalBox> OrderRow;
+	TObjectPtr<UUniformGridPanel> OrderGrid;
 
 	UPROPERTY()
 	TObjectPtr<class UBorder> StreakBadge;
@@ -107,6 +109,9 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UTexture2D> CoinTexture;
+
+	UPROPERTY()
+	TObjectPtr<UTexture2D> PosterTexture;
 
 	UPROPERTY()
 	TObjectPtr<UTexture2D> ClockTexture;

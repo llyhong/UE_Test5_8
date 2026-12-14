@@ -29,7 +29,6 @@ class SHOOT_API UTutorialGuideWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
-	UTutorialGuideWidget(const FObjectInitializer& ObjectInitializer);
 
 	/** 兜底入口：HUD 尚未创建时（如自动化 UI 夹具）为主本地玩家创建唯一实例 */
 	static void EnsureForPlayer(APlayerController* PC, ATutorialTaskManager* InManager);
@@ -50,53 +49,19 @@ private:
 	TObjectPtr<ATutorialTaskManager> Manager;
 
 	UPROPERTY()
-	UBorder* ChecklistBorder = nullptr;
-
-	UPROPERTY()
-	UTextBlock* TitleText = nullptr;
-
-	UPROPERTY()
-	UTextBlock* HintText = nullptr;
-
-	UPROPERTY()
-	UVerticalBox* TaskColumn = nullptr;
-
-	UPROPERTY()
-	TArray<TObjectPtr<UTextBlock>> TaskLines;
-
-	UPROPERTY()
-	TArray<TObjectPtr<UBorder>> TaskRows;
-
-	UPROPERTY()
-	TArray<TObjectPtr<UImage>> TaskIcons;
-
-	UPROPERTY()
-	TObjectPtr<USizeBox> ChecklistSize;
-
-	UPROPERTY()
-	TObjectPtr<USizeBox> ScrollSize;
-
-	UPROPERTY()
-	TObjectPtr<UScrollBox> TaskScroll;
-
-	UPROPERTY()
-	TObjectPtr<UTexture2D> CompletionTexture;
-
-	TArray<FTutorialChecklistEntry> CachedEntries;
-	FText CachedDayTitle;
+	TObjectPtr<UTextBlock> ObjectiveText;
+	UPROPERTY() TObjectPtr<UTextBlock> HintText;
+	UPROPERTY() TObjectPtr<class UBorder> GuidePanel;
+	UPROPERTY() TObjectPtr<class UImage> GuidePortrait;
+	UPROPERTY() TObjectPtr<UTextBlock> GuideSpeaker;
+	UPROPERTY() TObjectPtr<UTextBlock> GuideSpeech;
+	UPROPERTY() TObjectPtr<USizeBox> ChecklistSize;
+	float TextRefreshRemaining = 0.f;
 	float CachedChecklistWidth = 0.f;
-	float CachedScrollHeight = 0.f;
-	int32 ScrollTargetIndex = INDEX_NONE;
 
-	/** 指向当前目标的导航箭头（icon_arrow_nav_right 贴图，绕中心旋转） */
-	UPROPERTY()
-	UImage* ArrowImage = nullptr;
-
+	UPROPERTY() TObjectPtr<class UCanvasPanel> Waypoint;
+	UPROPERTY() TObjectPtr<UTextBlock> DistanceLabel;
+	UPROPERTY() TObjectPtr<UTextBlock> DirectionTip;
+	int32 DisplayedMeters = INDEX_NONE;
 	TWeakObjectPtr<APlayerController> OwnerController;
-
-	/** 本次 Tick 计算出的箭头方向 / 是否可见 */
-	FVector2D ArrowDir = FVector2D::ZeroVector;
-	bool bArrowVisible = false;
-
-	void RebuildChecklist(float Width);
 };

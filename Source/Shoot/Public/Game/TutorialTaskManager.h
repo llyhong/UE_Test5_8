@@ -100,6 +100,10 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Tutorial")
 	FText GetFocusHint() const { return FocusHint; }
 
+	const FString& GetGuideName() const { return GuideName; }
+	const FString& GetGuideLine() const { return GuideLine; }
+	FName GetConversationCue() const;
+
 	/** 当前引导目标位置；返回 false 表示当前没有可指引的目标 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Tutorial")
 	bool GetFocusTargetLocation(FVector& OutLocation) const;
@@ -127,6 +131,10 @@ private:
 	};
 
 	TArray<FActiveTask> ActiveTasks;
+
+	FString GuideName;
+	FString GuideLine;
+	void Say(const TCHAR* Name, const TCHAR* Line);
 
 	/** 当前已应用的任务天数（-1 表示还没应用） */
 	int32 AppliedDay = INDEX_NONE;

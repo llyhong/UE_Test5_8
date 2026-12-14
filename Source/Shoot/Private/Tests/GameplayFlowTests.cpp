@@ -58,7 +58,7 @@ bool FInvestmentLedgerTest::RunTest(const FString&)
 			Record.Revenue - Record.OperatingExpense - Record.Investment, Report.Net);
 	}
 	Season->EvaluateDay(Report.OperatingNet, Report.Money, 600, 2, Report.Investment);
-	TestEqual(TEXT("Healthy investment does not count as debt"), Season->ConsecutiveDebtDays, 0);
+	TestEqual(TEXT("Rating uses operating profit"), Season->LastDailyNet, 480);
 	Business->Shutdown();
 	return true;
 }
@@ -94,26 +94,35 @@ bool FShortCampaignTest::RunTest(const FString&)
 	Season->ConfigTable = Table;
 	Season->ConfigRowName = TEXT("ShortCampaign");
 	Season->Init(nullptr, nullptr);
-	TestEqual(TEXT("New campaign lasts five days"), Season->Config.SeasonDays, 5);
+	TestEqual(TEXT("New game uses selected profile"), Season->ConfigRowName, FName(TEXT("ShortCampaign")));
 	UMySaveGame* Legacy = NewObject<UMySaveGame>();
 	GI->curSaveGameData = Legacy;
 	Season->Load();
-	TestEqual(TEXT("A legacy save retains its long season"), Season->Config.SeasonDays, 48);
+	TestEqual(TEXT("Legacy saves retain their grading profile"), Season->ConfigRowName, FName(TEXT("Default")));
 	Season->ResetForNewGame();
-	TestEqual(TEXT("New game after legacy load restores short profile"), Season->Config.SeasonDays, 5);
-	for (int32 Day = 1; Day <= 5; ++Day)
+	TestEqual(TEXT("New game restores the selected profile"), Season->ConfigRowName, FName(TEXT("ShortCampaign")));
+	for (int32 Day = 1; Day <= 55; ++Day)
 	{
-		TestFalse(TEXT("The campaign continues until festival settlement"), Season->bSeasonEnded);
-		for (int32 Order = 0; Order < 8; ++Order) Season->NotifyOrderServed(20.f, false, 45);
-		const int32 Reputation = 100 + Day * 8 * 3;
-		Season->EvaluateDay(340, Day * 340, Reputation, Season->GetStarsForReputation(Reputation));
+		// Start with successful service, then run at a loss past both former campaign limits.
+		const bool bProfitable = Day <= 5;
+		if (bProfitable)
+		{
+			for (int32 Order = 0; Order < 8; ++Order) Season->NotifyOrderServed(20.f, false, 45);
+		}
+		Season->RecordDailyReport(FBusinessReport());
+		Season->EvaluateDay(bProfitable ? 340 : -20, 0, bProfitable ? 5000 : 0, bProfitable ? 5 : 0);
+		TestEqual(TEXT("Closing records the day just played"), Season->DailyFinancialHistory.Last().Day, Day);
+		TestEqual(TEXT("Every settlement advances once"), Season->SeasonDay, Day + 1);
 	}
-	TestTrue(TEXT("Eight ordinary orders per day can win without wild food"), Season->bSeasonWon);
-	TestTrue(TEXT("The fifth day ends the campaign"), Season->bSeasonEnded);
 	UMySaveGame* ShortSave = NewObject<UMySaveGame>();
 	GI->curSaveGameData = ShortSave;
 	Season->Save();
 	TestEqual(TEXT("Save records the selected profile"), ShortSave->SeasonConfigProfile, FName(TEXT("ShortCampaign")));
+	Season->Load();
+	TestEqual(TEXT("Loading does not cap business days"), Season->SeasonDay, 56);
+	ShortSave->SeasonDay = 55;
+	Season->Load();
+	TestEqual(TEXT("An old save on its last settled day resumes on the next day"), Season->SeasonDay, 56);
 	return true;
 }
 
@@ -213,15 +222,6 @@ bool FDailyFinancialHistoryTest::RunTest(const FString&)
 		TestEqual(TEXT("Replay retains earlier reports"), Season->DailyFinancialHistory[0].Day, 4);
 		TestEqual(TEXT("Replay appends only its actual report"), Season->DailyFinancialHistory.Last().Day, 7);
 	}
-	Season->bSeasonEnded = true;
-	Season->SeasonDay = 8;
-	Replacement.Income = 999;
-	Season->RecordDailyReport(Replacement);
-	TestEqual(TEXT("An ended season does not append history"), Season->DailyFinancialHistory.Num(), 4);
-	if (!Season->DailyFinancialHistory.IsEmpty())
-	{
-		TestEqual(TEXT("An ended season does not overwrite history"), Season->DailyFinancialHistory.Last().Revenue, 123);
-	}
 	return true;
 }
 
@@ -298,7 +298,7 @@ bool FDailyFinancialHistorySaveTest::RunTest(const FString&)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDailyFinancialHistoryRetryTest, "Shoot.Gameplay.DailyFinancialHistoryCheckpointRetryAndNewGame",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDailyFinancialHistoryRetryTest, "Shoot.Gameplay.DailyFinancialHistoryNewGame",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FDailyFinancialHistoryRetryTest::RunTest(const FString&)
 {
@@ -312,26 +312,6 @@ bool FDailyFinancialHistoryRetryTest::RunTest(const FString&)
 		Report.Income = Day * 100;
 		Season->RecordDailyReport(Report);
 	}
-	Season->CheckpointDay = 17;
-	Season->bCheckpointValid = true;
-	Season->RetryAct();
-	TestEqual(TEXT("Retry without failure does not truncate history"), Season->DailyFinancialHistory.Num(), 7);
-	Season->bSeasonFailed = true;
-	Season->bSeasonEnded = true;
-	Season->RetryAct();
-	TestEqual(TEXT("Retry returns to the checkpoint day"), Season->SeasonDay, 17);
-	TestEqual(TEXT("Retry removes the checkpoint day and all later reports"), Season->DailyFinancialHistory.Num(), 3);
-	TestEqual(TEXT("Retry writes the truncated history to the in-memory save object"), GI->curSaveGameData->SeasonDailyFinancialHistory.Num(), 3);
-	for (const FDailyFinancialRecord& Record : Season->DailyFinancialHistory)
-	{
-		TestTrue(TEXT("Only days before the checkpoint remain"), Record.Day < 17);
-		TestEqual(TEXT("Retry preserves earlier actual revenue"), Record.Revenue, Record.Day * 100);
-	}
-	TestFalse(TEXT("Retry permits real reports again"), Season->bSeasonEnded);
-	FBusinessReport Replay;
-	Replay.Income = 77;
-	Season->RecordDailyReport(Replay);
-	TestEqual(TEXT("Checkpoint replay adds one actual day"), Season->DailyFinancialHistory.Num(), 4);
 	Season->ResetForNewGame();
 	TestEqual(TEXT("New game clears all financial history"), Season->DailyFinancialHistory.Num(), 0);
 	TestEqual(TEXT("New game restores day one"), Season->SeasonDay, 1);
@@ -376,7 +356,6 @@ bool FDailyFinancialSettlementTest::RunTest(const FString&)
 		TestEqual(TEXT("Close captures unpaid bills before evaluation consumes them"), Record.UnpaidBills, 75);
 	}
 	TestEqual(TEXT("Existing evaluation still consumes unpaid bills"), Economy->GetUnpaidBills(), 0);
-	TestEqual(TEXT("Existing unpaid-bill debt semantics remain unchanged"), Season->ConsecutiveDebtDays, 1);
 	TestEqual(TEXT("Existing service snapshot remains unchanged"), Season->LastServed, 1);
 	TestEqual(TEXT("Existing daily operating profit remains unchanged"), Season->LastDailyNet, 510);
 	TestEqual(TEXT("Existing daily investment remains unchanged"), Season->LastDailyInvestment, 700);
@@ -424,9 +403,9 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 	TestEqual(TEXT("All paid expenses are mirrored into the current save"), GI->curSaveGameData->BizTodayExpense, 720);
 	TestEqual(TEXT("Investment is mirrored separately into the current save"), GI->curSaveGameData->BizTodayInvestment, 700);
 	Economy->AddMoney(5, EMoneySource::Debug);
-	Economy->AddMoney(-5, EMoneySource::SeasonReset);
-	TestEqual(TEXT("Debug and retry cash are still excluded from revenue"), GI->curSaveGameData->BizTodayIncome, 500);
-	TestEqual(TEXT("Debug and retry cash are still excluded from expenses"), GI->curSaveGameData->BizTodayExpense, 720);
+	Economy->AddMoney(-5, EMoneySource::Debug);
+	TestEqual(TEXT("Debug changes are excluded from revenue"), GI->curSaveGameData->BizTodayIncome, 500);
+	TestEqual(TEXT("Debug changes are excluded from expenses"), GI->curSaveGameData->BizTodayExpense, 720);
 
 	TArray<uint8> Bytes;
 	if (!TestTrue(TEXT("Mid-day counters serialize without writing a slot"), UGameplayStatics::SaveGameToMemory(GI->curSaveGameData, Bytes)))
@@ -468,6 +447,7 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 
 #if WITH_EDITOR
 #include "UI/PlateSupplyWidget.h"
+#include "Components/UniformGridSlot.h"
 #include "UI/CookingProgressWidget.h"
 #include "UI/ResearchProgressWidget.h"
 #include "Machine/ResearchStove.h"
@@ -493,7 +473,7 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 #include "Item/OutdoorBasket.h"
 #include "Item/Plant.h"
 #include "UI/RecipeBookWidget.h"
-#include "UI/DailyMenuWall.h"
+#include "Machine/GateCounter.h"
 #include "UI/PlayerMenuWidget.h"
 #include "UI/ShopScreenWidget.h"
 #include "InputActionValue.h"
@@ -663,6 +643,89 @@ namespace
 		Target->RemoveFromRoot();
 		return bSaved;
 	}
+}
+
+#include "UI/OrderHUDWidget.h"
+#include "Components/SizeBox.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOrderPosterWarningTest, "Shoot.UI.OrderPosterDeadlineAndIngredients",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOrderPosterWarningTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture(TEXT("OrderPosterPreview"));
+	auto* PC = Fixture.AddPlayer();
+	auto* Orders = Fixture.World->SpawnActor<AOrderSystem>();
+	auto* Foods = NewObject<UFoodSystem>(Fixture.Instance);
+	Fixture.Instance->foodSystem = Foods;
+	Foods->InitMenuData(LoadObject<UDataTable>(nullptr,TEXT("/Game/_Demo/Data/Menu/DT_Menu")));
+	Foods->InitItemInfoTable(LoadObject<UDataTable>(nullptr,TEXT("/Game/_Demo/Data/Menu/DT_FoodID")));
+	auto* HUD = CreateWidget<UOrderHUDWidget>(PC);
+	HUD->AddToPlayerScreen();
+	const TSharedRef<SWidget> LivePoster = HUD->TakeWidget();
+	HUD->BindOrderSystem(Orders);
+	for (int32 ID : {1001,1002})
+	{
+		auto* Handle = NewObject<UOrderHandle>(Orders);
+		Handle->OrderData.FoodIDs.Add(ID);
+		Handle->InitializePatience(nullptr,10);
+		HUD->WaitingOrders.Add(Handle);
+	}
+	auto Tick = [&]{ HUD->NativeTick(HUD->GetCachedGeometry(),.04f); };
+	Tick();
+	if (!TestEqual(TEXT("Two posters render"), HUD->Cards.Num(), 2)) return false;
+	for (auto& Card : HUD->Cards)
+	{
+		Card.SpawnTime -= .25f;
+		const auto IDs = Foods->GetFoodItemIDs(Card.Handle->OrderData.FoodIDs[0]);
+		if (!TestTrue(TEXT("Recipe has an ingredient"), !IDs.IsEmpty())) return false;
+		const auto Icons = Card.Handle->GetOrderFoodIcons();
+		for (int32 ID : IDs)
+			TestTrue(TEXT("Poster uses ingredient art from item table"), Foods->GetItemIcon(ID) && Icons.Contains(Foods->GetItemIcon(ID)));
+		for (int32 Index = 0; Index < Card.IngredientTiles.Num(); ++Index)
+			TestEqual(TEXT("Only populated ingredient frames are visible"), Card.IngredientTiles[Index]->IsVisible(), Icons.IsValidIndex(Index) && Icons[Index] != nullptr);
+	}
+	auto& Urgent = HUD->Cards[1];
+	Urgent.Handle->waitTime = Urgent.Handle->GetOrderTimeout() - 2.f;
+	Tick();
+	TestTrue(TEXT("Only the expiring poster swings"), FMath::IsNearlyZero(HUD->Cards[0].Root->GetRenderTransformAngle())
+		&& FMath::Abs(Urgent.Root->GetRenderTransformAngle()) > .25f);
+	TestTrue(TEXT("Patience counts down"), Urgent.WaitBar->GetPercent() < HUD->Cards[0].WaitBar->GetPercent());
+	if (FApp::CanEverRender() && !FParse::Param(FCommandLine::Get(),TEXT("nullrhi")))
+	{
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		TestTrue(TEXT("Capture posters"), SaveTestWidget(HUD,FVector2D(980,340),TEXT("OrderPosters.png")));
+	}
+	Urgent.Handle->SetPrepWindowGraceSeconds(30.f);
+	Tick();
+	TestTrue(TEXT("An extended deadline settles the poster"), FMath::IsNearlyZero(Urgent.Root->GetRenderTransformAngle()));
+	for (int32 Index = 2; Index < 7; ++Index)
+	{
+		auto* Extra = NewObject<UOrderHandle>(Orders);
+		Extra->OrderData.FoodIDs.Add(Index % 2 ? 1002 : 1001);
+		Extra->InitializePatience(nullptr, 10);
+		HUD->WaitingOrders.Add(Extra);
+	}
+	Tick();
+	if (!TestEqual(TEXT("Seven pending orders occupy six slots"), HUD->Cards.Num(), 6)) return false;
+	for (int32 Index = 0; Index < HUD->Cards.Num(); ++Index)
+	{
+		auto& Card = HUD->Cards[Index];
+		const auto* GridSlot = CastChecked<UUniformGridSlot>(Card.Cell->Slot);
+		TestEqual(TEXT("Cards stay on the top row"), GridSlot->GetRow(), 0);
+		TestEqual(TEXT("Cards start on the left"), GridSlot->GetColumn(), Index);
+		TestTrue(TEXT("Cards follow order arrival"), Card.Handle == HUD->WaitingOrders[Index]);
+		Card.SpawnTime -= .25f;
+	}
+	Tick();
+	if (FApp::CanEverRender() && !FParse::Param(FCommandLine::Get(),TEXT("nullrhi")))
+		TestTrue(TEXT("Capture single row with seven pending orders"), SaveTestWidget(HUD,FVector2D(1280,720),TEXT("OrderSixAcross.png")));
+	HUD->WaitingOrders.RemoveAt(0);
+	Tick();
+	TestTrue(TEXT("Seventh order waits during card exit"), HUD->Cards.Last().Handle != HUD->WaitingOrders.Last());
+	for (int32 Step = 0; Step < 4; ++Step) Fixture.World->Tick(LEVELTICK_TimeOnly, .1f);
+	Tick();
+	TestTrue(TEXT("Seventh order fills the last slot after exit"), HUD->Cards.Num() == 6 && HUD->Cards.Last().Handle == HUD->WaitingOrders.Last());
+	return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFinancialUiRenderTest, "Shoot.UI.FinancialReportAndChecklist",
@@ -1051,13 +1114,13 @@ bool FDiscoveryLessonTest::RunTest(const FString&)
 	Cfg->bEnableDailyMenu = true;
 	Cfg->DailyMenuCapacity = 4;
 	Orders->InitCfg(Cfg);
-	Fixture.World->SpawnActor<ADailyMenuWall>();
+	Fixture.World->SpawnActor<AGateCounter>();
 	auto* Guide = Fixture.World->SpawnActor<ATutorialTaskManager>();
 	Guide->TaskTable = LoadObject<UDataTable>(nullptr,TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialTasks"));
 	FText Reason;
-	TestFalse(TEXT("First opening waits for the wall"), Guide->CanOpenForTutorial(Reason));
+	TestFalse(TEXT("First opening waits for menu review"), Guide->CanOpenForTutorial(Reason));
 	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::ViewDailyMenu, -1);
-	TestTrue(TEXT("Viewing the wall suffices"), Guide->CanOpenForTutorial(Reason));
+	TestTrue(TEXT("Viewing the entrance menu suffices"), Guide->CanOpenForTutorial(Reason));
 	Time->Day = 2;
 	TestTrue(TEXT("No ingredients or discovery needed to open on day two"), Guide->CanOpenForTutorial(Reason));
 	auto CountDone = [&] {
@@ -1074,8 +1137,45 @@ bool FDiscoveryLessonTest::RunTest(const FString&)
 	GI->UnlockRecipes({MenuShopping::RoastApple});
 	TestEqual(TEXT("Learning the recipe only completes research"), CountDone(), 1);
 	TestTrue(TEXT("Player lists the new dish"), Orders->ToggleDailyMenuDish(MenuShopping::RoastApple));
+	const int32 PreviousPick = Orders->GetChefRecommendation();
+	TestNotEqual(TEXT("Newly listed dish does not replace the recommendation"), PreviousPick, MenuShopping::RoastApple);
+	int32 MenuRefreshes = 0;
+	const auto Watch = Orders->OnDailyMenuRefreshed.AddLambda([&MenuRefreshes] { ++MenuRefreshes; });
+	TestTrue(TEXT("Choose the listed apple as the chef's pick"), Orders->SetChefRecommendation(MenuShopping::RoastApple));
+	TestEqual(TEXT("Notify the menu and wall immediately"), MenuRefreshes, 1);
+	Orders->OnDailyMenuRefreshed.Remove(Watch);
+	TestEqual(TEXT("The save remembers the chosen dish"), GI->curSaveGameData->DailyMenuChefPickID, MenuShopping::RoastApple);
+	auto* Restored = Fixture.World->SpawnActor<AOrderSystem>();
+	Restored->InitCfg(Cfg);
+	TestEqual(TEXT("Reopening the restaurant restores the pick"), Restored->GetChefRecommendation(), MenuShopping::RoastApple);
+	auto* Posters = CreateWidget<UDailyMenuPosters>(Fixture.AddPlayer());
+	Posters->TakeWidget();
+	auto CheckPoster = [&](int32 ExpectedDish)
+	{
+		Posters->Draw(Orders->GetDailyMenu(), Orders->GetChefRecommendation());
+		int32 RibbonCount = 0;
+		bool bCorrectDish = false;
+		Posters->WidgetTree->ForEachWidget([&](UWidget* Widget)
+		{
+			const auto* Caption = Cast<UTextBlock>(Widget);
+			if (!Caption || Caption->GetText().ToString() != TEXT("主厨推荐")) return;
+			++RibbonCount;
+			auto* Card = Caption->GetParent()->GetParent();
+			for (UWidget* Child : Card->GetAllChildren())
+				if (const auto* Name = Cast<UTextBlock>(Child))
+					bCorrectDish |= Name->GetText().ToString() == GI->foodSystem->GetMenuData(ExpectedDish).FoodName;
+		});
+		TestEqual(TEXT("Exactly one poster carries the recommendation ribbon"), RibbonCount, 1);
+		TestTrue(TEXT("The ribbon is on the selected dish's poster"), bCorrectDish);
+	};
+	CheckPoster(MenuShopping::RoastApple);
+	Orders->SetChefRecommendation(PreviousPick);
+	CheckPoster(PreviousPick);
+	Orders->SetChefRecommendation(MenuShopping::RoastApple);
 	TestEqual(TEXT("Posting the recipe doesn't count as serving"), CountDone(), 2);
 	TestTrue(TEXT("Player can take down the poster"), Orders->ToggleDailyMenuDish(MenuShopping::RoastApple));
+	TestFalse(TEXT("Unlisted dish cannot be recommended"), Orders->SetChefRecommendation(MenuShopping::RoastApple));
+	CheckPoster(PreviousPick);
 	TestEqual(TEXT("Guide returns to menu wall"), CountDone(), 1);
 	Orders->ToggleDailyMenuDish(MenuShopping::RoastApple);
 	Orders->StartSystem();
@@ -1218,18 +1318,65 @@ bool FMenuShoppingTest::RunTest(const FString&)
 	TestEqual(TEXT("Confirm spends just one egg"),EggBox->RemainingCount,4);
 	TestNull(TEXT("No result before the timer finishes"),FindAction(TEXT("返回")));
 	Trial->TickActor(3.1f,LEVELTICK_All,Trial->PrimaryActorTick);
-	bool bMismatchShown = false;
-	Book->WidgetTree->ForEachWidget([&](UWidget* W){const auto* L=Cast<UTextBlock>(W); bMismatchShown |= L && L->GetText().ToString()==TEXT("食材不对哦");});
-	TestTrue(TEXT("Wrong ingredients show the mismatch message"),bMismatchShown);
+	auto ShowsResult = [Book](const FString& Expected)
+	{
+		bool bFound = false;
+		Book->WidgetTree->ForEachWidget([&](UWidget* Widget)
+		{
+			const auto* Text = Cast<UTextBlock>(Widget);
+			if (Text && Text->GetText().ToString() == Expected) bFound = true;
+		});
+		return bFound;
+	};
+	TestTrue(TEXT("Unrelated ingredients get a neutral observation"), ShowsResult(TEXT("这些味道不太合拍，试试换一种搭配。")));
 	if (!Click(TEXT("返回"))) return false;
-	// Exercise the full success path on the same table, including the third tool.
-	auto& TestRecipe = Trial->Recipes.AddDefaulted_GetRef();
-	TestRecipe.RequiredItems.Add(EggID,1);
-	TestRecipe.Method = ETrialMethod::Fry;
-	TestRecipe.UnlockFoodID = 1001;
+	auto AddRecipe = [&](int32 Dish, ETrialMethod Method)
+	{
+		auto& Recipe = Trial->Recipes.AddDefaulted_GetRef();
+		Recipe.RequiredItems = GI->foodSystem->GetMenuData(Dish).MenuItems;
+		Recipe.UnlockFoodID = Dish;
+		Recipe.Method = Method;
+	};
+	AddRecipe(MenuShopping::StewedApple, ETrialMethod::Boil);
+	AddRecipe(MenuShopping::RoastApple, ETrialMethod::Roast);
+	AddRecipe(MenuShopping::ForestSoup, ETrialMethod::Boil);
+	AddRecipe(1001, ETrialMethod::Fry);
+	AddRecipe(1003, ETrialMethod::Fry);
+	auto TryCombination = [&](TArray<int32> Items, ETrialMethod Method, const FString& Expected)
+	{
+		Trial->StoredItemIDs = MoveTemp(Items);
+		Trial->Method = Method;
+		FString Hint;
+		const auto Binding = Trial->TrialResult.AddLambda([&](int32 Dish, const FString& Detail)
+		{
+			TestEqual(TEXT("Hint does not unlock a dish"), Dish, INDEX_NONE);
+			Hint = Detail;
+		});
+		TestTrue(TEXT("Can try this combination"), Trial->TryStartMatchingResearch());
+		TestTrue(TEXT("No hints before cooking finishes"), Hint.IsEmpty());
+		Trial->TickActor(3.1f,LEVELTICK_All,Trial->PrimaryActorTick);
+		Trial->TrialResult.Remove(Binding);
+		TestEqual(TEXT("Observation matches ingredients and method"), Hint, Expected);
+	};
+	TryCombination({10}, ETrialMethod::Fry, TEXT("这种食材直接烤，似乎更能激发香味。"));
+	TryCombination({0}, ETrialMethod::Boil, TEXT("味道有些单调，也许可以加点菌菇。"));
+	TryCombination({0,0}, ETrialMethod::Boil, TEXT("这些味道不太合拍，试试换一种搭配。"));
 	if (!Click(TEXT("探索菜肴")) || !Click(Egg) || !Click(TEXT("⇄   烧烤炉 · 烤")) || !Click(TEXT("⇄   煮锅 · 煮")) || !Click(TEXT("开始烹饪"))) return false;
 	TestTrue(TEXT("Frying selects the third method"),Trial->Method == ETrialMethod::Fry);
 	Trial->TickActor(3.1f,LEVELTICK_All,Trial->PrimaryActorTick);
+	TestTrue(TEXT("Starter dish is already in the book"), ShowsResult(TEXT("这道菜已经记录在菜谱册中。")));
+	if (!Click(TEXT("返回"))) return false;
+	Box->RemainingCount = 2;
+	const FString Tomato = GI->foodSystem->GetItemDisplayName(0);
+	if (!Click(TEXT("探索菜肴")) || !Click(Tomato) || !Click(TEXT("⇄   烧烤炉 · 烤")) || !Click(TEXT("开始烹饪"))) return false;
+	Trial->TickActor(3.1f,LEVELTICK_All,Trial->PrimaryActorTick);
+	TestTrue(TEXT("Missing mushroom hint reaches the result panel"), ShowsResult(TEXT("味道有些单调，也许可以加点菌菇。")));
+	if (Render) TestTrue(TEXT("Hint panel renders"),SaveTestWidget(Book,FVector2D(1440,810),TEXT("RecipeBook_Hint.png"),3));
+	if (!Click(TEXT("返回"))) return false;
+	if (!Click(TEXT("探索菜肴")) || !Click(Egg) || !Click(Tomato) || !Click(TEXT("⇄   烧烤炉 · 烤")) || !Click(TEXT("⇄   煮锅 · 煮")) || !Click(TEXT("开始烹饪"))) return false;
+	Trial->TickActor(3.1f,LEVELTICK_All,Trial->PrimaryActorTick);
+	TestTrue(TEXT("New combination unlocks a recipe"),GI->IsRecipeUnlocked(1003));
+	TryCombination({0,EggID}, ETrialMethod::Fry, TEXT("这道菜已经记录在菜谱册中。"));
 	bool bSuccessShown = false;
 	Book->WidgetTree->ForEachWidget([&](UWidget* W) {
 		const auto* L = Cast<UTextBlock>(W);
@@ -1902,28 +2049,19 @@ bool FPlateSupplyUiRenderTest::RunTest(const FString&)
 	TestTrue(TEXT("Empty plate card renders"), SaveTestWidget(Card, FVector2D(1920, 1080),
 		TEXT("PlateSupply_UIValidation_Empty.png"), 24));
 
-	FString Footer;
-	FString Count;
-	FString Total;
-	int32 PlateRows = 0;
-	Card->WidgetTree->ForEachWidget([&](UWidget* Widget)
+	auto HasVisibleText = [Card](const FString& Expected)
 	{
-		if (const UTextBlock* Text = Cast<UTextBlock>(Widget))
+		bool bFound = false;
+		Card->WidgetTree->ForEachWidget([&](UWidget* Widget)
 		{
-			const FString Value = Text->GetText().ToString();
-			if (Value == TEXT("请收取空盘，送去清洗")) Footer = Value;
-			if (Value == TEXT("共 5 只")) Total = Value;
-			if (Value == TEXT("0")) Count = Value;
-		}
-		if (const UHorizontalBox* Row = Cast<UHorizontalBox>(Widget))
-		{
-			if (Row->GetChildrenCount() == 5) ++PlateRows;
-		}
-	});
-	TestEqual(TEXT("Empty state prompts to wash the plates"), Footer, FString(TEXT("请收取空盘，送去清洗")));
-	TestEqual(TEXT("Card shows the configured total"), Total, FString(TEXT("共 5 只")));
-	TestEqual(TEXT("Available count drops to zero"), Count, FString(TEXT("0")));
-	TestEqual(TEXT("One plate icon per plate in the stack"), PlateRows, 1);
+			const UTextBlock* Text = Cast<UTextBlock>(Widget);
+			if (Text && Text->IsVisible() && Text->GetText().ToString() == Expected) bFound = true;
+		});
+		return bFound;
+	};
+	TestTrue(TEXT("Empty counter includes the recovery action"), HasVisibleText(TEXT("0/5 · 去洗盘")));
+	Card->SetSupply(1, 5);
+	TestTrue(TEXT("Returning a plate clears the wash prompt"), HasVisibleText(TEXT("1/5")));
 	return true;
 }
 

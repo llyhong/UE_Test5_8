@@ -2,7 +2,6 @@
 
 #include "Game/TutorialTaskManager.h"
 #include "Game/ShopGrowth.h"
-#include "UI/DailyMenuWall.h"
 
 #include "Data/TutorialTaskData.h"
 #include "Data/ItemActorInfo.h"
@@ -11,6 +10,7 @@
 #include "Game/OrderSystem.h"
 #include "Game/BusinessSimulation.h"
 #include "Game/BusinessTime.h"
+#include "NPC/GuestManager.h"
 #include "Game/EconomySystem.h"
 #include "Dining/DiningHygieneManager.h"
 #include "Dining/DiningMessActor.h"
@@ -153,17 +153,13 @@ void ATutorialTaskManager::DebugStartFromDay3()
 		}
 	}
 
-	// 4) 赛季天数同步到第 3 天，避免日评级/检查点还停在第 1 天
+	// Match the tutorial starting day in the daily report.
 	if (GI && GI->seasonSystem)
 	{
 		GI->seasonSystem->SeasonDay = 3;
-		GI->seasonSystem->CheckpointDay = 3;
-		GI->seasonSystem->CheckpointDayOfMonth = 3;
 		if (Save)
 		{
 			Save->SeasonDay = 3;
-			Save->CheckpointDay = 3;
-			Save->CheckpointDayOfMonth = 3;
 		}
 	}
 
@@ -490,8 +486,8 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 		Row.TaskType = Type;
 		Row.Description = FText::FromString(Title);
 	};
-	if (Day == 1 && ShopGrowth::IsKitchen(this) && UGameplayStatics::GetActorOfClass(this, ADailyMenuWall::StaticClass()))
-		AddStep(-10, ETutorialTaskType::ViewDailyMenu, TEXT("去菜单墙看看今天卖什么"));
+	if (Day == 1 && ShopGrowth::IsKitchen(this) && UGameplayStatics::GetActorOfClass(this, AGateCounter::StaticClass()))
+		AddStep(-10, ETutorialTaskType::ViewDailyMenu, TEXT("查看今日菜单"));
 	if (Day == 2 && ShopGrowth::IsKitchen(this) && GI && GI->curSaveGameData)
 		GI->curSaveGameData->bDiscoveryLessonStarted = true;
 	if (UsesDiscoveryLesson())
@@ -1180,8 +1176,45 @@ AActor* ATutorialTaskManager::FindTargetActor(const FActiveTask& Task) const
 	return Best;
 }
 
+FName ATutorialTaskManager::GetConversationCue() const
+{
+	if (!bEnable || GuideName.IsEmpty() || AppliedDay != GetCurrentDay()) return NAME_None;
+	const auto* Task = ActiveTasks.FindByPredicate([](const FActiveTask& T) { return !T.bDone; });
+	if (!Task) return NAME_None;
+	switch (Task->Row.TaskType)
+	{
+	case ETutorialTaskType::ViewDailyMenu: return TEXT("MenuSign");
+	case ETutorialTaskType::AcceptOrder:
+		if (AppliedDay == 1 && GuideName == TEXT("小杨") && bHasFocusTarget) return TEXT("Welcome");
+		break;
+	case ETutorialTaskType::PickupItem:
+		if (AppliedDay == 1) return TEXT("EggBox");
+		break;
+	case ETutorialTaskType::DiscoverDish: return TEXT("Discover");
+	case ETutorialTaskType::ListDiscoveredDish: return TEXT("ListDish");
+	case ETutorialTaskType::EarnMoney:
+		if (AppliedDay == 3) return TEXT("Inn");
+		break;
+	default: break;
+	}
+	return NAME_None;
+}
+
+void ATutorialTaskManager::Say(const TCHAR* Name, const TCHAR* Line)
+{
+	if (!ShopGrowth::IsKitchen(this)) return;
+	// PlayGuide pauses the world, including the timer that removes the business sign.
+	// Leave the speaker empty until the sign clears; the next poll uses the current task.
+	for (TActorIterator<AGuestManager> It(GetWorld()); It; ++It)
+		if (It->IsShowingBusinessSign()) return;
+	GuideName = Name;
+	GuideLine = Line;
+}
+
 void ATutorialTaskManager::UpdateFocusTarget()
 {
+	GuideName.Reset();
+	GuideLine.Reset();
 	bHasFocusTarget = false;
 	FocusHint = FText::GetEmpty();
 	const auto* Current = ActiveTasks.FindByPredicate([](const FActiveTask& T){ return !T.bDone; });
@@ -1192,6 +1225,7 @@ void ATutorialTaskManager::UpdateFocusTarget()
 	}
 	if (NeedsOpeningGuidance())
 	{
+		if (AppliedDay == 1) Say(TEXT("小青"), TEXT("小杨巡山快回来了，门牌翻过来他就知道啦。"));
 		FText Reason;
 		if (!CanOpenForTutorial(Reason))
 		{
@@ -1201,8 +1235,8 @@ void ATutorialTaskManager::UpdateFocusTarget()
 			return;
 		}
 		FocusHint = AppliedDay == 1
-			? NSLOCTEXT("Tutorial", "FirstDayTimedOpeningHint", "到入口大门按 E 开始营业。先练习接待 3 位客人，之后继续营业到打烊。")
-			: NSLOCTEXT("Tutorial", "SecondDayOpeningHint", "备料完成！跟随箭头走到入口大门，靠近后按 E 开始营业，再接待今天的客人。");
+			? NSLOCTEXT("Tutorial", "FirstDayTimedOpeningHint", "门口按 E，再点击「营业」")
+			: NSLOCTEXT("Tutorial", "SecondDayOpeningHint", "门口按 E，再点击「营业」");
 		const FVector Ref = GetLocalPlayerReferenceLocation(GetWorld());
 		AGateCounter* Gate = nullptr;
 		for (TActorIterator<AGateCounter> It(GetWorld()); It; ++It)
@@ -1224,6 +1258,22 @@ void ATutorialTaskManager::UpdateFocusTarget()
 		}
 
 		FocusHint = Task.Row.HintText.IsEmpty() ? Task.Row.Description : Task.Row.HintText;
+		if (AppliedDay == 1)
+		{
+			switch (Task.Row.TaskType)
+			{
+			case ETutorialTaskType::AcceptOrder: Say(TEXT("小青"), TEXT("听见门铃，就去门口接一下他。")); break;
+			case ETutorialTaskType::PickupItem: Say(TEXT("小杨"), TEXT("老样子，一份煎鸡蛋。蛋就在食材箱里。")); break;
+			case ETutorialTaskType::AddToCooker: Say(TEXT("小杨"), TEXT("用那口浅浅的煎锅，边儿才脆。")); break;
+			case ETutorialTaskType::CookDish: Say(TEXT("小杨"), TEXT("闻见香味了。等它煎好，别急。")); break;
+			case ETutorialTaskType::CollectDish: Say(TEXT("小杨"), TEXT("锅边那盘是我的吧？")); break;
+			case ETutorialTaskType::ServeGuests: Say(TEXT("小杨"), IsFirstServiceTutorialActive()
+				? TEXT("我在这儿，趁热端过来吧。") : TEXT("又来客人了。你忙，我带它去外面等。")); break;
+			default: break;
+			}
+		}
+		else if (AppliedDay == 3 && Task.Row.TaskType == ETutorialTaskType::EarnMoney)
+			Say(TEXT("小白"), TEXT("我帮你叫民宿的客人来尝尝。今天卖了多少啦？"));
 		if (Task.Row.TaskType == ETutorialTaskType::AcceptOrder)
 		{
 			const auto* Player = Cast<AShootCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));
@@ -1233,7 +1283,8 @@ void ATutorialTaskManager::UpdateFocusTarget()
 			{
 				if (It->Follows(Player))
 				{
-					FocusHint = FText::FromString(TEXT("带客人到你选的干净空椅旁，按 E 请客人入座。"));
+					if (AppliedDay == 1) Say(TEXT("小杨"), TEXT("我叫小杨。能看见门口就好，它在外面等我。"));
+					FocusHint = FText::FromString(TEXT("带客人到空椅旁，按 E 入座"));
 					return;
 				}
 				if (It->GuestState == EGuestState::AwaitingHost) AtDoor = *It;
@@ -1242,11 +1293,20 @@ void ATutorialTaskManager::UpdateFocusTarget()
 			}
 			if (AActor* ReadySeat = FindTargetActor(Task))
 			{
+				if (AppliedDay == 1) Say(TEXT("小杨"), TEXT("这边！我想好吃什么了。"));
 				FocusHint = FText::FromString(TEXT("有客人举手了，走到那把椅子旁接单。"));
 				if (Task.Row.bShowNavigation) { FocusLocation = ReadySeat->GetActorLocation(); bHasFocusTarget = true; }
 			}
-			else if (bGoingToSeat) FocusHint = FText::FromString(TEXT("让客人先看菜单。看到客人合上菜单举手，就可以去接单了。"));
-			else if (AtDoor && Task.Row.bShowNavigation) { FocusLocation = AtDoor->GetActorLocation(); bHasFocusTarget = true; }
+			else if (bGoingToSeat)
+			{
+				if (AppliedDay == 1) Say(TEXT("小杨"), TEXT("我先看看菜单，挑好了就举手。"));
+				FocusHint = FText::FromString(TEXT("等客人举手后接单"));
+			}
+			else if (AtDoor)
+			{
+				if (AppliedDay == 1) Say(TEXT("小杨"), TEXT("真开门了？我带着狗，一个位子就行。"));
+				if (Task.Row.bShowNavigation) { FocusLocation = AtDoor->GetActorLocation(); bHasFocusTarget = true; }
+			}
 			return;
 		}
 		if (Task.Row.TaskType == ETutorialTaskType::EquipBasket || Task.Row.TaskType == ETutorialTaskType::StoreToWarehouse)
@@ -1265,11 +1325,14 @@ void ATutorialTaskManager::UpdateFocusTarget()
 		}
 		if (Task.Row.TaskType == ETutorialTaskType::ReturnPlate)
 		{
+			if (AppliedDay == 1) Say(TEXT("小杨"), TEXT("唔，就是这个味儿。还剩最后一口。"));
 			if (AActor* Target = FindTargetActor(Task))
 			{
+				if (AppliedDay == 1) Say(TEXT("小杨"), HasDirtyPlateInHand()
+					? TEXT("送回洗碗机，下一份就有盘子用了。") : TEXT("吃完啦，空碟给你搁桌上了。"));
 				FocusHint = HasDirtyPlateInHand()
-					? NSLOCTEXT("Tutorial", "ReturnFirstPlate", "拿着空碟走到洗碗机旁，按 E 放回。")
-					: NSLOCTEXT("Tutorial", "CollectFirstPlate", "空手走到餐桌旁，按 E 拿起空碟。");
+					? NSLOCTEXT("Tutorial", "ReturnFirstPlate", "到洗碗机按 E 放回空碟")
+					: NSLOCTEXT("Tutorial", "CollectFirstPlate", "在餐桌旁按 E 收碟");
 				FocusLocation = Target->GetActorLocation();
 				bHasFocusTarget = true;
 			}
@@ -1359,8 +1422,8 @@ TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetChecklistEntries() cons
 			}
 		FTutorialChecklistEntry& Entry = Entries.AddDefaulted_GetRef();
 		Entry.Text = AppliedDay == 1
-			? NSLOCTEXT("Tutorial", "OpeningObjective", "走到入口大门，按 E 开始试营业")
-			: NSLOCTEXT("Tutorial", "SecondDayOpeningObjective", "走到入口大门，按 E 开始营业");
+			? NSLOCTEXT("Tutorial", "OpeningObjective", "准备开门")
+			: NSLOCTEXT("Tutorial", "SecondDayOpeningObjective", "准备开门");
 		return Entries;
 	}
 	for (const FActiveTask& Task : ActiveTasks)

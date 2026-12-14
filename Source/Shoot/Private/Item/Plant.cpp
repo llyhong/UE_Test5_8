@@ -10,6 +10,8 @@
 #include "Components/SphereComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
+#include "LandscapeProxy.h"
+#include "CollisionShape.h"
 #include "HAL/PlatformTime.h"
 #include "Templates/UnrealTemplate.h"
 #include "Misc/ScopeExit.h"
@@ -94,6 +96,7 @@ void APlant::ApplyInteractionScale()
 
 void APlant::BeginPlay()
 {
+	ForestCapAnchor = GetActorLocation();
 	Super::BeginPlay();
 
 	AItemActor::SetActorsOutline(this, false);
@@ -273,6 +276,10 @@ void APlant::SaveWildHarvestState()
 	if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
 	{
 		GI->SetWildPlantRegrowRemaining(WildSaveKey, GetWildRegrowRemaining());
+		if (IsForestCap())
+		{
+			GI->ForestCapOffsets.Add(WildSaveKey, GetActorLocation() - ForestCapAnchor);
+		}
 	}
 }
 
@@ -300,6 +307,11 @@ void APlant::RestoreWildHarvestState()
 		WildSaveKey = BuildWildSaveKey();
 		const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
 		const float Remaining = GI ? GI->GetWildPlantRegrowRemaining(WildSaveKey) : 0.f;
+		if (IsForestCap())
+		{
+			const FVector Offset = GI ? GI->ForestCapOffsets.FindRef(WildSaveKey) : FVector::ZeroVector;
+			SetActorLocation(ForestCapAnchor + Offset);
+		}
 		WildRegrowDeadline = Remaining > 0.f ? FPlatformTime::Seconds() + Remaining : 0.0;
 		bWildStateInitialized = true;
 		bHarvested = Remaining > 0.f;
@@ -354,14 +366,117 @@ void APlant::ApplyWildHarvestVisualState()
 		}
 	}
 	ApplyStageMesh(CurrentStageIndex);
+	if (IsForestCap())
+	{
+		SetActorHiddenInGame(bHarvested);
+		SetActorEnableCollision(!bHarvested);
+	}
 	OnStageChanged(CurrentStageIndex, GetCurrentStageName());
 	OnPlantStageChanged.Broadcast(CurrentStageIndex, GetCurrentStageName());
+}
+
+bool APlant::IsForestCap() const
+{
+	return PlantInfoRow.RowName == TEXT("forest_caps") && UsesWildHarvest();
+}
+
+bool APlant::RelocateForestCap()
+{
+	constexpr double MinTreeDistance = 150.;
+	constexpr double Radius = 300.;
+	TArray<FVector> Trees;
+	TArray<FVector> WildAreas;
+	TArray<FVector> LiveCaps;
+	TArray<FVector> OtherPlants;
+	for (TActorIterator<APlant> It(GetWorld()); It; ++It)
+	{
+		if (It->IsForestCap())
+		{
+			// Original designer points define habitats even after their mushrooms move.
+			WildAreas.Add(It->ForestCapAnchor);
+			if (*It != this && !It->bHarvested)
+			{
+				LiveCaps.Add(It->GetActorLocation());
+			}
+		}
+		else if (It->PlantInfoRow.RowName == TEXT("apple_tree"))
+		{
+			Trees.Add(It->GetActorLocation());
+		}
+		else
+		{
+			OtherPlants.Add(It->GetActorLocation());
+		}
+	}
+	const auto Within = [](const TArray<FVector>& Points, const FVector& Location, double Distance)
+	{
+		return Points.ContainsByPredicate([&](const FVector& Point)
+		{
+			return FVector::DistSquared2D(Location, Point) <= FMath::Square(Distance);
+		});
+	};
+	WildAreas.RemoveAll([&](const FVector& Center) { return Within(Trees, Center, Radius); });
+	const bool bUnderTree = !Trees.IsEmpty() && (WildAreas.IsEmpty() || FMath::RandHelper(10) < 7);
+	const TArray<FVector>& Centers = bUnderTree ? Trees : WildAreas;
+	if (Centers.IsEmpty())
+	{
+		return false;
+	}
+
+	// Keep at least one tree clear, including when two canopy rings overlap.
+	TArray<FVector> EmptyTrees;
+	if (bUnderTree && Trees.Num() > 1)
+	{
+		EmptyTrees = Trees.FilterByPredicate([&](const FVector& Tree) { return !Within(LiveCaps, Tree, Radius); });
+	}
+	const FVector Previous = GetActorLocation();
+	FCollisionQueryParams Query(SCENE_QUERY_STAT(ForestCapRegrow), false, this);
+	for (int32 Attempt = 0; Attempt < 32; ++Attempt)
+	{
+		const FVector& Center = Centers[FMath::RandHelper(Centers.Num())];
+		const FVector Candidate = Center + FVector(FMath::RandPointInCircle(Radius), 0.);
+		if (FVector::DistSquared2D(Candidate, Previous) < FMath::Square(100.)
+			|| Within(Trees, Candidate, bUnderTree ? MinTreeDistance : Radius)
+			|| Within(LiveCaps, Candidate, 45.) || Within(OtherPlants, Candidate, 110.))
+		{
+			continue;
+		}
+		if (!EmptyTrees.IsEmpty() && !EmptyTrees.ContainsByPredicate([&](const FVector& Tree)
+			{ return FVector::DistSquared2D(Tree, Candidate) > FMath::Square(Radius); }))
+		{
+			continue;
+		}
+		FHitResult Ground;
+		const FVector Up(0, 0, 160);
+		if (!GetWorld()->LineTraceSingleByChannel(Ground, Candidate + Up, Candidate - Up, ECC_Visibility, Query)
+			|| !Cast<ALandscapeProxy>(Ground.GetActor()) || Ground.ImpactNormal.Z < 0.85
+			|| FMath::Abs(Ground.ImpactPoint.Z - Center.Z) > 65.)
+		{
+			continue;
+		}
+		if (GetWorld()->OverlapBlockingTestByChannel(Ground.ImpactPoint + FVector(0, 0, 32),
+			FQuat::Identity, ECC_Pawn, FCollisionShape::MakeSphere(24.f), Query))
+		{
+			continue;
+		}
+		if (SetActorLocation(Ground.ImpactPoint))
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 void APlant::CompleteWildRegrow()
 {
 	{
 		TGuardValue<bool> StateGuard(bWildHarvestInProgress, true);
+		if (IsForestCap() && !RelocateForestCap())
+		{
+			WildRegrowDeadline = FPlatformTime::Seconds() + 5.;
+			SaveWildHarvestState();
+			return;
+		}
 		WildRegrowDeadline = 0.0;
 		bHarvested = false;
 		StageTimer = 0.f;
@@ -417,7 +532,7 @@ bool APlant::HarvestForCharacter(AShootCharacter* Character)
 		return ShakeForCharacter(Character);
 	}
 
-	const int32 Quantity = FMath::Max(1, Info->FruitCount); // 野外产量只取数据表，无照料连击。
+	const int32 Quantity = IsForestCap() ? 1 : FMath::Max(1, Info->FruitCount);
 	const float RespawnSeconds = FMath::IsFinite(Info->WildRespawnSeconds)
 		? FMath::Max(1.f, Info->WildRespawnSeconds) : 1.f;
 	UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
@@ -1374,6 +1489,19 @@ bool APlant::Harvest()
 	return true;
 }
 
+bool APlant::IsShakeTree() const
+{
+	const FPlantInfo* Info = GetPlantInfo();
+	return Info && Info->bShakeToDropFruit;
+}
+
+const TCHAR* APlant::GetInteractionVerb() const
+{
+	if (IsShakeTree()) return TEXT("摇树");
+	if (HasPest()) return TEXT("驱虫");
+	return CanHarvest() ? TEXT("采摘") : TEXT("浇水");
+}
+
 bool APlant::ShakeForCharacter(AShootCharacter* Character)
 {
 	const FPlantInfo* Info = GetPlantInfo();
@@ -1473,6 +1601,10 @@ bool APlant::ShakeForCharacter(AShootCharacter* Character)
 
 void APlant::SpawnFruit()
 {
+	if (IsForestCap())
+	{
+		return;
+	}
 	const FPlantInfo* Info = GetPlantInfo();
 	if (!Info || !GetWorld())
 	{

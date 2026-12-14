@@ -105,7 +105,11 @@ private:
 	TArray<TObjectPtr<UPlayerMenuButton>> TabButtons;
 
 	UPROPERTY()
-	TArray<TObjectPtr<UTextBlock>> TabTexts;
+	TArray<TObjectPtr<class UImage>> TabIcons;
+	UPROPERTY()
+	TArray<TObjectPtr<class UCanvasPanel>> TabRules;
+	float TabPopTime = .16f;
+	virtual void NativeTick(const FGeometry& Geometry, float DeltaTime) override;
 
 	UPROPERTY()
 	TObjectPtr<UPlayerMenuButton> PrevButton = nullptr;

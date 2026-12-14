@@ -62,6 +62,7 @@ public:
 	/** 为指定本地玩家开关图鉴：已打开则关闭；未打开则创建并刷新 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|UI")
 	static void ToggleForPlayer(APlayerController* PC);
+	URecipeBookWidget(const FObjectInitializer& Initializer);
 	static void OpenAtStove(APlayerController* PC);
 
 	/** 按当前解锁状态重建卡片列表（打开时调用；研究解锁后再打开即可看到新增菜谱） */
@@ -98,6 +99,7 @@ private:
 	int32 ResultDish = INDEX_NONE;
 	UPROPERTY() TObjectPtr<class UResearchCartVisual> PreviewCart;
 	UPROPERTY(Transient) TObjectPtr<class UStaticMeshComponent> ResultModel;
+	UPROPERTY() TObjectPtr<UStaticMesh> CharredDishMesh;
 	void ShowResultModel();
 	void PositionResultModel(float DeltaTime);
 	void ClearResultModel();

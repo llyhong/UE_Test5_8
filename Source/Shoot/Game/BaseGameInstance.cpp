@@ -144,7 +144,7 @@ void UBaseGameInstance::Init()
 	businessSimulation = NewObject<UBusinessSimulation>(this, SimClass);
 	businessSimulation->Init(economySystem);
 
-	// 赛季：日评级 / 胜负 / 幕检查点，日结算由 BusinessSimulation 驱动
+	// The business simulation drives the daily rating and history.
 	seasonSystem = NewObject<USeasonSystem>(this);
 	seasonSystem->ConfigTable = SeasonConfigTable;
 	seasonSystem->ConfigRowName = SeasonConfigRowName;
@@ -446,6 +446,7 @@ void UBaseGameInstance::NewGameData()
 	UnlockedRecipeIDs.Reset();
 	DiscoveredItemKeys.Reset();
 	WildPlantRegrowRemaining.Reset();
+	ForestCapOffsets.Reset();
 	WildPlantSnapshotTimes.Reset();
 	RestoreCurrentWorldWildPlants();
 	SaveGameData();
@@ -488,6 +489,7 @@ void UBaseGameInstance::SaveGameData()
 		}
 
 		curSaveGameData->WildPlantRegrowRemaining = WildPlantRegrowRemaining;
+		curSaveGameData->ForestCapOffsets = ForestCapOffsets;
 		if (UWorld* World = GetWorld())
 			for (TActorIterator<ATutorialTaskManager> It(World); It; ++It) It->CaptureTutorialState();
 
@@ -511,6 +513,7 @@ bool UBaseGameInstance::LoadGameData() {
 	if (!LoadedData) return false;
 	curSaveGameData = LoadedData;
 	WildPlantRegrowRemaining = LoadedData->WildPlantRegrowRemaining;
+	ForestCapOffsets = LoadedData->ForestCapOffsets;
 	WildPlantSnapshotTimes.Reset();
 	const double Now = FPlatformTime::Seconds();
 	for (TPair<FString, float>& Entry : WildPlantRegrowRemaining)

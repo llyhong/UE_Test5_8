@@ -10,8 +10,13 @@
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
-#include "Components/HorizontalBox.h"
-#include "Components/HorizontalBoxSlot.h"
+#include "Components/UniformGridPanel.h"
+#include "Components/UniformGridSlot.h"
+#include "Components/ScaleBox.h"
+#include "Components/ScaleBoxSlot.h"
+#include "Components/Spacer.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
 #include "Components/Image.h"
 #include "Components/Overlay.h"
 #include "Components/OverlaySlot.h"
@@ -28,22 +33,25 @@
 namespace OrderHUD
 {
 	// —— 卡片外观常量（1080p 设计尺寸，与概念图一致）——
-	constexpr float CardWidth = 358.f;
-	constexpr float CardHeight = 176.f;
-	constexpr float CardGap = 26.f;
-	constexpr float TopMargin = 25.f;
+	constexpr float CardWidth = 194.f;
+	constexpr float CardHeight = 252.f;
+	constexpr int32 CardsPerRow = 6;
+	constexpr float CardScale = 0.70f;
+	constexpr float CardGap = 12.f;
+	constexpr float TopMargin = 14.f;
 
-	constexpr float DishSize = 106.f;
+	constexpr float DishSize = 83.f;
 
 	// 食材格
-	constexpr float TileSize = 42.f;
-	constexpr float TileGap = 6.f;
+	constexpr int32 IngredientColumns = 3;
+	constexpr float IngredientMargin = 16.f;
+	constexpr float ColumnWidth = (CardWidth - 2.f * IngredientMargin) / IngredientColumns;
+	constexpr float TileSize = 38.f;
 
-	// 等待条
-	constexpr float BarX = 175.f;
-	constexpr float BarY = 118.f;
-	constexpr float BarWidth = 156.f;
-	constexpr float BarHeight = 13.f;
+	constexpr float BarX = 172.f;
+	constexpr float BarY = 57.f;
+	constexpr float BarWidth = 8.f;
+	constexpr float BarHeight = 109.f;
 
 	const FLinearColor ColorCardInner(249.f / 255.f, 228.f / 255.f, 201.f / 255.f, 1.f);
 	const FLinearColor ColorGold(224.f / 255.f, 170.f / 255.f, 64.f / 255.f, 1.f);
@@ -54,7 +62,7 @@ namespace OrderHUD
 	const FLinearColor ColorText(43.f / 255.f, 33.f / 255.f, 20.f / 255.f, 1.f);
 	const FLinearColor ColorBarTrack(244.f / 255.f, 214.f / 255.f, 178.f / 255.f, 1.f);
 	const FLinearColor ColorBarTrackLine(232.f / 255.f, 196.f / 255.f, 152.f / 255.f, 1.f);
-	const FLinearColor ColorBarFill(240.f / 255.f, 138.f / 255.f, 20.f / 255.f, 1.f);
+	const FLinearColor ColorBarFill(FColor(100,163,129));
 	const FLinearColor ColorBarLow(214.f / 255.f, 69.f / 255.f, 54.f / 255.f, 1.f);
 	const FLinearColor ColorTransparent(0.f, 0.f, 0.f, 0.f);
 
@@ -78,7 +86,8 @@ UOrderHUDWidget::UOrderHUDWidget(const FObjectInitializer& ObjectInitializer)
 	static ConstructorHelpers::FObjectFinder<USoundBase> ChimeFinder(
 		TEXT("/Game/StackOBot/Audio/SFX/Waves/SFX_Coin_Collect.SFX_Coin_Collect"));
 	StreakChime = ChimeFinder.Object;
-
+	static ConstructorHelpers::FObjectFinder<UTexture2D> Frame(TEXT("/Game/_Demo/UI/T_PinnedMenuFrame"));
+	PosterTexture = Frame.Object;
 	static ConstructorHelpers::FObjectFinder<UTexture2D> CoinFinder(TEXT("/Game/_Demo/Textures/ICON/T_UI_Coin.T_UI_Coin"));
 	if (CoinFinder.Succeeded())
 	{
@@ -107,13 +116,13 @@ TSharedRef<SWidget> UOrderHUDWidget::RebuildWidget()
 void UOrderHUDWidget::NativeDestruct()
 {
 	// 把卡片从订单行上摘掉，避免重复挂载时残留旧卡片；控件树本身归 WidgetTree 所有
-	if (OrderRow)
+	if (OrderGrid)
 	{
 		for (const FCardWidgets& Card : Cards)
 		{
 			if (Card.Root)
 			{
-				OrderRow->RemoveChild(Card.Root);
+				OrderGrid->RemoveChild(Card.Cell);
 				Card.SeatBadge->RemoveFromParent();
 			}
 		}
@@ -132,15 +141,23 @@ void UOrderHUDWidget::BuildLayout()
 	RootCanvas->SetVisibility(ESlateVisibility::HitTestInvisible);
 	WidgetTree->RootWidget = RootCanvas;
 
-	// 顶部居中：锚点固定在画布顶部中点，整行随内容自动定宽
-	OrderRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("OrderRow"));
-	OrderRow->SetVisibility(ESlateVisibility::HitTestInvisible);
+	// Reserve six columns even for a single order. Center the band within this HUD's viewport.
+	auto* Band = WidgetTree->ConstructWidget<UScaleBox>();
+	Band->SetStretch(EStretch::ScaleToFit);
+	Band->SetStretchDirection(EStretchDirection::DownOnly);
+	auto* BandSlot = RootCanvas->AddChildToCanvas(Band);
+	BandSlot->SetAnchors(FAnchors(.10f, 0.f, .90f, 1.f));
+	BandSlot->SetOffsets(FMargin(0.f, OrderHUD::TopMargin, 0.f, 0.f));
 
-	UCanvasPanelSlot* RowSlot = RootCanvas->AddChildToCanvas(OrderRow);
-	RowSlot->SetAnchors(FAnchors(0.5f, 0.f, 0.5f, 0.f));
-	RowSlot->SetAlignment(FVector2D(0.5f, 0.f));
-	RowSlot->SetAutoSize(true);
-	RowSlot->SetPosition(FVector2D(0.f, OrderHUD::TopMargin));
+	auto* Column = WidgetTree->ConstructWidget<UVerticalBox>();
+	auto* ContentSlot = CastChecked<UScaleBoxSlot>(Band->AddChild(Column));
+	ContentSlot->SetHorizontalAlignment(HAlign_Center);
+	ContentSlot->SetVerticalAlignment(VAlign_Top);
+
+	OrderGrid = WidgetTree->ConstructWidget<UUniformGridPanel>();
+	OrderGrid->SetSlotPadding(FMargin(OrderHUD::CardGap * .5f, 0.f, OrderHUD::CardGap * .5f, OrderHUD::CardGap));
+	Column->AddChildToVerticalBox(OrderGrid);
+	OrderGrid->AddChildToUniformGrid(WidgetTree->ConstructWidget<USpacer>(), 0, OrderHUD::CardsPerRow - 1);
 
 	StreakBadge = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("OnTimeStreakBadge"));
 	StreakBadge->SetBrush(OrderHUD::RoundedBrush(13.f, OrderHUD::ColorWell, 1.f, OrderHUD::ColorGold));
@@ -152,11 +169,7 @@ void UOrderHUDWidget::BuildLayout()
 	StreakText->SetColorAndOpacity(FSlateColor(OrderHUD::ColorText));
 	StreakBadge->SetContent(StreakText);
 
-	UCanvasPanelSlot* BadgeSlot = RootCanvas->AddChildToCanvas(StreakBadge);
-	BadgeSlot->SetAnchors(FAnchors(0.5f, 0.f));
-	BadgeSlot->SetAlignment(FVector2D(0.5f, 0.f));
-	BadgeSlot->SetAutoSize(true);
-	BadgeSlot->SetPosition(FVector2D(0.f, OrderHUD::TopMargin + OrderHUD::CardHeight + 9.f));
+	Column->AddChildToVerticalBox(StreakBadge)->SetHorizontalAlignment(HAlign_Center);
 
 	bLayoutBuilt = true;
 }
@@ -269,9 +282,15 @@ void UOrderHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		}
 
 		// 等待条：百分比每帧刷新，快超时时改红提示
-		const float Percent = FMath::Clamp(Card.Handle->GetPercent(), 0.f, 1.f);
+		const bool bTimed = Card.Handle->HasDepartureDeadline();
+		const float Remaining = Card.Handle->RemainingUntilDeparture();
+		const float Percent = bTimed ? FMath::Clamp(Remaining / Card.Handle->GetOrderTimeout(), 0.f, 1.f) : 1.f;
+		// Swing about the brass pin during the last eight seconds, ramping up towards departure.
+		const float Urgency = bTimed ? FMath::Clamp(1.f - Remaining / 8.f, 0.f, 1.f) : 0.f;
+		const float Phase = (Now - Card.SpawnTime) * 18.f;
+		Card.Root->SetRenderTransformAngle(3.2f * Urgency * FMath::Sin(Phase));
 		Card.WaitBar->SetPercent(Percent);
-		Card.WaitBar->SetFillColorAndOpacity(Percent < 0.28f ? OrderHUD::ColorBarLow : OrderHUD::ColorBarFill);
+		Card.WaitBar->SetFillColorAndOpacity((Urgency > 0.f || Percent < 0.28f) ? OrderHUD::ColorBarLow : OrderHUD::ColorBarFill);
 
 		// 新卡片 0.16s 轻微上浮淡入，老卡片不受影响
 		const float Age = Now - Card.SpawnTime;
@@ -330,8 +349,9 @@ void UOrderHUDWidget::UpdateServingGuidance(const FGeometry& Geometry, float Now
 		const FString Clock = bTimed ? FString::Printf(TEXT("%s%d 秒"), Card.Handle->IsLate() ? TEXT("即将离开 · ") : TEXT("剩 "), Seconds) : FString();
 		FString Status = Number;
 		if (bFirst) Status += TEXT(" · 优先");
-		if (bTimed) Status += TEXT(" · ") + Clock;
-		FString Label = bPrompt ? TEXT("E 上菜给 ") + Number : Number;
+		if (bTimed) Status += TEXT("\n") + Clock;
+		FString Label = Number;
+		if (!Card.Handle->TutorialGuestName.IsEmpty()) Label += TEXT(" · ") + Card.Handle->TutorialGuestName;
 		if (bFirst && !bPrompt) Label += TEXT(" · 优先");
 		if (bFirst && bTimed) Label += FString::Printf(TEXT(" · %d 秒"), Seconds);
 
@@ -365,7 +385,7 @@ void UOrderHUDWidget::UpdateServingGuidance(const FGeometry& Geometry, float Now
 
 void UOrderHUDWidget::SyncCards()
 {
-	if (!OrderRow)
+	if (!OrderGrid)
 	{
 		return;
 	}
@@ -409,6 +429,7 @@ void UOrderHUDWidget::SyncCards()
 		}
 		if (Card.Root)
 		{
+			Card.Root->SetRenderTransformAngle(0.f);
 			Card.Root->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
 		}
 	}
@@ -421,7 +442,7 @@ void UOrderHUDWidget::SyncCards()
 		{
 			if (Card.Root)
 			{
-				OrderRow->RemoveChild(Card.Root);
+				OrderGrid->RemoveChild(Card.Cell);
 			}
 			if (Card.SeatBadge)
 			{
@@ -434,9 +455,10 @@ void UOrderHUDWidget::SyncCards()
 	// 3. 新订单补卡
 	for (UOrderHandle* Handle : Current)
 	{
-		if (!Handle)
+		// Departing cards keep their slot until their exit animation finishes.
+		if (Cards.Num() >= OrderHUD::CardsPerRow)
 		{
-			continue;
+			break;
 		}
 		const bool bExists = Cards.ContainsByPredicate([Handle](const FCardWidgets& Card)
 		{
@@ -450,17 +472,10 @@ void UOrderHUDWidget::SyncCards()
 		}
 	}
 
-	// 4. 最后一张卡片去掉右侧间距，保证整行视觉居中
 	for (int32 Index = 0; Index < Cards.Num(); ++Index)
 	{
-		if (!Cards[Index].Root)
-		{
-			continue;
-		}
-		if (UHorizontalBoxSlot* RowSlot = Cast<UHorizontalBoxSlot>(Cards[Index].Root->Slot))
-		{
-			RowSlot->SetPadding(FMargin(0.f, 0.f, Index == Cards.Num() - 1 ? 0.f : OrderHUD::CardGap, 0.f));
-		}
+		auto* GridSlot = CastChecked<UUniformGridSlot>(Cards[Index].Cell->Slot);
+		if (GridSlot->GetColumn() != Index) GridSlot->SetColumn(Index);
 	}
 }
 
@@ -477,31 +492,29 @@ UOrderHUDWidget::FCardWidgets UOrderHUDWidget::CreateCard(UOrderHandle* Handle)
 	USizeBox* Root = Tree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), NAME_None);
 	Root->SetWidthOverride(CardWidth);
 	Root->SetHeightOverride(CardHeight);
+	Root->SetRenderTransformPivot(FVector2D(.5f,.05f));
 	Root->SetVisibility(ESlateVisibility::HitTestInvisible);
 	Card.Root = Root;
 
-	UHorizontalBoxSlot* RowSlot = OrderRow->AddChildToHorizontalBox(Root);
-	RowSlot->SetPadding(FMargin(0.f, 0.f, CardGap, 0.f));
-	RowSlot->SetVerticalAlignment(VAlign_Top);
+	Card.Cell = Tree->ConstructWidget<USizeBox>();
+	Card.Cell->SetWidthOverride(CardWidth * CardScale);
+	Card.Cell->SetHeightOverride(CardHeight * CardScale);
+	auto* Scale = Tree->ConstructWidget<UScaleBox>();
+	Scale->SetStretch(EStretch::ScaleToFit);
+	Scale->SetContent(Root);
+	Card.Cell->SetContent(Scale);
+	OrderGrid->AddChildToUniformGrid(Card.Cell, 0, Cards.Num());
 
 	UBorder* Outer = Tree->ConstructWidget<UBorder>(UBorder::StaticClass(), NAME_None);
 	Card.Frame = Outer;
-	Outer->SetBrush(RoundedBrush(18.f, ColorGold));
-	Outer->SetBrushColor(FLinearColor::White);
-	Outer->SetPadding(FMargin(3.f));
+	Outer->SetBrushFromTexture(PosterTexture);
+	Outer->SetPadding(FMargin(0));
 	Outer->SetVisibility(ESlateVisibility::HitTestInvisible);
 	Root->SetContent(Outer);
 
-	UBorder* Inner = Tree->ConstructWidget<UBorder>(UBorder::StaticClass(), NAME_None);
-	Inner->SetBrush(RoundedBrush(15.f, ColorCardInner, 1.f, ColorInnerLine));
-	Inner->SetBrushColor(FLinearColor::White);
-	Inner->SetPadding(FMargin(0.f));
-	Inner->SetVisibility(ESlateVisibility::HitTestInvisible);
-	Outer->SetContent(Inner);
-
 	UCanvasPanel* Canvas = Tree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), NAME_None);
 	Canvas->SetVisibility(ESlateVisibility::HitTestInvisible);
-	Inner->SetContent(Canvas);
+	Outer->SetContent(Canvas);
 
 	auto PlaceOnCanvas = [Canvas](UWidget* Widget, const FVector2D& Position, const FVector2D& Size)
 	{
@@ -513,24 +526,25 @@ UOrderHUDWidget::FCardWidgets UOrderHUDWidget::CreateCard(UOrderHandle* Handle)
 
 	// —— 成品图标：浅色底槽 + 菜品图 ——
 	UBorder* Well = Tree->ConstructWidget<UBorder>(UBorder::StaticClass(), NAME_None);
-	Well->SetBrush(RoundedBrush(16.f, ColorWell, 1.f, ColorTileLine));
+	Well->SetBrush(RoundedBrush(60.f, FLinearColor(FColor(255,245,219))));
 	Well->SetBrushColor(FLinearColor::White);
 	Well->SetPadding(FMargin(0.f));
 	Well->SetVisibility(ESlateVisibility::HitTestInvisible);
-	PlaceOnCanvas(Well, FVector2D(17.f, 17.f), FVector2D(118.f, 118.f));
+	PlaceOnCanvas(Well, FVector2D(48,50), FVector2D(98,116));
 
 	Card.DishIcon = Tree->ConstructWidget<UImage>(UImage::StaticClass(), NAME_None);
 	Card.DishIcon->SetVisibility(ESlateVisibility::HitTestInvisible);
-	PlaceOnCanvas(Card.DishIcon, FVector2D(23.f, 23.f), FVector2D(DishSize, DishSize));
+	PlaceOnCanvas(Card.DishIcon, FVector2D((CardWidth-DishSize)*.5f,65), FVector2D(DishSize));
 
 	// —— 名称 ——
 	Card.NameText = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), NAME_None);
-	Card.NameText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 21));
+	Card.NameText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 17));
 	Card.NameText->SetColorAndOpacity(FSlateColor(ColorText));
-	Card.NameText->SetJustification(ETextJustify::Left);
+	Card.NameText->SetJustification(ETextJustify::Center);
+	Card.NameText->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
 	Card.NameText->SetAutoWrapText(false);
 	Card.NameText->SetVisibility(ESlateVisibility::HitTestInvisible);
-	PlaceOnCanvas(Card.NameText, FVector2D(145.f, 24.f), FVector2D(132.f, 30.f));
+	PlaceOnCanvas(Card.NameText,FVector2D(13,160),FVector2D(154,32));
 
 	// —— 金币 + 价格 ——
 	UImage* Coin = Tree->ConstructWidget<UImage>(UImage::StaticClass(), NAME_None);
@@ -539,7 +553,7 @@ UOrderHUDWidget::FCardWidgets UOrderHUDWidget::CreateCard(UOrderHandle* Handle)
 	{
 		Coin->SetBrushFromTexture(CoinTexture, false);
 	}
-	PlaceOnCanvas(Coin, FVector2D(281.f, 22.f), FVector2D(24.f, 24.f));
+	PlaceOnCanvas(Coin,FVector2D(131,27),FVector2D(16));
 
 	Card.PriceText = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), NAME_None);
 	Card.PriceText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 23));
@@ -547,15 +561,14 @@ UOrderHUDWidget::FCardWidgets UOrderHUDWidget::CreateCard(UOrderHandle* Handle)
 	Card.PriceText->SetJustification(ETextJustify::Right);
 	Card.PriceText->SetAutoWrapText(false);
 	Card.PriceText->SetVisibility(ESlateVisibility::HitTestInvisible);
-	PlaceOnCanvas(Card.PriceText, FVector2D(307.f, 18.f), FVector2D(40.f, 34.f));
-
-	// —— 食材格 ×4（第 4 格在超过 4 种食材时显示 +N）——
-	for (int32 Index = 0; Index < 4; ++Index)
+	PlaceOnCanvas(Card.PriceText,FVector2D(145,21),FVector2D(38,23));
+	// Reserve three fixed columns so ingredient icons line up across orders.
+	for (int32 Index = 0; Index < IngredientColumns; ++Index)
 	{
 		UBorder* Tile = Tree->ConstructWidget<UBorder>(UBorder::StaticClass(), NAME_None);
 		Tile->SetBrush(RoundedBrush(9.f, ColorTileFill, 1.f, ColorTileLine));
 		Tile->SetBrushColor(FLinearColor::White);
-		Tile->SetPadding(FMargin(5.f));
+		Tile->SetPadding(FMargin(2.f));
 		Tile->SetVisibility(ESlateVisibility::HitTestInvisible);
 
 		UOverlay* Overlay = Tree->ConstructWidget<UOverlay>(UOverlay::StaticClass(), NAME_None);
@@ -570,19 +583,19 @@ UOrderHUDWidget::FCardWidgets UOrderHUDWidget::CreateCard(UOrderHandle* Handle)
 		Card.IngredientIcons.Add(Ingredient);
 		Card.IngredientTiles.Add(Tile);
 
-		if (Index == 3)
+		if (Index == IngredientColumns - 1)
 		{
 			Card.MoreText = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), NAME_None);
-			Card.MoreText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 17));
+			Card.MoreText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 10));
 			Card.MoreText->SetColorAndOpacity(FSlateColor(ColorText));
 			Card.MoreText->SetJustification(ETextJustify::Center);
 			Card.MoreText->SetVisibility(ESlateVisibility::Collapsed);
 			UOverlaySlot* TextSlot = Overlay->AddChildToOverlay(Card.MoreText);
-			TextSlot->SetHorizontalAlignment(HAlign_Center);
-			TextSlot->SetVerticalAlignment(VAlign_Center);
+			TextSlot->SetHorizontalAlignment(HAlign_Right);
+			TextSlot->SetVerticalAlignment(VAlign_Bottom);
 		}
 
-		const FVector2D Position(145.f + Index * (TileSize + TileGap), 62.f);
+		const FVector2D Position(IngredientMargin + (Index + 0.5f) * ColumnWidth - TileSize * 0.5f, 195.f);
 		PlaceOnCanvas(Tile, Position, FVector2D(TileSize, TileSize));
 	}
 
@@ -593,24 +606,27 @@ UOrderHUDWidget::FCardWidgets UOrderHUDWidget::CreateCard(UOrderHandle* Handle)
 	{
 		Card.ClockIcon->SetBrushFromTexture(ClockTexture, false);
 	}
-	PlaceOnCanvas(Card.ClockIcon, FVector2D(147.f, 114.f), FVector2D(20.f, 20.f));
+	PlaceOnCanvas(Card.ClockIcon,FVector2D(BarX - 3.f, BarY + BarHeight + 3.f), FVector2D(14.f));
 
 	Card.WaitBar = Tree->ConstructWidget<UProgressBar>(UProgressBar::StaticClass(), NAME_None);
 	Card.WaitBar->SetVisibility(ESlateVisibility::HitTestInvisible);
+	Card.WaitBar->SetBarFillType(EProgressBarFillType::BottomToTop);
+	Card.WaitBar->SetBorderPadding(FVector2D(1.f));
 	Card.WaitBar->SetPercent(1.f);
 	Card.WaitBar->SetFillColorAndOpacity(ColorBarFill);
 	{
 		FProgressBarStyle Style;
-		Style.BackgroundImage = RoundedBrush(BarHeight * 0.5f, ColorBarTrack, 1.f, ColorBarTrackLine);
-		Style.FillImage = RoundedBrush(BarHeight * 0.5f, FLinearColor::White);
+		Style.BackgroundImage = RoundedBrush(BarWidth * 0.5f, ColorBarTrack, 1.f, ColorBarTrackLine);
+		Style.FillImage = RoundedBrush(BarWidth * 0.5f, FLinearColor::White);
 		Card.WaitBar->SetWidgetStyle(Style);
 	}
 	PlaceOnCanvas(Card.WaitBar, FVector2D(BarX, BarY), FVector2D(BarWidth, BarHeight));
 
 	Card.Status = Tree->ConstructWidget<UTextBlock>();
-	Card.Status->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 16));
+	Card.Status->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), 11));
+	Card.Status->SetAutoWrapText(true);
 	Card.Status->SetColorAndOpacity(FSlateColor(ColorText));
-	PlaceOnCanvas(Card.Status, FVector2D(17, 139), FVector2D(324, 27));
+	PlaceOnCanvas(Card.Status,FVector2D(14,25),FVector2D(80,47));
 
 	Card.SeatBadge = Tree->ConstructWidget<UBorder>();
 	Card.SeatBadge->SetBrush(RoundedBrush(9.f, FLinearColor::White));
@@ -658,58 +674,19 @@ void UOrderHUDWidget::FillCard(FCardWidgets& Card)
 
 	// 价格
 	const int32 Price = Card.Handle->GetOrderPrice();
-	Card.PriceText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), Price >= 100 ? 20 : 23));
+	Card.PriceText->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"), Price >= 100 ? 13 : 15));
 	Card.PriceText->SetText(FText::FromString(FString::FromInt(Price)));
 
-	// 食材图标：最多 3 个图标 + 第 4 格 +N
 	const TArray<UTexture2D*> FoodIcons = Card.Handle->GetOrderFoodIcons();
-	const int32 Total = FoodIcons.Num();
-	const bool bOverflow = Total > 4;
-	const int32 IconCount = bOverflow ? 3 : FMath::Min(Total, 4);
-
-	for (int32 Index = 0; Index < Card.IngredientTiles.Num(); ++Index)
+	for (int32 Index = 0; Index < IngredientColumns; ++Index)
 	{
-		const bool bShowTile = Index < IconCount || (bOverflow && Index == 3);
-		Card.IngredientTiles[Index]->SetVisibility(bShowTile ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
-
-		if (!bShowTile)
-		{
-			continue;
-		}
-
-		if (bOverflow && Index == 3)
-		{
-			Card.IngredientIcons[Index]->SetVisibility(ESlateVisibility::Collapsed);
-			if (Card.MoreText)
-			{
-				Card.MoreText->SetText(FText::FromString(FString::Printf(TEXT("+%d"), Total - 3)));
-				Card.MoreText->SetVisibility(ESlateVisibility::HitTestInvisible);
-			}
-			continue;
-		}
-
-		if (FoodIcons.IsValidIndex(Index) && FoodIcons[Index])
-		{
-			Card.IngredientIcons[Index]->SetBrushFromTexture(FoodIcons[Index], false);
-			Card.IngredientIcons[Index]->SetVisibility(ESlateVisibility::HitTestInvisible);
-		}
-		else
-		{
-			Card.IngredientIcons[Index]->SetVisibility(ESlateVisibility::Collapsed);
-		}
+		const bool bHasIcon = FoodIcons.IsValidIndex(Index) && FoodIcons[Index];
+		Card.IngredientTiles[Index]->SetVisibility(bHasIcon ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		if (bHasIcon) Card.IngredientIcons[Index]->SetBrushFromTexture(FoodIcons[Index], false);
 	}
-
-	// 没有食材图标时整排收掉，避免留空槽
-	if (Total == 0)
-	{
-		for (UBorder* Tile : Card.IngredientTiles)
-		{
-			if (Tile)
-			{
-				Tile->SetVisibility(ESlateVisibility::Collapsed);
-			}
-		}
-	}
+	const int32 Extra = FoodIcons.Num() - IngredientColumns;
+	Card.MoreText->SetVisibility(Extra > 0 ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+	if (Extra > 0) Card.MoreText->SetText(FText::FromString(FString::Printf(TEXT("+%d"), Extra)));
 }
 
 UTexture2D* UOrderHUDWidget::ResolveDishIcon(UOrderHandle* Handle) const

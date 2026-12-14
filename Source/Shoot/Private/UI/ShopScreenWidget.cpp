@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
-
 #include "UI/ShopScreenWidget.h"
+#include "UI/MenuNavigation.h"
+
 #include "UI/FieldCatalogWidget.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -352,26 +353,25 @@ TSharedRef<SWidget> UShopScreenWidget::RebuildWidget()
 
 	// 主面板
 	auto* InnerCanvas = WidgetTree->ConstructWidget<UCanvasPanel>();
-	ShopPlace(Design,InnerCanvas,FVector2D(100,162),FVector2D(1400,708));
+	ShopPlace(Design,InnerCanvas,FieldCatalog::ShopPanelOrigin,FVector2D(1400,708));
 
-	// 页签
+	auto* Categories = ShopPanel(WidgetTree, ShopColor(TEXT("493B30")), 36.f, FLinearColor::Transparent, 0.f);
+	Categories->SetVisibility(ESlateVisibility::HitTestInvisible);
+	ShopPlace(InnerCanvas, Categories, FVector2D(42,34), FVector2D(142,62));
 	TabEquipmentButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("TabEquipment"));
-	TabEquipmentText = ShopText(WidgetTree, TEXT("TabEquipmentText"), FText::FromString(TEXT("设备")), 24, ShopColor(TEXT("8D5817")), 1);
-	TabEquipmentText->SetJustification(ETextJustify::Center);
-	TabEquipmentButton->SetContent(TabEquipmentText);
+	MenuNavigation::IconButton(WidgetTree, TabEquipmentButton, TEXT("Equipment"), FText::FromString(TEXT("设备")));
 	TabEquipmentButton->OnClicked.AddDynamic(this, &UShopScreenWidget::OnEquipmentTabClicked);
-	ShopPlace(InnerCanvas, TabEquipmentButton, FVector2D(42.f, 34.f), FVector2D(198.f, 60.f));
+	ShopPlace(InnerCanvas, TabEquipmentButton, FVector2D(49,38), FVector2D(54,54));
 
 	TabIngredientButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("TabIngredient"));
-	TabIngredientText = ShopText(WidgetTree, TEXT("TabIngredientText"), FText::FromString(TEXT("食材")), 24, ShopColor(TEXT("A7814E")), 1);
-	TabIngredientText->SetJustification(ETextJustify::Center);
-	TabIngredientButton->SetContent(TabIngredientText);
+	MenuNavigation::IconButton(WidgetTree, TabIngredientButton, TEXT("Ingredients"), FText::FromString(TEXT("食材")));
 	TabIngredientButton->OnClicked.AddDynamic(this, &UShopScreenWidget::OnIngredientTabClicked);
-	ShopPlace(InnerCanvas, TabIngredientButton, FVector2D(252.f, 34.f), FVector2D(198.f, 60.f));
+	ShopPlace(InnerCanvas, TabIngredientButton, FVector2D(122,38), FVector2D(54,54));
 
 	// 内容区
 	Catalog = CreateWidget<UFieldCatalogWidget>(GetOwningPlayer());
-	ShopPlace(InnerCanvas,Catalog,FVector2D(42,119),FVector2D(1316,480));
+	Catalog->UseShopGrid();
+	ShopPlace(InnerCanvas,Catalog,FieldCatalog::ShopContentOrigin - FieldCatalog::ShopPanelOrigin,FieldCatalog::ShopContentSize);
 
 	// 提示与关闭
 	ToastPanel = ShopPanel(WidgetTree, ShopColor(TEXT("FFF7DF")), 22.f, ShopColor(TEXT("EDBD76")), 2.f);
@@ -386,12 +386,9 @@ TSharedRef<SWidget> UShopScreenWidget::RebuildWidget()
 	ShopPlace(InnerCanvas, InventoryHintText, FVector2D(44.f, 640.f), FVector2D(760.f, 30.f));
 
 	UButton* CloseButton = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), TEXT("CloseButton"));
-	CloseButton->SetStyle(ShopButtonStyle(ShopColor(TEXT("F6C74E")), ShopColor(TEXT("FFF0AC")), 26.f, true));
-	UTextBlock* CloseText = ShopText(WidgetTree, NAME_None, FText::FromString(TEXT("离开商店")), 26, ShopColor(TEXT("8D5817")), 1);
-	CloseText->SetJustification(ETextJustify::Center);
-	CloseButton->SetContent(CloseText);
+	MenuNavigation::Back(WidgetTree, CloseButton);
 	CloseButton->OnClicked.AddDynamic(this, &UShopScreenWidget::OnCloseClicked);
-	ShopPlace(InnerCanvas, CloseButton, FVector2D(1124.f, 621.f), FVector2D(196.f, 62.f));
+	ShopPlace(InnerCanvas, CloseButton, FVector2D(1264,621), FVector2D(56,56));
 	OwnCloseButton = CloseButton;
 
 	ShopLeaf(WidgetTree, Chrome, FVector2D(132.f, 766.f), 26.f, ShopColor(TEXT("A4BD49")));
@@ -493,22 +490,16 @@ void UShopScreenWidget::OnCloseClicked()
 
 void UShopScreenWidget::SelectTab(bool bNewEquipmentTab)
 {
-	if (Catalog && bEquipmentTab != bNewEquipmentTab) Catalog->Back();
+	const bool bChangedTab = bEquipmentTab != bNewEquipmentTab;
 	bEquipmentTab = bNewEquipmentTab;
-	if (TabEquipmentButton && TabIngredientButton && TabEquipmentText && TabIngredientText)
+	if (TabEquipmentButton && TabIngredientButton)
 	{
-		TabEquipmentButton->SetStyle(bEquipmentTab
-			? ShopButtonStyle(ShopColor(TEXT("F6C74E")), ShopColor(TEXT("FFF0AC")), 22.f, true)
-			: ShopButtonStyle(ShopColor(TEXT("F4E4C2")), ShopColor(TEXT("E3CFA5")), 22.f, true));
-		TabIngredientButton->SetStyle(!bEquipmentTab
-			? ShopButtonStyle(ShopColor(TEXT("F6C74E")), ShopColor(TEXT("FFF0AC")), 22.f, true)
-			: ShopButtonStyle(ShopColor(TEXT("F4E4C2")), ShopColor(TEXT("E3CFA5")), 22.f, true));
-		TabEquipmentText->SetColorAndOpacity(FSlateColor(bEquipmentTab ? ShopColor(TEXT("8D5817")) : ShopColor(TEXT("A7814E"))));
-		TabIngredientText->SetColorAndOpacity(FSlateColor(!bEquipmentTab ? ShopColor(TEXT("8D5817")) : ShopColor(TEXT("A7814E"))));
+		MenuNavigation::StyleIcon(TabEquipmentButton, bEquipmentTab);
+		MenuNavigation::StyleIcon(TabIngredientButton, !bEquipmentTab);
 	}
 	if (Catalog)
 	{
-		RebuildContent();
+		RebuildContent(!bChangedTab);
 	}
 }
 
@@ -542,7 +533,7 @@ void UShopScreenWidget::UpdateMoneyText()
 	}
 }
 
-void UShopScreenWidget::RebuildContent()
+void UShopScreenWidget::RebuildContent(bool bKeepSelection)
 {
 	if (!Catalog) return;
 	TArray<FFieldCatalogEntry> Rows;
@@ -605,7 +596,7 @@ void UShopScreenWidget::RebuildContent()
 		Catalog->OnPurchase.BindUObject(this,&UShopScreenWidget::BuyIngredient);
 	}
 	const FString Title = FString::Printf(TEXT("%s    %d"),bEquipmentTab ? TEXT("设备") : TEXT("食材"),Rows.Num());
-	Catalog->SetEntries(Title,MoveTemp(Rows),true);
+	Catalog->SetEntries(Title,MoveTemp(Rows),bKeepSelection);
 }
 
 void UShopScreenWidget::BuyEquipment(int32 ItemID)

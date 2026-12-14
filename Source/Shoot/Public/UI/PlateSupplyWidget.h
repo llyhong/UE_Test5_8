@@ -4,11 +4,9 @@
 #include "Blueprint/UserWidget.h"
 #include "PlateSupplyWidget.generated.h"
 
-class UBorder;
-class UHorizontalBox;
 class UTextBlock;
 
-/** 左下角餐盘余量卡片：显示可用数量、五个餐盘图标与一句状态提示。 */
+/** 左下角单行显示可用餐盘，耗尽时提示洗盘。 */
 UCLASS()
 class UPlateSupplyWidget : public UUserWidget
 {
@@ -22,20 +20,9 @@ protected:
 
 private:
 	void RefreshState();
-	void RebuildPlates();
 
 	UPROPERTY()
 	TObjectPtr<UTextBlock> CountText;
-	UPROPERTY()
-	TObjectPtr<UTextBlock> CountUnit;
-	UPROPERTY()
-	TObjectPtr<UTextBlock> TotalText;
-	UPROPERTY()
-	TObjectPtr<UTextBlock> FooterText;
-	UPROPERTY()
-	TObjectPtr<UHorizontalBox> PlateRow;
-	UPROPERTY()
-	TArray<TObjectPtr<UBorder>> Plates;
 
 	int32 Available = 0;
 	int32 Total = 0;

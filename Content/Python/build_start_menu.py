@@ -131,8 +131,9 @@ buttons={
     'QualityHigh':button('QualityHigh','精致',1075,452,170,65,parent=settings_layer),
     'WindowedButton':button('WindowedButton','窗口模式',685,568,267,65,parent=settings_layer),
     'FullscreenButton':button('FullscreenButton','无边框全屏',978,568,267,65,parent=settings_layer),
-    'BackButton':button('BackButton','返回',685,730,560,72,True,settings_layer),
+    'BackButton':button('BackButton','返回',936,730,58,58,True,settings_layer),
 }
+unreal.MenuNavigationLibrary.apply_back_icon(buttons['BackButton'], '返回')
 text('SettingsNote','画质与显示模式只影响画面表现。',685,666,570,35,18,MUTED,settings_layer)
 settings_layer.set_visibility(unreal.SlateVisibility.COLLAPSED)
 assert umg('CompileWidgetBlueprint',widgetBlueprint=ref(bp))

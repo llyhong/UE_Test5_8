@@ -1,4 +1,5 @@
 #include "UI/ShopGrowthWidget.h"
+#include "UI/MenuNavigation.h"
 #include "UI/FieldCatalogWidget.h"
 #include "Game/ShopGrowth.h"
 #include "Game/BaseGameInstance.h"
@@ -347,8 +348,7 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	Place(Header, CountBadge, FAnchors(1, 0.5f), FVector2D(-118, 0), FVector2D::ZeroVector, FVector2D(1, 0.5f))->SetAutoSize(true);
 
 	CloseButton = WidgetTree->ConstructWidget<UButton>();
-	StyleButton(CloseButton, CardPaper, FMargin(12, 5));
-	CloseButton->SetContent(Line(WidgetTree, TEXT("关闭  ×"), 16, Ink, true));
+	MenuNavigation::Back(WidgetTree, CloseButton);
 	CloseButton->OnClicked.AddDynamic(this, &UShopGrowthWidget::ToggleBook);
 	Place(Header, CloseButton, FAnchors(1, 0.5f), FVector2D::ZeroVector, FVector2D::ZeroVector, FVector2D(1, 0.5f))->SetAutoSize(true);
 

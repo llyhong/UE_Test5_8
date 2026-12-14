@@ -48,13 +48,6 @@ void USeasonSystem::ResetForNewGame()
 	SeasonMoneyEarned = 0;
 	LastGrade = ESeasonGrade::Poor;
 	LastGradeScore = 0;
-	ConsecutivePoorDays = 0;
-	ConsecutiveLowRepDays = 0;
-	ConsecutiveDebtDays = 0;
-	bSeasonFailed = false;
-	bSeasonWon = false;
-	bSeasonEnded = false;
-	Ending = ESeasonEnding::None;
 	LastServed = 0;
 	LastFailed = 0;
 	LastTimeouts = 0;
@@ -73,7 +66,6 @@ void USeasonSystem::ResetForNewGame()
 	bLastSnapshotValid = false;
 	DailyFinancialHistory.Reset();
 	ResetToday();
-	bCheckpointValid = false;
 
 	if (Economy)
 	{
@@ -85,7 +77,6 @@ void USeasonSystem::ResetForNewGame()
 		Economy->ClearUnpaidBills();
 	}
 
-	CaptureCheckpoint();
 	OnSeasonDayChanged.Broadcast(SeasonDay, Act);
 }
 
@@ -111,11 +102,6 @@ void USeasonSystem::NotifyGuestQueueTimeout()
 	++TodayFailed;
 }
 
-int32 USeasonSystem::TakeUnpaidBills()
-{
-	return Economy ? Economy->TakeUnpaidBills() : 0;
-}
-
 void USeasonSystem::ResetToday()
 {
 	TodayServed = 0;
@@ -125,50 +111,8 @@ void USeasonSystem::ResetToday()
 	TodayWaitSum = 0.f;
 }
 
-void USeasonSystem::CaptureCheckpoint()
-{
-	bCheckpointValid = true;
-	CheckpointDay = SeasonDay;
-	CheckpointMoney = Economy ? Economy->GetMoney() : 0;
-	CheckpointReputation = Economy ? Economy->GetReputation() : 0;
-	CheckpointSeasonMoneyEarned = SeasonMoneyEarned;
-
-	if (Business && Business->TimeSystem)
-	{
-		CheckpointYear = Business->TimeSystem->Year;
-		CheckpointMonth = Business->TimeSystem->Month;
-		CheckpointDayOfMonth = Business->TimeSystem->Day;
-	}
-}
-
-void USeasonSystem::WarnStreak(const FString& Reason, int32 StreakDays)
-{
-	const int32 DaysLeft = FMath::Max(0, Config.ConsecutiveDaysToFail - StreakDays);
-	OnSeasonWarning.Broadcast(Reason, StreakDays, DaysLeft);
-	UE_LOG(LogTemp, Warning, TEXT("[Season] 警告：%s（连续 %d 天，还剩 %d 天触发失败）"), *Reason, StreakDays, DaysLeft);
-}
-
-void USeasonSystem::FailSeason(const FString& Reason)
-{
-	if (bSeasonFailed)
-	{
-		return;
-	}
-	bSeasonFailed = true;
-	bSeasonWon = false;
-	bSeasonEnded = true;
-	Ending = ESeasonEnding::Failed;
-	UE_LOG(LogTemp, Error, TEXT("[Season] 赛季失败：%s（第 %d 天）"), *Reason, SeasonDay);
-	OnSeasonEnded.Broadcast(false, Ending);
-}
-
 void USeasonSystem::RecordDailyReport(const FBusinessReport& Report)
 {
-	if (bSeasonEnded)
-	{
-		return;
-	}
-
 	FDailyFinancialRecord Record;
 	Record.Day = SeasonDay;
 	Record.KitchenShift = Report.KitchenShift;
@@ -195,16 +139,6 @@ void USeasonSystem::RecordDailyReport(const FBusinessReport& Report)
 
 void USeasonSystem::EvaluateDay(int32 DailyNet, int32 Cash, int32 Reputation, int32 Stars, int32 Investment, bool bBusinessClosed)
 {
-	if (bSeasonEnded)
-	{
-		ResetToday();
-		return;
-	}
-	if (!bCheckpointValid)
-	{
-		CaptureCheckpoint();
-	}
-
 	// 先把上一份日结存进 Previous*，供日结卡做“比昨日”对比；再覆盖 Last*
 	bHasPreviousDay = bLastSnapshotValid;
 	PreviousGrade = LastGrade;
@@ -277,150 +211,13 @@ void USeasonSystem::EvaluateDay(int32 DailyNet, int32 Cash, int32 Reputation, in
 	UE_LOG(LogTemp, Log, TEXT("[Season] 第 %d 天结算：评级 %s（%d 分，完成 %d / 失败 %d，平均等待 %.1fs，净收入 %d）"),
 		SeasonDay, *GetGradeName(LastGrade), LastGradeScore, TodayServed, TodayFailed, AvgWait, DailyNet);
 
-	// ---- 连续计数（三条失败线） ----
-	const bool bLowRep = Reputation < Config.Star1Rep;
-	// 未付账单每天必须取走清零，不能放在短路表达式里，否则净收入为负时账单会滚到次日
-	const int32 UnpaidBills = TakeUnpaidBills();
-	const bool bDebt = DailyNet < 0 || UnpaidBills > 0;
-
-	ConsecutivePoorDays = (LastGrade == ESeasonGrade::Poor) ? ConsecutivePoorDays + 1 : 0;
-	ConsecutiveLowRepDays = bLowRep ? ConsecutiveLowRepDays + 1 : 0;
-	ConsecutiveDebtDays = bDebt ? ConsecutiveDebtDays + 1 : 0;
-
-	// ---- 失败判定（前 N 天为新手保护，只警告不判负） ----
-	if (SeasonDay >= Config.FailCheckStartDay)
-	{
-		if (ConsecutivePoorDays >= Config.ConsecutiveDaysToFail)
-		{
-			FailSeason(TEXT("连续低评级"));
-			ResetToday();
-			return;
-		}
-		if (ConsecutiveLowRepDays >= Config.ConsecutiveDaysToFail)
-		{
-			FailSeason(TEXT("口碑崩盘"));
-			ResetToday();
-			return;
-		}
-		if (ConsecutiveDebtDays >= Config.ConsecutiveDaysToFail)
-		{
-			FailSeason(TEXT("入不敷出"));
-			ResetToday();
-			return;
-		}
-	}
-
-	// 每条连续线只在第 1 天播一次警告，避免每天刷屏；新手保护期内也播，让玩家提前感知趋势
-	if (ConsecutivePoorDays == 1) WarnStreak(TEXT("今日评级为 D"), ConsecutivePoorDays);
-	if (ConsecutiveLowRepDays == 1) WarnStreak(TEXT("声誉跌破 1 星线"), ConsecutiveLowRepDays);
-	if (ConsecutiveDebtDays == 1) WarnStreak(UnpaidBills > 0 ? TEXT("必要账单尚未付清") : TEXT("今日营业亏损（不含设备投资）"), ConsecutiveDebtDays);
-
-	// ---- 季末丰收祭 ----
-	if (SeasonDay >= Config.SeasonDays)
-	{
-		const bool bQuota = TodayServed >= Config.FestivalGuests
-			&& TodayTimeouts <= Config.FestivalMaxTimeouts
-			&& TodayWildServed >= Config.FestivalWildRequired;
-		const bool bFiveStar = Stars >= 5;
-
-		if (bQuota && bFiveStar && SeasonMoneyEarned >= Config.SeasonMoneyTarget)
-		{
-			bSeasonWon = true;
-			Ending = (SeasonMoneyEarned >= Config.EndingS_MoneyTarget && TodayTimeouts == 0)
-				? ESeasonEnding::Famous
-				: ESeasonEnding::Established;
-		}
-		else if (bQuota && Stars >= 4)
-		{
-			Ending = ESeasonEnding::Reluctant;
-		}
-		else
-		{
-			bSeasonFailed = true;
-			Ending = ESeasonEnding::Failed;
-		}
-		bSeasonEnded = true;
-
-		UE_LOG(LogTemp, Warning, TEXT("[Season] 丰收祭结算：胜利=%d 结局=%d（达成 %d 单 / 超时 %d / 野味 %d / 5星=%d / 季收入 %d）"),
-			bSeasonWon ? 1 : 0, static_cast<int32>(Ending), TodayServed, TodayTimeouts, TodayWildServed, bFiveStar ? 1 : 0, SeasonMoneyEarned);
-		OnSeasonEnded.Broadcast(bSeasonWon, Ending);
-		ResetToday();
-		return;
-	}
-
-	// ---- 推进到次日 ----
-	ResetToday();
-	++SeasonDay;
-	const int32 NewAct = FMath::Clamp((SeasonDay - 1) / FMath::Max(1, Config.DaysPerAct) + 1, 1, 3);
-	if (NewAct != Act)
-	{
-		Act = NewAct;
-		CaptureCheckpoint();
-		UE_LOG(LogTemp, Log, TEXT("[Season] 进入第 %d 幕（第 %d 天），已记录检查点"), Act, SeasonDay);
-	}
-	OnSeasonDayChanged.Broadcast(SeasonDay, Act);
-}
-
-void USeasonSystem::RetryAct()
-{
-	if (!bSeasonFailed || !bCheckpointValid)
-	{
-		return;
-	}
-
 	if (Economy)
 	{
-		Economy->AddMoney(CheckpointMoney - Economy->GetMoney(), EMoneySource::SeasonReset);
-		Economy->AddReputation(CheckpointReputation - Economy->GetReputation());
 		Economy->ClearUnpaidBills();
 	}
-	if (Business && Business->TimeSystem)
-	{
-		Business->TimeSystem->Year = CheckpointYear;
-		Business->TimeSystem->Month = CheckpointMonth;
-		Business->TimeSystem->Day = CheckpointDayOfMonth;
-		Business->TimeSystem->DayProgress = 0.f;
-	}
-
-	DailyFinancialHistory.RemoveAll([this](const FDailyFinancialRecord& Record)
-	{
-		return Record.Day >= CheckpointDay;
-	});
-	SeasonDay = CheckpointDay;
-	Act = FMath::Clamp((SeasonDay - 1) / FMath::Max(1, Config.DaysPerAct) + 1, 1, 3);
-	SeasonMoneyEarned = CheckpointSeasonMoneyEarned;
-	ConsecutivePoorDays = 0;
-	ConsecutiveLowRepDays = 0;
-	ConsecutiveDebtDays = 0;
-	bSeasonFailed = false;
-	bSeasonWon = false;
-	bSeasonEnded = false;
-	Ending = ESeasonEnding::None;
-	LastGrade = ESeasonGrade::Poor;
-	LastGradeScore = 0;
-	LastHint.Reset();
-	bHasPreviousDay = false;
-	PreviousGrade = ESeasonGrade::Poor;
-	PreviousGradeScore = 0;
-	PreviousDailyNet = 0;
-	bLastSnapshotValid = false;
 	ResetToday();
-
-	// 回退后立即落盘：日结时刚保存过失败状态，不覆盖的话玩家回退后退出会读回失败档
-	if (Economy)
-	{
-		Economy->Save();
-	}
-	if (Business)
-	{
-		Business->Save();
-	}
-	else
-	{
-		Save();
-	}
-
-	UE_LOG(LogTemp, Warning, TEXT("[Season] 已回退到第 %d 幕第 1 天（第 %d 天）"), Act, SeasonDay);
+	++SeasonDay;
+	Act = FMath::Clamp((SeasonDay - 1) / FMath::Max(1, Config.DaysPerAct) + 1, 1, 3);
 	OnSeasonDayChanged.Broadcast(SeasonDay, Act);
 }
 
@@ -434,11 +231,6 @@ int32 USeasonSystem::GetStarsForReputation(int32 Reputation) const
 	return 0;
 }
 
-int32 USeasonSystem::GetDaysRemaining() const
-{
-	return FMath::Max(0, Config.SeasonDays - SeasonDay + 1);
-}
-
 FString USeasonSystem::GetGradeName(ESeasonGrade Grade) const
 {
 	switch (Grade)
@@ -448,18 +240,6 @@ FString USeasonSystem::GetGradeName(ESeasonGrade Grade) const
 	case ESeasonGrade::Good:      return TEXT("B");
 	case ESeasonGrade::Fair:      return TEXT("C");
 	default:                      return TEXT("D");
-	}
-}
-
-FString USeasonSystem::GetEndingName(ESeasonEnding InEnding) const
-{
-	switch (InEnding)
-	{
-	case ESeasonEnding::Failed:      return TEXT("经营失败");
-	case ESeasonEnding::Reluctant:   return TEXT("勉强维持 · B");
-	case ESeasonEnding::Established: return TEXT("站稳脚跟 · A");
-	case ESeasonEnding::Famous:      return TEXT("远近闻名 · S");
-	default:                         return TEXT("经营中");
 	}
 }
 
@@ -481,8 +261,7 @@ int32 USeasonSystem::GetReputation() const
 FString USeasonSystem::GetSeasonProgressText() const
 {
 	const int32 Rep = Economy ? Economy->GetReputation() : 0;
-	return FString::Printf(TEXT("第 %d/%d 天 · 第 %d 幕 · 声誉 %d · 昨日 %s"),
-		SeasonDay, Config.SeasonDays, Act, Rep, *GetGradeName(LastGrade));
+	return FString::Printf(TEXT("第 %d 天 · 声誉 %d · 昨日 %s"), SeasonDay, Rep, *GetGradeName(LastGrade));
 }
 
 void USeasonSystem::Save()
@@ -496,25 +275,9 @@ void USeasonSystem::Save()
 	UMySaveGame* Data = GI->curSaveGameData;
 	Data->SeasonConfigProfile = ConfigRowName;
 	Data->SeasonDay = SeasonDay;
-	Data->SeasonAct = Act;
 	Data->SeasonMoneyEarned = SeasonMoneyEarned;
 	Data->SeasonLastGrade = static_cast<int32>(LastGrade);
-	Data->SeasonPoorDays = ConsecutivePoorDays;
-	Data->SeasonLowRepDays = ConsecutiveLowRepDays;
-	Data->SeasonDebtDays = ConsecutiveDebtDays;
-	Data->bSeasonFailed = bSeasonFailed;
-	Data->bSeasonWon = bSeasonWon;
-	Data->bSeasonEnded = bSeasonEnded;
-	Data->SeasonEnding = static_cast<int32>(Ending);
 	Data->SeasonDailyFinancialHistory = DailyFinancialHistory;
-	Data->bSeasonCheckpointValid = bCheckpointValid;
-	Data->CheckpointDay = CheckpointDay;
-	Data->CheckpointMoney = CheckpointMoney;
-	Data->CheckpointReputation = CheckpointReputation;
-	Data->CheckpointSeasonMoneyEarned = CheckpointSeasonMoneyEarned;
-	Data->CheckpointYear = CheckpointYear;
-	Data->CheckpointMonth = CheckpointMonth;
-	Data->CheckpointDayOfMonth = CheckpointDayOfMonth;
 }
 
 void USeasonSystem::Load()
@@ -526,45 +289,35 @@ void USeasonSystem::Load()
 	}
 
 	const UMySaveGame* Data = GI->curSaveGameData;
-	// 旧存档继续 48 天，新存档按创建时选的配置读取，避免被新默认截断。
 	ConfigRowName = Data->SeasonConfigProfile.IsNone() ? FName(TEXT("Default")) : Data->SeasonConfigProfile;
 	Config = FSeasonConfigRow();
 	if (ConfigTable)
 		if (const FSeasonConfigRow* Row = ConfigTable->FindRow<FSeasonConfigRow>(ConfigRowName, TEXT("LoadSeason")))
 			Config = *Row;
-	SeasonDay = FMath::Clamp(Data->SeasonDay, 1, FMath::Max(1, Config.SeasonDays));
-	// An unfinished short-campaign save can still be on the former festival day.
-	// Keep the kitchen clock on the same festival as the season and its task card.
-	if (!Data->bSeasonEnded && ConfigRowName == TEXT("ShortCampaign") && Data->SeasonDay > SeasonDay
-		&& Business && Business->TimeSystem && Business->TimeSystem->GetBusinessDayNumber() == Data->SeasonDay
-		&& SeasonDay <= Business->TimeSystem->DaysPerMonth)
+	SeasonDay = FMath::Max(1, Data->SeasonDay);
+	// Older saves can leave the day counter on the day already recorded at closing.
+	if (!Data->SeasonDailyFinancialHistory.IsEmpty() && Data->SeasonDailyFinancialHistory.Last().Day == SeasonDay)
 	{
-		Business->TimeSystem->Year = Business->TimeSystem->Month = 1;
-		Business->TimeSystem->Day = SeasonDay;
+		++SeasonDay;
+		if (Business && Business->TimeSystem)
+		{
+			UTimeSystem* Clock = Business->TimeSystem;
+			SeasonDay = FMath::Max(SeasonDay, Clock->GetBusinessDayNumber());
+			const int32 DaysPerMonth = FMath::Max(1, Clock->DaysPerMonth);
+			const int32 MonthIndex = (SeasonDay - 1) / DaysPerMonth;
+			Clock->Year = MonthIndex / 12 + 1;
+			Clock->Month = MonthIndex % 12 + 1;
+			Clock->Day = (SeasonDay - 1) % DaysPerMonth + 1;
+		}
 	}
-	Act = FMath::Clamp(Data->SeasonAct, 1, 3);
+	Act = FMath::Clamp((SeasonDay - 1) / FMath::Max(1, Config.DaysPerAct) + 1, 1, 3);
 	SeasonMoneyEarned = Data->SeasonMoneyEarned;
 	LastGrade = static_cast<ESeasonGrade>(FMath::Clamp(Data->SeasonLastGrade, 0, 4));
-	ConsecutivePoorDays = Data->SeasonPoorDays;
-	ConsecutiveLowRepDays = Data->SeasonLowRepDays;
-	ConsecutiveDebtDays = Data->SeasonDebtDays;
-	bSeasonFailed = Data->bSeasonFailed;
-	bSeasonWon = Data->bSeasonWon;
-	bSeasonEnded = Data->bSeasonEnded;
-	Ending = static_cast<ESeasonEnding>(FMath::Clamp(Data->SeasonEnding, 0, 4));
 	DailyFinancialHistory = Data->SeasonDailyFinancialHistory;
 	if (DailyFinancialHistory.Num() > 7)
 	{
 		DailyFinancialHistory.RemoveAt(0, DailyFinancialHistory.Num() - 7);
 	}
-	bCheckpointValid = Data->bSeasonCheckpointValid;
-	CheckpointDay = Data->CheckpointDay;
-	CheckpointMoney = Data->CheckpointMoney;
-	CheckpointReputation = Data->CheckpointReputation;
-	CheckpointSeasonMoneyEarned = Data->CheckpointSeasonMoneyEarned;
-	CheckpointYear = Data->CheckpointYear;
-	CheckpointMonth = Data->CheckpointMonth;
-	CheckpointDayOfMonth = Data->CheckpointDayOfMonth;
 	bHasPreviousDay = false;
 	PreviousGrade = ESeasonGrade::Poor;
 	PreviousGradeScore = 0;

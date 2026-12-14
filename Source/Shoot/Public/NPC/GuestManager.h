@@ -35,6 +35,8 @@ class SHOOT_API AGuestManager : public AActor
 public:
 	AGuestManager();
 
+	bool IsShowingBusinessSign() const { return !BusinessSigns.IsEmpty(); }
+
 	/** 要生成的客人蓝图类（需继承自 AGuestCharacter） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager")
 	TSubclassOf<AGuestCharacter> GuestClass;

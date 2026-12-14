@@ -8,7 +8,6 @@
 #include "Game/ShopGrowth.h"
 #include "Machine/GateCounter.h"
 #include "Machine/ResearchStove.h"
-#include "UI/DailyMenuWall.h"
 #include "Item/ItemActor.h"
 #include "MySaveGame.h"
 #include "ShootCharacter.h"
@@ -30,13 +29,13 @@ void ATutorialTaskManager::UpdateDiscoveryGuidance()
 		if (!Actor) return;
 		bHasFocusTarget = true;
 		FocusLocation = Actor->GetActorLocation();
-		if (const auto* Wall = Cast<ADailyMenuWall>(Actor)) FocusLocation = Wall->GetInteractionLocation();
 	};
-	auto PointToWall = [&] { Point(UGameplayStatics::GetActorOfClass(this, ADailyMenuWall::StaticClass())); };
+	auto PointToGate = [&] { Point(UGameplayStatics::GetActorOfClass(this, AGateCounter::StaticClass())); };
 	if (AppliedDay == 1)
 	{
-		FocusHint = FText::FromString(TEXT("到「今日菜单」按 E，看看哪道菜标着“已上架”。"));
-		PointToWall();
+		Say(TEXT("小青"), TEXT("看，门口那块牌子，还是你外婆写的字。"));
+		FocusHint = FText::FromString(TEXT("门口按 E，查看上架菜品"));
+		PointToGate();
 		return;
 	}
 	const auto* GI = GetGameInstance<UBaseGameInstance>();
@@ -80,41 +79,52 @@ void ATutorialTaskManager::UpdateDiscoveryGuidance()
 		}
 		if (bCooking)
 		{
-			FocusHint = FText::FromString(TEXT("等这锅出炉，看看你发现了什么。"));
+			Say(TEXT("李爷爷"), TEXT("别急，听听炉子里的动静。等出锅再看。"));
+			FocusHint = FText::FromString(TEXT("等待出锅"));
 			return;
 		}
 		if (!GI->IsItemDiscovered(TEXT("10")) && MenuShopping::Stock(GetWorld(), 10) == 0)
 		{
-			FocusHint = FText::FromString(TEXT("从侧门去林边摇树，捡两颗苹果。一颗试菜，一颗留给客人。也可以先营业。"));
+			Say(TEXT("李爷爷"), TEXT("林边的苹果熟了。捡两颗回来，咱们试道新菜。"));
+			FocusHint = FText::FromString(TEXT("去林边摇树，捡两颗苹果"));
 			Point(FindIngredientSource(10, true));
 		}
 		else
 		{
-			FocusHint = FText::FromString(TEXT("在厨房研究炉旁翻开菜谱册，选「探索菜肴」，搭配食材和做法。缺料时可以先营业。"));
+			Say(TEXT("李爷爷"), TEXT("你外婆也爱试菜。挑手边有的食材，试试这台炉子。"));
+			FocusHint = FText::FromString(TEXT("到研究炉选择「探索菜肴」"));
 			Point(Journal);
 		}
 		return;
 	}
 	const FString Name = GI->foodSystem->GetMenuData(Known).FoodName;
 	const FString Issue = Orders->PreparationIssue(Known);
+	if (Orders->HasPendingDish(Known))
+		Say(TEXT("李爷爷"), TEXT("这份是我点的。端上来，我替你尝尝。"));
+	else if (!Issue.IsEmpty())
+		Say(TEXT("李爷爷"), TEXT("先看看还缺什么，备齐了我再来尝。"));
+	else if (Listed == INDEX_NONE)
+		Say(TEXT("李爷爷"), TEXT("这道新菜，记得挂到门口的菜单上。"));
+	else
+		Say(TEXT("李爷爷"), TEXT("瞧见菜单上的新菜了，给我留一份。"));
 	if (bOpen && Listed == INDEX_NONE)
-		FocusHint = FText::FromString(FString::Printf(TEXT("今天先照常营业。打烊后，到菜单墙上架%s。"), *Name));
+		FocusHint = FText::FromString(FString::Printf(TEXT("打烊后，到门口上架%s"), *Name));
 	else if ((!Orders->HasPendingDish(Known)) && !Issue.IsEmpty())
 		FocusHint = FText::FromString(FString::Printf(TEXT("%s：%s。可以先卖菜单上的其他菜，补好后再继续。"), *Name, *Issue));
 	else if (Listed == INDEX_NONE)
 	{
-		FocusHint = FText::FromString(FString::Printf(TEXT("想让客人尝尝%s？到「今日菜单」按 E，点开这道菜，选择「上架」。"), *Name));
-		PointToWall();
+		FocusHint = FText::FromString(FString::Printf(TEXT("门口按 E，上架%s"), *Name));
+		PointToGate();
 	}
 	else if (GetTimeSystem() && GetTimeSystem()->IsEndOfDayReached())
 		FocusHint = FText::FromString(FString::Printf(TEXT("%s已经上架。下次开门后，客人就能点这道菜。"), *Name));
 	else if (!bOpen)
 	{
-		FocusHint = FText::FromString(FString::Printf(TEXT("%s的海报挂好了。到大门按 E 营业，接待想尝新菜的客人。"), *Name));
+		FocusHint = FText::FromString(FString::Printf(TEXT("%s已上架，去门口营业"), *Name));
 		Point(UGameplayStatics::GetActorOfClass(this, AGateCounter::StaticClass()));
 	}
 	else
-		FocusHint = FText::FromString(FString::Printf(TEXT("接待客人，按订单做好%s，亲手端给客人。"), *Name));
+		FocusHint = FText::FromString(FString::Printf(TEXT("按订单做好%s并上菜"), *Name));
 }
 
 void ATutorialTaskManager::ShowContextualKitchenTips()

@@ -12,6 +12,7 @@
 #include "Components/Image.h"
 #include "Components/NativeWidgetHost.h"
 #include "Components/ScrollBox.h"
+#include "Components/ScrollBoxSlot.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
 #include "Components/UniformGridPanel.h"
@@ -92,8 +93,8 @@ void UFieldCatalogWidget::SetEntries(FString InTitle, TArray<FFieldCatalogEntry>
 	Title = MoveTemp(InTitle);
 	Entries = MoveTemp(InEntries);
 	Selected = Entries.IndexOfByPredicate([Previous](const auto& Entry){return Entry.ID == Previous;});
-	if (bSidePreview && !Entries.IsEmpty() && Selected == INDEX_NONE) Selected = 0;
-	if (bSidePreview && bKeepSelection && GridScroll) ListOffset = GridScroll->GetScrollOffset();
+	if (!Entries.IsEmpty() && Selected == INDEX_NONE) Selected = 0;
+	if (bKeepSelection && GridScroll) ListOffset = GridScroll->GetScrollOffset();
 	if (!bKeepSelection) ListOffset = 0;
 	Draw();
 }
@@ -167,15 +168,6 @@ void UFieldCatalogWidget::Select(int32 Index)
 	Selected = Index;
 	Draw();
 }
-void UFieldCatalogWidget::Back()
-{
-	Selected = INDEX_NONE;
-	Draw();
-}
-void UFieldCatalogWidget::Move(int32 Direction)
-{
-	if (!Entries.IsEmpty()) Select((Selected+Direction+Entries.Num())%Entries.Num());
-}
 void UFieldCatalogWidget::Purchase()
 {
 	if (Entries.IsValidIndex(Selected) && Entries[Selected].bCanBuy) OnPurchase.ExecuteIfBound(Entries[Selected].ID);
@@ -188,88 +180,77 @@ void UFieldCatalogWidget::Draw()
 	GridScroll = nullptr;
 	auto* Tree = WidgetTree.Get();
 	Place(Canvas,Label(Tree,Title,22,Sea),14,3,950,43);
-	if (bSidePreview || !Entries.IsValidIndex(Selected))
+	if (Entries.IsEmpty()) { Place(Canvas,Label(Tree,TEXT("暂无条目"),20,Muted),18,95,450,50); return; }
+	GridScroll = Tree->ConstructWidget<UScrollBox>();
+	const float TileWidth = Columns == 6 ? 122.f : 201.f;
+	Place(Canvas,GridScroll,0,52,884,422);
+	auto* Grid = Tree->ConstructWidget<UUniformGridPanel>();
+	auto* GridSlot = CastChecked<UScrollBoxSlot>(GridScroll->AddChild(Grid));
+	GridSlot->SetHorizontalAlignment(HAlign_Left);
+	Grid->SetSlotPadding(FMargin(5,4));
+	for (int32 Index=0; Index<Entries.Num(); ++Index)
 	{
-		if (Entries.IsEmpty()) { Place(Canvas,Label(Tree,TEXT("暂无条目"),20,Muted),18,95,450,50); return; }
-		GridScroll = Tree->ConstructWidget<UScrollBox>();
-		const int32 Columns = bSidePreview ? 4 : 6;
-		Place(Canvas,GridScroll,0,52,bSidePreview ? 884 : 1316,422);
-		auto* Grid = Tree->ConstructWidget<UUniformGridPanel>();
-		GridScroll->AddChild(Grid);
-		Grid->SetSlotPadding(FMargin(5,4));
-		for (int32 Index=0; Index<Entries.Num(); ++Index)
+		const auto& E = Entries[Index];
+		auto* Tile = Button(Tree,FSimpleDelegate::CreateUObject(this,&UFieldCatalogWidget::Select,Index),FLinearColor(1,1,.88f,.32f));
+		if (Index == Selected)
 		{
-			const auto& E = Entries[Index];
-			auto* Tile = Button(Tree,FSimpleDelegate::CreateUObject(this,&UFieldCatalogWidget::Select,Index),FLinearColor(1,1,.88f,.32f));
-			if (bSidePreview && Index == Selected)
-			{
-				auto SelectedStyle = Tile->GetStyle();
-				const auto Active = FSlateRoundedBoxBrush(Cream.CopyWithNewOpacity(.75f),28.f,Sea,3.f);
-				SelectedStyle.SetNormal(Active).SetHovered(Active);
-				Tile->SetStyle(SelectedStyle);
-			}
-			auto* Size = Tree->ConstructWidget<USizeBox>();
-			Size->SetWidthOverride(201); Size->SetHeightOverride(145);
-			auto* Face = Tree->ConstructWidget<UCanvasPanel>();
-			Size->SetContent(Face); Tile->SetContent(Size);
-			Place(Face,Art(Tree,E,90),56,6,90,90);
-			if (!E.TileBadge.IsEmpty())
-			{
-				auto* Badge = Tree->ConstructWidget<UBorder>();
-				Badge->SetBrush(FSlateRoundedBoxBrush(Sea,10.f));
-				Badge->SetPadding(FMargin(0));
-				Badge->SetHorizontalAlignment(HAlign_Center);
-				Badge->SetVerticalAlignment(VAlign_Center);
-				Badge->SetContent(Label(Tree,E.TileBadge,12,Cream));
-				Place(Face,Badge,146,4,55,24);
-			}
-			auto* Name = Label(Tree,E.bKnown ? E.Name : TEXT("???"),17,E.bKnown ? Ink : Muted);
-			Name->SetJustification(ETextJustify::Center);
-			Place(Face,Name,3,105,195,36);
-			Grid->AddChildToUniformGrid(Tile,Index/Columns,Index%Columns)->SetHorizontalAlignment(HAlign_Left);
+			auto SelectedStyle = Tile->GetStyle();
+			const auto Active = FSlateRoundedBoxBrush(Cream.CopyWithNewOpacity(.75f),28.f,Sea,3.f);
+			SelectedStyle.SetNormal(Active).SetHovered(Active);
+			Tile->SetStyle(SelectedStyle);
 		}
-		GridScroll->SetScrollOffset(ListOffset);
-		if (bSidePreview && Entries.IsValidIndex(Selected))
+		auto* Size = Tree->ConstructWidget<USizeBox>();
+		Size->SetWidthOverride(TileWidth); Size->SetHeightOverride(145);
+		auto* Face = Tree->ConstructWidget<UCanvasPanel>();
+		Size->SetContent(Face); Tile->SetContent(Size);
+		Place(Face,Art(Tree,E,90),(TileWidth-90)/2,6,90,90);
+		if (!E.TileBadge.IsEmpty())
 		{
-			const auto& Dish = Entries[Selected];
-			auto* Panel = Tree->ConstructWidget<UBorder>();
-			Panel->SetBrush(FSlateRoundedBoxBrush(Cream.CopyWithNewOpacity(.76f),28.f));
-			Place(Canvas,Panel,912,0,404,478);
-			Place(Canvas,Art(Tree,Dish,216),1006,24,216,216);
-			auto CenterLabel = [&](const FString& Value,int32 Size,FLinearColor Color,float Y,float Height)
-			{
-				auto* Text = Label(Tree,Value,Size,Color);
-				Text->SetJustification(ETextJustify::Center);
-				Text->SetAutoWrapText(true);
-				Place(Canvas,Text,928,Y,372,Height);
-			};
-			CenterLabel(Dish.Name,28,Ink,251,48);
-			CenterLabel(Dish.Section,18,Sea,305,34);
-			CenterLabel(Dish.Description,16,Muted,349,60);
-			auto* Action = Button(Tree,FSimpleDelegate::CreateUObject(this,&UFieldCatalogWidget::Purchase),Sea,Dish.Action);
-			Action->SetIsEnabled(Dish.bCanBuy);
+			auto* Badge = Tree->ConstructWidget<UBorder>();
+			Badge->SetBrush(FSlateRoundedBoxBrush(Sea,10.f));
+			Badge->SetPadding(FMargin(0));
+			Badge->SetHorizontalAlignment(HAlign_Center);
+			Badge->SetVerticalAlignment(VAlign_Center);
+			Badge->SetContent(Label(Tree,E.TileBadge,12,Cream));
+			const float BadgeWidth = FMath::Max(55.f, 12.f + 16.f * E.TileBadge.Len());
+			Place(Face,Badge,TileWidth-BadgeWidth,4,BadgeWidth,24);
+		}
+		auto* Name = Label(Tree,E.bKnown ? E.Name : TEXT("???"),17,E.bKnown ? Ink : Muted);
+		Name->SetJustification(ETextJustify::Center);
+		Place(Face,Name,3,105,TileWidth-6,36);
+		Grid->AddChildToUniformGrid(Tile,Index/Columns,Index%Columns)->SetHorizontalAlignment(HAlign_Left);
+	}
+	GridScroll->SetScrollOffset(ListOffset);
+	if (Entries.IsValidIndex(Selected))
+	{
+		const auto& Dish = Entries[Selected];
+		auto* Panel = Tree->ConstructWidget<UBorder>();
+		Panel->SetBrush(FSlateRoundedBoxBrush(Cream.CopyWithNewOpacity(.76f),28.f));
+		Place(Canvas,Panel,912,0,404,478);
+		Place(Canvas,Art(Tree,Dish,216),1006,24,216,216);
+		auto CenterLabel = [&](const FString& Value,int32 Size,FLinearColor Color,float Y,float Height)
+		{
+			auto* Text = Label(Tree,Value,Size,Color);
+			Text->SetJustification(ETextJustify::Center);
+			Text->SetAutoWrapText(true);
+			Place(Canvas,Text,928,Y,372,Height);
+		};
+		CenterLabel(Dish.bKnown ? Dish.Name : TEXT("???"),28,Ink,251,48);
+		CenterLabel(Dish.bKnown ? Dish.Section : TEXT("尚未发现"),18,Sea,305,34);
+		CenterLabel(Dish.bKnown ? Dish.Description : FString(),16,Muted,342,Dish.Action.IsEmpty() ? 126 : 68);
+		if (Dish.Action.IsEmpty()) return;
+		auto* Action = Button(Tree,FSimpleDelegate::CreateUObject(this,&UFieldCatalogWidget::Purchase),Sea,Dish.Action);
+		Action->SetIsEnabled(Dish.bCanBuy);
+		if (Dish.SecondaryAction.IsEmpty())
 			Place(Canvas,Action,976,412,276,50);
+		else
+		{
+			Place(Canvas,Action,933,412,115,50);
+			auto* Secondary = Button(Tree, FSimpleDelegate::CreateWeakLambda(this, [this, ID = Dish.ID]()
+			{
+				OnSecondaryAction.ExecuteIfBound(ID);
+			}), Sea, Dish.SecondaryAction);
+			Place(Canvas,Secondary,1060,412,234,50);
 		}
-		return;
 	}
-	const auto& E = Entries[Selected];
-	Place(Canvas,Art(Tree,E,290),161,85,290,290);
-	Place(Canvas,Label(Tree,FString::Printf(TEXT("%03d"),E.ID),16,Muted),653,66,190,31);
-	Place(Canvas,Label(Tree,E.bKnown ? E.Name : TEXT("???"),36),650,98,550,64);
-	auto* Rule = Tree->ConstructWidget<UBorder>();
-	Rule->SetBrush(FSlateRoundedBoxBrush(Sea.CopyWithNewOpacity(.45f),1.f));
-	Place(Canvas,Rule,653,175,535,2);
-	Place(Canvas,Label(Tree,E.bKnown ? E.Section : TEXT("尚未发现"),21),653,203,543,46);
-	auto* Text = Label(Tree,E.bKnown ? E.Description : FString(),19,Muted);
-	Text->SetAutoWrapText(true);
-	Place(Canvas,Text,653,261,532,135);
-	if (!E.Action.IsEmpty())
-	{
-		auto* Buy = Button(Tree,FSimpleDelegate::CreateUObject(this,&UFieldCatalogWidget::Purchase),Sea,E.Action);
-		Buy->SetIsEnabled(E.bCanBuy);
-		Place(Canvas,Buy,652,405,300,55);
-	}
-	Place(Canvas,Button(Tree,FSimpleDelegate::CreateUObject(this,&UFieldCatalogWidget::Back),Ink,TEXT("返回列表")),1150,0,154,46);
-	Place(Canvas,Button(Tree,FSimpleDelegate::CreateUObject(this,&UFieldCatalogWidget::Move,-1),Ink,TEXT("‹")),5,221,52,52);
-	Place(Canvas,Button(Tree,FSimpleDelegate::CreateUObject(this,&UFieldCatalogWidget::Move,1),Ink,TEXT("›")),1256,221,52,52);
 }

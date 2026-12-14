@@ -177,7 +177,7 @@ bool ATutorialTaskManager::CanOpenForTutorial(FText& OutReason)
 		for (const auto& Task : ActiveTasks)
 			if (Task.Row.TaskType == ETutorialTaskType::ViewDailyMenu && !Task.bDone)
 			{
-				OutReason = FText::FromString(TEXT("开门前，先到「今日菜单」按 E 看看今天卖什么。"));
+				OutReason = FText::FromString(TEXT("开门前，先到门口按 E 打开「今日菜单」 看看今天卖什么。"));
 				return false;
 			}
 	if (AppliedDay != 2 || UsesDiscoveryLesson() || ActiveTasks.IsEmpty()) return true;
@@ -190,7 +190,7 @@ bool ATutorialTaskManager::CanOpenForTutorial(FText& OutReason)
 			if (Task.Row.TaskType == ETutorialTaskType::OpenBusiness) break;
 			else if (!Task.bDone)
 			{
-				OutReason = FText::Format(NSLOCTEXT("Tutorial", "FinishPreparation", "先完成：{0}。准备完成后再到大门按 E 营业。"), Task.Row.Description);
+				OutReason = FText::Format(NSLOCTEXT("Tutorial", "FinishPreparation", "先完成：{0}。准备完成后再到大门打开菜单并点击「营业」。"), Task.Row.Description);
 				return false;
 			}
 	for (int32 ID : {0, 2})
@@ -264,7 +264,7 @@ bool ATutorialTaskManager::ResolveIngredientRoute(int32 ItemID, bool bMustStore,
 		}
 		if (!Equipped)
 			for (TActorIterator<AOutdoorBasket> It(GetWorld()); It; ++It)
-				if (CountItemInBaskets(ItemID, *It) > 0) { FocusHint = FText::FromString(TEXT("食材在篮子里，先拿起这个篮子，再到仓库/冰箱按 E 存入。")); return Point(*It); }
+				if (CountItemInBaskets(ItemID, *It) > 0) { FocusHint = FText::FromString(TEXT("提篮到冰箱，按 E 存入")); return Point(*It); }
 		FocusHint = RemainingToStore > 0 && InBaskets >= RemainingToStore
 			? NSLOCTEXT("Tutorial", "StoreCollectedSupplies", "食材已采够，到仓库/冰箱按 E 存入。")
 			: NSLOCTEXT("Tutorial", "EmptyBasketBeforeGathering", "先到仓库/冰箱按 E 存入篮里的食材，再继续采集。");
@@ -290,7 +290,7 @@ bool ATutorialTaskManager::ResolveIngredientRoute(int32 ItemID, bool bMustStore,
 	if (!Source) Source = FindIngredientSource(ItemID, bMustStore);
 	if (!bMustStore && Cast<AFoodSpawner>(Source))
 	{
-		FocusHint = FText::FromString(FString::Printf(TEXT("到食材箱按 E 取一个%s到手上，再按当前任务提示操作。"), Name));
+		FocusHint = FText::FromString(FString::Printf(TEXT("在食材箱按 E 取%s"), Name));
 		return Point(Source);
 	}
 	// Restocking requires a basket; never point at a depleted ingredient box.
@@ -306,7 +306,7 @@ bool ATutorialTaskManager::ResolveIngredientRoute(int32 ItemID, bool bMustStore,
 		for (TActorIterator<AOutdoorBasket> It(GetWorld()); It; ++It)
 			if (!It->GetAttachParentActor())
 			{
-				FocusHint = FText::FromString(FString::Printf(TEXT("%s库存不足。先拿篮子，再去%s采集，最后存入仓库/冰箱。"), Name, ItemID == 0 ? TEXT("厨房侧门外的向阳坡") : TEXT("鸡舍")));
+				FocusHint = FText::FromString(FString::Printf(TEXT("%s不足：提篮去%s采集"), Name, ItemID == 0 ? TEXT("厨房侧门外的向阳坡") : TEXT("鸡舍")));
 				return Point(*It);
 			}
 	}
@@ -315,7 +315,7 @@ bool ATutorialTaskManager::ResolveIngredientRoute(int32 ItemID, bool bMustStore,
 		FocusHint = FText::FromString(FString::Printf(TEXT("拿着篮子去%s按 E %s；采够后到仓库/冰箱存入，再返回完成任务。"), ItemID == 0 ? TEXT("厨房侧门外的向阳坡") : TEXT("鸡舍"), ItemID == 0 ? TEXT("摘番茄") : TEXT("捡鸡蛋")));
 		return Point(Source);
 	}
-	FocusHint = FText::FromString(FString::Printf(TEXT("暂时没有可采集的%s，等待%s恢复后再采集；篮子采集后可在营业中补入仓库。"), Name, ItemID == 0 ? TEXT("厨房侧门外的向阳坡") : TEXT("鸡舍")));
+	FocusHint = FText::FromString(FString::Printf(TEXT("%s已采完，等%s恢复"), Name, ItemID == 0 ? TEXT("厨房侧门外的向阳坡") : TEXT("鸡舍")));
 	return false;
 }
 
@@ -401,7 +401,7 @@ TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetVisibleChecklistEntries
 		FTutorialChecklistEntry& Current = Entries.AddDefaulted_GetRef();
 		if (NeedsOpeningGuidance())
 		{
-			Current.Text = NSLOCTEXT("Tutorial", "ReopenObjective", "走到入口大门，按 E 开始营业");
+			Current.Text = NSLOCTEXT("Tutorial", "ReopenObjective", "准备开门");
 			break;
 		}
 		Current.Text = FormatObjectiveProgress(Task);

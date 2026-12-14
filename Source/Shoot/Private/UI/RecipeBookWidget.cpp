@@ -1,12 +1,15 @@
 // Fill out your copyright notice in the Description page of Project Settings.
-
 #include "UI/RecipeBookWidget.h"
+#include "UI/RecipeCards.h"
+#include "UI/MenuNavigation.h"
+
 #include "SDishSparkles.h"
 #include "Components/NativeWidgetHost.h"
 #include "UI/TrialKitchenWidget.h"
 #include "UI/ModalHudMask.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
+#include "UObject/ConstructorHelpers.h"
 #include "Components/StaticMeshComponent.h"
 #include "Machine/ResearchStove.h"
 #include "Machine/ResearchCartVisual.h"
@@ -142,6 +145,41 @@ namespace
 	}
 }
 
+UCanvasPanel* RecipeCards::Build(UWidgetTree* WidgetTree, UButton* Tile, const FString& Name, UTexture2D* Icon, bool bKnown, bool bCurrent)
+{
+	Style(Tile,bKnown ? Aqua : FLinearColor(FColor(127,162,162)),15,bCurrent ? Honey : Cream,bCurrent ? 6 : 3);
+	auto* Size = WidgetTree->ConstructWidget<USizeBox>();
+	Size->SetWidthOverride(135);
+	Size->SetHeightOverride(156);
+	auto* Face = WidgetTree->ConstructWidget<UCanvasPanel>();
+	Size->SetContent(Face);
+	Tile->SetContent(Size);
+	auto* Stamp = Panel(WidgetTree,bKnown ? FLinearColor(FColor(193,221,211)) : FLinearColor(FColor(157,187,179)),45);
+	Place(Face,Stamp,23,10,90,90);
+	auto* Preview = Medallion(WidgetTree,Icon,74,bKnown ? Name.Left(1) : TEXT("?"));
+	Preview->SetRenderOpacity(bKnown ? 1.f : .55f);
+	Place(Face,Preview,31,18,74,74);
+	auto* Ribbon = Panel(WidgetTree,bKnown ? FLinearColor(FColor(221,238,224)) : Teal,9);
+	auto* Caption = Label(WidgetTree,Name,16,bKnown ? Ink : Cream);
+	Caption->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
+	Ribbon->SetHorizontalAlignment(HAlign_Fill);
+	Ribbon->SetClipping(EWidgetClipping::ClipToBounds);
+	Ribbon->SetContent(Caption);
+	Place(Face,Ribbon,7,111,121,34);
+	for (int32 Corner = 0; Corner < 2; ++Corner)
+	{
+		Place(Face,Panel(WidgetTree,FLinearColor(1,1,1,.15f),3),9+Corner*103,82,13,13);
+		Place(Face,Panel(WidgetTree,FLinearColor(1,1,1,.15f),3),20+Corner*81,94,10,10);
+	}
+	return Face;
+}
+
+URecipeBookWidget::URecipeBookWidget(const FObjectInitializer& Initializer) : Super(Initializer)
+{
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> CharredDish(TEXT("/Game/_Demo/ResearchCart/SM_CharredDish"));
+	CharredDishMesh = CharredDish.Object;
+}
+
 URecipeChoiceButton::URecipeChoiceButton()
 {
 	InitIsFocusable(false);
@@ -255,8 +293,8 @@ TSharedRef<SWidget> URecipeBookWidget::RebuildWidget()
 	MasteryBar = WidgetTree->ConstructWidget<UProgressBar>();
 	MasteryBar->SetFillColorAndOpacity(Honey);
 	Place(Canvas,MasteryBar,1165,58,128,8);
-	auto* Close = ButtonLabel(WidgetTree,TEXT("×"),Dark,Cream,30);
-	Close->SetToolTipText(FText::FromString(TEXT("关闭菜谱册（Esc）")));
+	auto* Close = WidgetTree->ConstructWidget<UButton>();
+	MenuNavigation::Back(WidgetTree, Close, FText::FromString(TEXT("关闭菜谱册（Esc）")));
 	Close->OnClicked.AddDynamic(this,&URecipeBookWidget::HandleCloseButtonClicked);
 	Place(Canvas,Close,1346,20,62,55);
 	return Super::RebuildWidget();
@@ -316,26 +354,7 @@ void URecipeBookWidget::Refresh()
 		const bool bCurrent = SelectedID == ID;
 		auto* Tile = WidgetTree->ConstructWidget<URecipeTileButton>();
 		Tile->Configure(this,ID);
-		Style(Tile,bKnown ? Aqua : FLinearColor(FColor(127,162,162)),15,bCurrent ? Honey : Cream,bCurrent ? 6 : 3);
-		auto* Size = WidgetTree->ConstructWidget<USizeBox>();
-		Size->SetWidthOverride(135);
-		Size->SetHeightOverride(156);
-		auto* Face = WidgetTree->ConstructWidget<UCanvasPanel>();
-		Size->SetContent(Face);
-		Tile->SetContent(Size);
-		auto* Stamp = Panel(WidgetTree,bKnown ? FLinearColor(FColor(193,221,211)) : FLinearColor(FColor(157,187,179)),45);
-		Place(Face,Stamp,23,10,90,90);
-		auto* Preview = Medallion(WidgetTree,FS->GetMenuData(ID).MenuIcon,74,TEXT("?"));
-		Preview->SetRenderOpacity(bKnown ? 1.f : .55f);
-		Place(Face,Preview,31,18,74,74);
-		auto* Ribbon = Panel(WidgetTree,bKnown ? FLinearColor(FColor(221,238,224)) : Teal,9);
-		Ribbon->SetContent(Label(WidgetTree,bKnown ? FS->GetMenuData(ID).FoodName : FString(TEXT("待探索")),16,bKnown ? Ink : Cream));
-		Place(Face,Ribbon,7,111,121,34);
-		for (int32 Corner = 0; Corner < 2; ++Corner)
-		{
-			Place(Face,Panel(WidgetTree,FLinearColor(1,1,1,.15f),3),9+Corner*103,82,13,13);
-			Place(Face,Panel(WidgetTree,FLinearColor(1,1,1,.15f),3),20+Corner*81,94,10,10);
-		}
+		RecipeCards::Build(WidgetTree, Tile, bKnown ? FS->GetMenuData(ID).FoodName : FString(TEXT("待探索")), FS->GetMenuData(ID).MenuIcon, bKnown, bCurrent);
 		Grid->AddChildToUniformGrid(Tile,Index/3,Index%3);
 	}
 	RefreshDetail();
@@ -610,66 +629,61 @@ void URecipeBookWidget::DrawPresentation()
 	auto* GI = GetGameInstance<UBaseGameInstance>();
 	auto* FS = GI ? GI->foodSystem.Get() : nullptr;
 	auto* Layer = Exploration.Get();
-	auto* Back = ButtonLabel(WidgetTree,TEXT("返回"),Honey,Ink,21);
+	auto* Back = WidgetTree->ConstructWidget<UButton>();
+	MenuNavigation::Back(WidgetTree, Back);
 	Back->OnClicked.AddDynamic(this,&URecipeBookWidget::DismissResult);
-	if (Success)
-	{
-		// The middle of the layout stays open for the dish on the camera's optical axis.
-		auto* Sparkles = WidgetTree->ConstructWidget<UNativeWidgetHost>();
-		Sparkles->SetContent(SNew(SDishSparkles));
-		Sparkles->SetVisibility(ESlateVisibility::HitTestInvisible);
-		Place(Layer,Sparkles,440,240,560,330);
-		auto* Heading = Panel(WidgetTree,Aqua,29);
-		Heading->SetContent(Label(WidgetTree,TEXT("研究成功"),30));
-		Place(Layer,Heading,572,174,296,58);
-		if (!ResultModel && FS)
-			Place(Layer,Medallion(WidgetTree,FS->GetFoodIcon(ResultDish),188,TEXT("✓")),626,311,188,188);
+	auto* Effects = WidgetTree->ConstructWidget<UNativeWidgetHost>();
+	Effects->SetContent(SNew(SDishSparkles).Burnt(!Success));
+	Effects->SetVisibility(ESlateVisibility::HitTestInvisible);
+	Place(Layer,Effects,440,240,560,330);
 
-		if (FS)
-		{
-			auto* DishName = Panel(WidgetTree,Paper,24);
-			DishName->SetContent(Label(WidgetTree,FS->GetMenuData(ResultDish).FoodName,26));
-			Place(Layer,DishName,568,670,304,50);
-		}
-		Place(Layer,Back,1224,728,176,50);
-		return;
-	}
+	auto* Heading = Panel(WidgetTree,Success ? Aqua : Honey,29);
+	Heading->SetContent(Label(WidgetTree,Success ? TEXT("研究成功") : TEXT("研究失败"),30));
+	Place(Layer,Heading,572,174,296,58);
+	if (Success && !ResultModel && FS)
+		Place(Layer,Medallion(WidgetTree,FS->GetFoodIcon(ResultDish),188,TEXT("?")),626,311,188,188);
 
-	Place(Layer,Panel(WidgetTree,Paper,28),64,212,382,354);
-	auto* Band = Panel(WidgetTree,Honey,15);
-	Band->SetContent(Label(WidgetTree,TEXT("研究失败"),25));
-	Place(Layer,Band,83,232,344,58);
-	Place(Layer,Label(WidgetTree,TEXT("食材不对哦"),25,Ink),90,336,330,70);
-	Place(Layer,Back,167,500,176,48);
+	auto* CaptionPanel = Panel(WidgetTree,Paper,24);
+	const FString Caption = Success && FS ? FS->GetMenuData(ResultDish).FoodName : Feedback;
+	const float Width = Success ? 304.f : FMath::Clamp(66.f + Caption.Len() * 28.f, 420.f, 800.f);
+	CaptionPanel->SetContent(Label(WidgetTree,Caption,Success ? 26 : 20));
+	Place(Layer,CaptionPanel,720.f - Width * .5f,670,Width,50);
+	Place(Layer,Back,1345,724,55,55);
 }
 void URecipeBookWidget::ShowResultModel()
 {
 	auto* Camera = ResearchCamera.Get();
 	auto* GI = GetGameInstance<UBaseGameInstance>();
-	if (!Camera || ResultDish == INDEX_NONE) return;
+	if (!Camera) return;
 	Camera->SetActorTransform(BrowseView);
 	SetResultFocus(*Camera,true);
-	if (!GI || !GI->foodSystem) return;
-
-	const auto DishClass = GI->foodSystem->GetMenuData(ResultDish).CookedActorClass;
-	const auto* Source = DishClass ? DishClass.GetDefaultObject()->FindComponentByClass<UStaticMeshComponent>() : nullptr;
-	if (!Source || !Source->GetStaticMesh()) return;
+	const UStaticMeshComponent* Source = nullptr;
+	UStaticMesh* Mesh = CharredDishMesh;
+	if (ResultDish != INDEX_NONE)
+	{
+		if (!GI || !GI->foodSystem) return;
+		const auto DishClass = GI->foodSystem->GetMenuData(ResultDish).CookedActorClass;
+		Source = DishClass ? DishClass.GetDefaultObject()->FindComponentByClass<UStaticMeshComponent>() : nullptr;
+		Mesh = Source ? Source->GetStaticMesh() : nullptr;
+	}
+	if (!Mesh) return;
 
 	ResultModel = NewObject<UStaticMeshComponent>(Camera, NAME_None, RF_Transient);
-	ResultModel->SetStaticMesh(Source->GetStaticMesh());
-	for (int32 MaterialIndex = 0; MaterialIndex < Source->GetNumMaterials(); ++MaterialIndex)
-		ResultModel->SetMaterial(MaterialIndex, Source->GetMaterial(MaterialIndex));
+	ResultModel->SetStaticMesh(Mesh);
+	if (Source)
+		for (int32 Index = 0; Index < Source->GetNumMaterials(); ++Index)
+			ResultModel->SetMaterial(Index, Source->GetMaterial(Index));
 	ResultModel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	ResultModel->SetCanEverAffectNavigation(false);
 	ResultModel->SetCastShadow(false);
 	ResultModel->SetOnlyOwnerSee(true);
 	Camera->AddInstanceComponent(ResultModel);
 
-	const FVector Extent = Source->GetStaticMesh()->GetBounds().BoxExtent;
-	const FVector AuthoredScale = Source->GetRelativeScale3D();
+	const FVector Extent = Mesh->GetBounds().BoxExtent;
+	const FVector AuthoredScale = Source ? Source->GetRelativeScale3D() : FVector::OneVector;
 	const double HalfWidth = (Extent * AuthoredScale).GetAbsMax();
 	ResultModel->SetWorldScale3D(AuthoredScale * (9.0 / FMath::Max(HalfWidth, 0.01)));
-	ResultModel->SetWorldRotation(FRotator(0.f, Camera->GetActorRotation().Yaw + 150.f, 0.f).Quaternion() * Source->GetRelativeRotation().Quaternion());
+	ResultModel->SetWorldRotation(FRotator(0.f, Camera->GetActorRotation().Yaw + 150.f, 0.f).Quaternion() * (Source ? Source->GetRelativeRotation().Quaternion() : FQuat::Identity));
 	PositionResultModel(0.f);
 	ResultModel->RegisterComponent();
 }
@@ -693,11 +707,12 @@ void URecipeBookWidget::ClearResultModel()
 	ResultModel = nullptr;
 }
 
-void URecipeBookWidget::OnTrialResult(int32 Dish,const FString&)
+void URecipeBookWidget::OnTrialResult(int32 Dish,const FString& Detail)
 {
 	if (Presentation != EPresentation::Cooking) return;
 	if (Station.IsValid()) Station->TrialResult.RemoveAll(this);
 	ResultDish=Dish;
+	Feedback = Dish == INDEX_NONE ? Detail : FString();
 	Presentation=EPresentation::Result;
 	if (PreviewCart) PreviewCart->Display(Method,{});
 	ShowResultModel();
@@ -826,8 +841,8 @@ void URecipeBookWidget::DrawExploration()
 		Minus->SetVisibility(ESlateVisibility::HitTestInvisible);
 		Place(Layer,Minus,1381,Y-2,23,23);
 	}
-	auto* Back = ButtonLabel(WidgetTree,TEXT("←"),Dark,Cream,26);
-	Back->SetToolTipText(FText::FromString(TEXT("返回菜谱册")));
+	auto* Back = WidgetTree->ConstructWidget<UButton>();
+	MenuNavigation::Back(WidgetTree, Back, FText::FromString(TEXT("返回菜谱册")));
 	Back->OnClicked.AddDynamic(this,&URecipeBookWidget::ShowRecipes);
 	Place(Layer,Back,1346,20,62,55);
 	auto* MethodButton = ButtonLabel(WidgetTree,Method == ETrialMethod::Boil ? TEXT("⇄   煮锅 · 煮") : Method == ETrialMethod::Fry ? TEXT("⇄   煎锅 · 煎") : TEXT("⇄   烧烤炉 · 烤"),Teal,Cream,18);

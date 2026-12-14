@@ -1,4 +1,6 @@
 #include "UI/KitchenFridgeWidget.h"
+#include "UI/RecipeCards.h"
+#include "UI/MenuNavigation.h"
 #include "ShootCharacter.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
@@ -57,12 +59,6 @@ namespace
 	}
 }
 
-UKitchenFridgeWidget::UKitchenFridgeWidget(const FObjectInitializer& Initializer) : Super(Initializer)
-{
-	static ConstructorHelpers::FObjectFinder<UTexture2D> Art(TEXT("/Game/_Demo/Textures/UI/T_FridgeShelf"));
-	ShelfLiner = Art.Object;
-}
-
 void UKitchenFridgeWidget::Open(AShootCharacter& Character)
 {
 	Player = &Character;
@@ -116,7 +112,7 @@ TSharedRef<SWidget> UKitchenFridgeWidget::RebuildWidget()
 	DepositButton->OnClicked.AddDynamic(this, &UKitchenFridgeWidget::Deposit);
 	Footer->AddChild(DepositButton);
 	auto* Done = WidgetTree->ConstructWidget<UButton>();
-	Done->SetContent(Label(*WidgetTree, TEXT("关闭   Esc"), 15));
+	MenuNavigation::Back(WidgetTree, Done);
 	Done->OnClicked.AddDynamic(this, &UKitchenFridgeWidget::Close);
 	Footer->AddChild(Done);
 	DoorCover = Surface(*WidgetTree, Enamel, 22, FMargin(0));
@@ -172,8 +168,7 @@ void UKitchenFridgeWidget::Refresh()
 	const int32 RowCount = FMath::Max(VisibleShelves, FMath::DivideAndRoundUp(Stock.Num(), ShelfColumns));
 	for (int32 RowIndex = 0; RowIndex < RowCount; ++RowIndex)
 	{
-		auto* Recess = Surface(*WidgetTree, Liner, 10, FMargin(7, 4, 7, 8));
-		if (ShelfLiner) Recess->SetBrushFromTexture(ShelfLiner);
+		auto* Recess = Surface(*WidgetTree, FLinearColor::Transparent, 0, FMargin(0));
 		auto* RecessSlot = Shelves->AddChildToVerticalBox(Recess);
 		RecessSlot->SetPadding(FMargin(0, 4, 0, 0));
 		RecessSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
@@ -182,24 +177,27 @@ void UKitchenFridgeWidget::Refresh()
 		for (int32 ColumnIndex = 0; ColumnIndex < ShelfColumns; ++ColumnIndex)
 		{
 			const int32 Index = RowIndex * ShelfColumns + ColumnIndex;
-			auto* Cell = Surface(*WidgetTree, FLinearColor(0.88f, 0.95f, 0.85f, .35f), 7, FMargin(1));
+			auto* Cell = Surface(*WidgetTree, FLinearColor::Transparent, 0, FMargin(0));
 			Cell->SetClipping(EWidgetClipping::ClipToBounds);
 			auto* CellSlot = Row->AddChildToHorizontalBox(Cell);
 			CellSlot->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
 			CellSlot->SetPadding(FMargin(2, 1));
 			if (!Stock.IsValidIndex(Index)) continue;
+			auto* CardFit = WidgetTree->ConstructWidget<UScaleBox>();
+			CardFit->SetStretch(EStretch::ScaleToFit);
+			Cell->SetContent(CardFit);
 			const auto& Entry = Stock[Index];
 			if (AItemActor* Meal = Entry.PreparedMeal.Get())
 			{
 				bool bOrdered = OrderedDishes.Contains(Entry.ItemID);
 				for (int32 ID : Meal->FoodIdArray) bOrdered |= OrderedDishes.Contains(ID);
-				Cell->SetContent(MakeIngredientCell(Entry, GI && GI->foodSystem ? GI->foodSystem->GetFoodIcon(Entry.ItemID) : nullptr, bOrdered));
+				CardFit->SetContent(MakeIngredientCell(Entry, GI && GI->foodSystem ? GI->foodSystem->GetFoodIcon(Entry.ItemID) : nullptr, bOrdered));
 				continue;
 			}
 			const auto* Info = Entry.Row.GetRow<FItemActorInfo>(TEXT("FridgeIcon"));
 			UTexture2D* Icon = Info ? Info->Icon.Get() : nullptr;
 			if (!Icon && GI && GI->foodSystem) Icon = GI->foodSystem->GetItemFoodIcon(Entry.ItemID);
-			Cell->SetContent(MakeIngredientCell(Entry, Icon, Needed.Contains(Entry.ItemID)));
+			CardFit->SetContent(MakeIngredientCell(Entry, Icon, Needed.Contains(Entry.ItemID)));
 		}
 	}
 	SizeShelfList();
@@ -235,73 +233,19 @@ UFridgeIngredientButton* UKitchenFridgeWidget::MakeIngredientCell(const FFridgeI
 	if (auto* Meal = Entry.PreparedMeal.Get())
 		Button->SetToolTipText(FText::FromString(FString::Printf(TEXT("%s · 占用一只碟子\n已复热 %d 次，口感 %.0f%% · %s"), *Entry.Name, Meal->ReheatCount, Meal->GetTastePercent(),
 			Meal->bNeedsReheating ? TEXT("取出后需复热") : TEXT("取出后可直接上桌"))));
-	auto Style = Button->GetStyle();
-	Style.Normal = FSlateRoundedBoxBrush(FLinearColor::Transparent, 7.f);
-	Style.Hovered = FSlateRoundedBoxBrush(FLinearColor(FColor::FromHex(TEXT("F9EBC3FF"))), 7.f);
-	Style.Pressed = FSlateRoundedBoxBrush(FLinearColor(FColor::FromHex(TEXT("E2D7AEFF"))), 7.f);
-	Style.NormalPadding = Style.PressedPadding = FMargin(0);
-	Button->SetStyle(Style);
-
-	auto* Tile = WidgetTree->ConstructWidget<UVerticalBox>();
-	auto* Content = CastChecked<UButtonSlot>(Button->AddChild(Tile));
-	Content->SetHorizontalAlignment(HAlign_Fill);
-	Content->SetVerticalAlignment(VAlign_Fill);
-	Content->SetPadding(FMargin(3, 1));
-	auto* Art = WidgetTree->ConstructWidget<UOverlay>();
-	Tile->AddChildToVerticalBox(Art)->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
-	if (Icon)
+	auto* Face = RecipeCards::Build(WidgetTree, Button, Entry.Name, Icon, true, false);
+	auto Tag = [&](FString Caption, float X, float Y, float Width)
 	{
-		auto* Fit = WidgetTree->ConstructWidget<UScaleBox>();
-		Fit->SetStretch(EStretch::ScaleToFit);
-		Art->AddChildToOverlay(Fit);
-		auto* Pic = WidgetTree->ConstructWidget<UImage>();
-		Pic->SetBrushFromTexture(Icon, true);
-		Fit->SetContent(Pic);
-	}
-	else
-	{
-		// Uncatalogued ingredients use a pantry jar until their item icon is assigned.
-		auto* Frame = WidgetTree->ConstructWidget<USizeBox>();
-		Frame->SetWidthOverride(32);
-		Frame->SetHeightOverride(36);
-		auto* Jar = WidgetTree->ConstructWidget<UCanvasPanel>();
-		Frame->SetContent(Jar);
-		Place(Jar, Surface(*WidgetTree, FridgeInk, 5, FMargin(0)), FAnchors(.12f,.18f,.88f,.98f));
-		Place(Jar, Surface(*WidgetTree, FColor::FromHex(TEXT("C5AA77FF")), 4, FMargin(0)), FAnchors(.17f,.23f,.83f,.92f));
-		Place(Jar, Surface(*WidgetTree, Liner, 2, FMargin(0)), FAnchors(.19f,.46f,.81f,.72f));
-		Place(Jar, Surface(*WidgetTree, Enamel, 3, FMargin(0)), FAnchors(.10f,.02f,.90f,.23f));
-		auto* Center = Art->AddChildToOverlay(Frame);
-		Center->SetHorizontalAlignment(HAlign_Center);
-		Center->SetVerticalAlignment(VAlign_Center);
-	}
-	if (bNeeded)
-	{
-		auto* OrderTag = Surface(*WidgetTree, FLinearColor(FColor::FromHex(TEXT("F6D798FF"))), 4, FMargin(3,0));
-		OrderTag->SetContent(Label(*WidgetTree, TEXT("订单"), 10));
-		auto* Corner = Art->AddChildToOverlay(OrderTag);
-		Corner->SetHorizontalAlignment(HAlign_Left);
-		Corner->SetVerticalAlignment(VAlign_Top);
-	}
-	if (Entry.PreparedMeal.IsValid())
-	{
-		auto* Tag = Surface(*WidgetTree, Liner, 4, FMargin(3,0));
-		Tag->SetContent(Label(*WidgetTree, Entry.PreparedMeal->bNeedsReheating ? TEXT("待加热") : TEXT("可直上"), 10));
-		auto* Corner = Art->AddChildToOverlay(Tag);
-		Corner->SetHorizontalAlignment(HAlign_Left);
-		Corner->SetVerticalAlignment(VAlign_Bottom);
-	}
-	auto* Badge = Surface(*WidgetTree, FridgeInk, 5, FMargin(4, 0));
-	const FString Quantity = Entry.Quantity < 0 ? TEXT("∞") : FString::FromInt(Entry.Quantity);
-	auto* Count = Label(*WidgetTree, Quantity, 12);
-	Count->SetColorAndOpacity(FLinearColor::White);
-	Badge->SetContent(Count);
-	auto* CountSlot = Art->AddChildToOverlay(Badge);
-	CountSlot->SetHorizontalAlignment(HAlign_Right);
-	CountSlot->SetVerticalAlignment(VAlign_Bottom);
-	auto* Name = Label(*WidgetTree, Entry.Name, 14);
-	Name->SetClipping(EWidgetClipping::ClipToBounds);
-	Name->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
-	Tile->AddChildToVerticalBox(Name);
+		auto* Badge = Surface(*WidgetTree, FridgeInk, 8, FMargin(2,0));
+		auto* Text = Label(*WidgetTree, Caption, 12);
+		Text->SetColorAndOpacity(FLinearColor::White);
+		Badge->SetContent(Text);
+		Place(Face,Badge,FAnchors(0,0),FMargin(X,Y,Width,20));
+	};
+	Tag(Entry.Quantity < 0 ? TEXT("∞") : FString::Printf(TEXT("×%d"),Entry.Quantity),80,6,48);
+	if (bNeeded) Tag(TEXT("订单"),5,6,40);
+	if (auto* Meal = Entry.PreparedMeal.Get())
+		Tag(Meal->bNeedsReheating ? TEXT("待加热") : TEXT("可直送"),7,85,56);
 	return Button;
 }
 

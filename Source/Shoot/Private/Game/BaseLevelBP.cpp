@@ -9,7 +9,6 @@
 #include "Machine/GateCounter.h"
 #include "Machine/ResearchStove.h"
 #include "UI/RecipeBookWidget.h"
-#include "UI/DailyMenuWall.h"
 #include "UI/FieldCatalogWidget.h"
 #include "Camera/CameraActor.h"
 #include "Components/TextBlock.h"
@@ -31,8 +30,8 @@
 #include "NPC/GuestCharacter.h"
 #include "UI/DiscoveryToastWidget.h"
 #include "UI/SeasonDailyCardWidget.h"
-#include "UI/SeasonWarningWidget.h"
-#include "UI/SeasonEndingWidget.h"
+#include "UI/PhotoStoryWidget.h"
+#include "Framework/Application/SlateApplication.h"
 #include "UI/PlayerMenuWidget.h"
 #include "ShootCharacter.h"
 #include "Misc/CommandLine.h"
@@ -89,7 +88,81 @@ void ABaseLevelBP::BeginPlay()
 		}
 	}
 	if (ShopGrowth::IsKitchen(this))
+	{
 		GetWorldTimerManager().SetTimer(GrowthRefreshTimer, this, &ABaseLevelBP::RefreshShopGrowth, 0.25f, true);
+		if (!FString(FCommandLine::Get()).Contains(TEXT("AutoUIShot")) && !IsRunningDedicatedServer())
+		{
+			GetWorldTimerManager().SetTimer(StoryTimer, this, &ABaseLevelBP::CheckPhotoStory, .2f, true, .5f);
+#if WITH_EDITOR
+			if (FParse::Param(FCommandLine::Get(), TEXT("PhotoStoryPreview")) && !GIsEditor)
+			{
+				FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this, Step = 0, GuideStep = 0, bCapture = true](float) mutable
+				{
+					auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
+					if (!GI || !GI->bUseTemporaryKitchenProgress || !GI->curSaveGameData) return false;
+					auto& Progress = GI->curSaveGameData->PhotoStory;
+					if (++Step > 110 || Progress.Next == EPhotoScene::Complete)
+					{
+						UE_LOG(LogTemp, Display, TEXT("[PhotoStoryPreview] Final scene %d, paused %d"), int32(Progress.Next), GetWorld()->IsPaused());
+						FPlatformMisc::RequestExit(false);
+						return false;
+					}
+					if (GI->CharacterSelectWidget)
+					{
+						const auto Roles = GI->GetSelectableRoleIDs();
+						if (Roles.Num()) GI->ConfirmRoleSelection(Roles[0]);
+					}
+					else if (StoryWidget && StoryWidget->IsInViewport())
+					{
+						if (bCapture)
+						{
+							FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots") /
+								FString::Printf(TEXT("Story_%02d_%03d.png"), int32(Progress.Next), Step), true, false);
+						}
+						else
+						{
+							auto Key = [](FKey K)
+							{
+								FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(K, FModifierKeysState(), 0, false, 0, 0));
+							};
+							if (Progress.Next == EPhotoScene::Meat || Progress.Next == EPhotoScene::Egg) Key(EKeys::Right);
+							Key(EKeys::Enter);
+						}
+						bCapture = !bCapture;
+					}
+					else if (Progress.Next == EPhotoScene::Yang && GuideStep < 16 && GI->businessSimulation
+						&& GI->businessSimulation->TimeSystem && FParse::Param(FCommandLine::Get(), TEXT("GuideShots")))
+					{
+						auto* Time = GI->businessSimulation->TimeSystem.Get();
+						if (GuideStep == 8)
+						{
+							for (TActorIterator<AGuestManager> It(GetWorld()); It; ++It)
+								if (It->IsShowingBusinessSign()) return true;
+						}
+						++GuideStep;
+						if (GuideStep == 4) ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::ViewDailyMenu, -1);
+						if (GuideStep == 7) Time->OpenBusiness();
+						if (GuideStep == 9) ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::AcceptOrder, -1);
+						if (GuideStep == 12) Time->Day = 2; // Preview only: no real checkout or settlement.
+						if (GuideStep == 3 || GuideStep == 6 || GuideStep == 8 || GuideStep == 11 || GuideStep == 16)
+							FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots") /
+								FString::Printf(TEXT("Guide_%02d.png"), GuideStep), true, false);
+					}
+					else if (!Progress.IsReady())
+					{
+						Progress.RecordClosing(Progress.LastStoryDay + 1, 3, true, true);
+					}
+					return true;
+				}), .35f);
+			}
+#endif
+			if (auto* PC = UGameplayStatics::GetPlayerController(this, 0))
+			{
+				EnableInput(PC);
+				InputComponent->BindKey(EKeys::K, IE_Pressed, this, &ABaseLevelBP::OpenPhotoAlbum);
+			}
+		}
+	}
 
 	// 自动创建订单系统：若关卡蓝图尚未调用 InitOrderSystem（orderSystem 仍为空），
 	// 则按本关卡的 LevelID 选择订单配置自动创建并启动，避免客人/上菜时因订单系统未就绪而失败。
@@ -251,17 +324,13 @@ else
 		}
 	}
 
-	// 赛季 UI：把日结 / 警告 / 结局事件转给各本地玩家，控件按本地玩家实例化
+	// Show daily settlement to local players.
 	if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
 	{
 		if (USeasonSystem* Season = GI->seasonSystem)
 		{
 			Season->OnDailyGrade.RemoveDynamic(this, &ABaseLevelBP::HandleSeasonDailyGrade);
 			Season->OnDailyGrade.AddDynamic(this, &ABaseLevelBP::HandleSeasonDailyGrade);
-			Season->OnSeasonWarning.RemoveDynamic(this, &ABaseLevelBP::HandleSeasonWarning);
-			Season->OnSeasonWarning.AddDynamic(this, &ABaseLevelBP::HandleSeasonWarning);
-			Season->OnSeasonEnded.RemoveDynamic(this, &ABaseLevelBP::HandleSeasonEnded);
-			Season->OnSeasonEnded.AddDynamic(this, &ABaseLevelBP::HandleSeasonEnded);
 		}
 	}
 
@@ -410,56 +479,44 @@ void ABaseLevelBP::ScheduleAutoUIShots()
 			}
 		}
 
-		if (FParse::Param(FCommandLine::Get(),TEXT("DailyMenuWallShot")))
+		if (FParse::Param(FCommandLine::Get(),TEXT("GateMenuShot")))
 		{
 			auto* PC = WeakThis->GetWorld()->GetFirstPlayerController();
 			auto* Cook = PC ? Cast<AShootCharacter>(PC->GetPawn()) : nullptr;
-			TActorIterator<ADailyMenuWall> Wall(WeakThis->GetWorld());
-			if (!Cook || !Wall || *Elapsed < 4.f + *Step) return *Elapsed < 30.f;
-			UDailyMenuWallEditor* Page = nullptr;
-			for (TObjectIterator<UDailyMenuWallEditor> It; It; ++It)
-				if (It->GetOwningPlayer() == PC && It->IsInViewport()) Page = *It;
-			UFieldCatalogWidget* Catalog = nullptr;
-			if (Page)
-				Page->WidgetTree->ForEachWidget([&](UWidget* W){ if (auto* C=Cast<UFieldCatalogWidget>(W)) Catalog=C; });
-			auto Click = [](UUserWidget* Host,const FString& Name)
+			TActorIterator<AGateCounter> Gate(WeakThis->GetWorld());
+			if (!Cook || !Gate || *Elapsed < 4.f + *Step) return *Elapsed < 30.f;
+			auto* Clock = WeakThis->GetGameInstance<UBaseGameInstance>()->businessSimulation->TimeSystem.Get();
+			auto Click = [PC](const TCHAR* Name)
 			{
-				if (!Host) return;
-				UButton* Match = nullptr;
-				Host->WidgetTree->ForEachWidget([&](UWidget* W) {
-					auto* B = Cast<UButton>(W);
-					const auto* T = B ? Cast<UTextBlock>(B->GetContent()) : nullptr;
-					if (T && T->GetText().ToString()==Name && B->GetIsEnabled()) Match=B;
-				});
-				if (Match) Match->OnClicked.Broadcast();
+				for (TObjectIterator<UGateMenuWidget> It; It; ++It)
+				{
+					if (It->GetOwningPlayer() != PC || !It->IsInViewport()) continue;
+					UButton* Match = nullptr;
+					auto Find = [&](UWidget* W) {
+						auto* B = Cast<UButton>(W);
+						const auto* T = B ? Cast<UTextBlock>(B->GetContent()) : nullptr;
+						if (T && B->GetIsEnabled() && T->GetText().ToString() == Name) Match = B;
+					};
+					It->WidgetTree->ForEachWidgetAndDescendants(Find);
+					if (Match) Match->OnClicked.Broadcast();
+					return;
+				}
 			};
 			switch ((*Step)++)
 			{
 			case 0:
-			{
-				auto* GI = WeakThis->GetGameInstance<UBaseGameInstance>();
-				GI->businessSimulation->TimeSystem->Day = 4;
+				Clock->Day = 4;
 				WeakThis->orderSystem->RebuildOrderPool();
-				const auto* Sheet = Wall->FindComponentByClass<UWidgetComponent>();
-				const auto Loc = Sheet->GetComponentLocation();
-				const auto Out = Sheet->GetForwardVector();
-				Cook->SetActorLocation(Loc + Out*95.f - FVector(0,0,48),false,nullptr,ETeleportType::TeleportPhysics);
-				Cook->SetActorRotation((-Out).Rotation());
-				auto* Camera = Cook->GetWorld()->SpawnActor<ACameraActor>(Loc + Out*320.f + FVector(0,0,20),(-Out*320.f-FVector(0,0,20)).Rotation());
-				PC->SetViewTarget(Camera);
+				Cook->SetActorLocation(Gate->GetActorLocation()+FVector(0,0,90));
 				break;
-			}
-			case 1: Shot(TEXT("Wall_Before.png")); break;
-			case 2: Cook->AIPartnerDoInteract(); break;
-			case 3: Shot(TEXT("Wall_List.png")); break;
-			case 4: if (Catalog) Catalog->Select(0); break;
-			case 5: Shot(TEXT("Wall_Edit.png")); break;
-			case 6: Click(Catalog,TEXT("下架")); Click(Page,TEXT("完成")); break;
-			case 7: Shot(TEXT("Wall_Removed.png")); break;
-			case 8: Cook->AIPartnerDoInteract(); break;
-			case 9: if (Catalog) Catalog->Select(WeakThis->orderSystem->GetDailyMenu().Num()); break;
-			case 10: Click(Catalog,TEXT("上架")); Click(Page,TEXT("完成")); break;
-			case 11: Shot(TEXT("Wall_Restored.png")); break;
+			case 1: Cook->AIPartnerDoInteract(); break;
+			case 2: Click(TEXT("下架")); break;
+			case 3: Shot(TEXT("Gate_Menu.png")); break;
+			case 4: Click(TEXT("上架")); break;
+			case 5: Click(TEXT("营业")); break;
+			case 6: Cook->AIPartnerDoInteract(); break;
+			case 7: Shot(TEXT("Gate_Trading.png")); break;
+			case 8: Click(TEXT("打烊")); break;
 			default: PC->ConsoleCommand(TEXT("quit")); return false;
 			}
 			return true;
@@ -503,7 +560,7 @@ void ABaseLevelBP::ScheduleAutoUIShots()
 							It->WidgetTree->ForEachWidget([&](UWidget* W){
 								auto* B=Cast<UButton>(W);
 								const auto* L=B ? Cast<UTextBlock>(B->GetContent()) : nullptr;
-								if (L && L->GetText().ToString()==Text) Found=B;
+								if (B && ((L && L->GetText().ToString()==Text) || B->GetToolTipText().ToString()==Text)) Found=B;
 							});
 							if (Found) Found->OnClicked.Broadcast();
 							return;
@@ -518,7 +575,7 @@ void ABaseLevelBP::ScheduleAutoUIShots()
 						{
 							Cook->SetOverlappingResearchStove(*It);
 							It->StoredItemIDs={10};
-							It->OpenStation(Cook);
+							URecipeBookWidget::OpenAtStove(PC);
 							break;
 						}
 				}
@@ -687,6 +744,8 @@ void ABaseLevelBP::ScheduleAutoUIShots()
 
 void ABaseLevelBP::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	GetWorldTimerManager().ClearTimer(StoryTimer);
+	if (StoryWidget) StoryWidget->Stop();
 	GetWorldTimerManager().ClearTimer(GrowthRefreshTimer);
 	for (UShopGrowthWidget* Book : GrowthBooks) if (Book) Book->RemoveFromParent();
 	GrowthBooks.Reset();
@@ -714,8 +773,6 @@ void ABaseLevelBP::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		if (GI->seasonSystem)
 		{
 			GI->seasonSystem->OnDailyGrade.RemoveDynamic(this, &ABaseLevelBP::HandleSeasonDailyGrade);
-			GI->seasonSystem->OnSeasonWarning.RemoveDynamic(this, &ABaseLevelBP::HandleSeasonWarning);
-			GI->seasonSystem->OnSeasonEnded.RemoveDynamic(this, &ABaseLevelBP::HandleSeasonEnded);
 		}
 		// 退出关卡时统一落盘：箱内剩余数量等已在内存中更新，这里一次性写入存档（避免每次摘取都写盘）
 		GI->SaveGameData();
@@ -1618,6 +1675,14 @@ void ABaseLevelBP::HandleSeasonDailyGrade(ESeasonGrade Grade, int32 GradeScore, 
 	// 打烊演出：先让玩家看到打烊后的夜色场景与打烊时刻，停留 EndOfDayCardDelay 秒后再弹结算卡
 	if (bAwaitNextDay)
 	{
+		if (auto* Save = GI->curSaveGameData.Get(); Save && GetWorldTimerManager().IsTimerActive(StoryTimer))
+		{
+			const int32 Day = GI->businessSimulation->TimeSystem->GetBusinessDayNumber();
+			const bool bFirstLessonDone = Save->bFirstServiceTutorialComplete && orderSystem
+				&& Save->FirstDayOrdersServed >= orderSystem->GetFirstDayServiceTarget();
+			const bool bTasted = Save->bServedDiscoveryDish || Save->ShopGrowth.FirstResearchSale != INDEX_NONE;
+			if (Save->PhotoStory.RecordClosing(Day, Served, bFirstLessonDone, bTasted)) GI->SaveGameData();
+		}
 		RefreshClock();
 		if (EndOfDayCardDelay > 0.f && GetWorld()
 			&& !GetWorldTimerManager().IsTimerActive(DailyCardTimerHandle))
@@ -1631,6 +1696,55 @@ void ABaseLevelBP::HandleSeasonDailyGrade(ESeasonGrade Grade, int32 GradeScore, 
 	ShowDailyCardToLocalPlayers();
 }
 
+void ABaseLevelBP::OpenPhotoAlbum()
+{
+	auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
+	auto* PC = UGameplayStatics::GetPlayerController(this, 0);
+	if (!GI || !GI->curSaveGameData || !PC || PC->bShowMouseCursor || UGameplayStatics::IsGamePaused(this)
+		|| GI->curSaveGameData->PhotoStory.Next == EPhotoScene::Home || bStoryBeforeCard) return;
+	StoryWidget = CreateWidget<UPhotoStoryWidget>(PC);
+	if (StoryWidget) StoryWidget->Play(GI->curSaveGameData->PhotoStory.Next, true);
+}
+
+void ABaseLevelBP::CheckPhotoStory()
+{
+	auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
+	auto* PC = UGameplayStatics::GetPlayerController(this, 0);
+	if (!GI || !GI->curSaveGameData || !PC || GI->CharacterSelectWidget
+		|| UGameplayStatics::IsGamePaused(this) || (StoryWidget && StoryWidget->IsInViewport())) return;
+	const FPhotoStory& Story = GI->curSaveGameData->PhotoStory;
+	if (!Story.IsReady() && !bStoryBeforeCard && !PC->bShowMouseCursor
+		&& !GetWorldTimerManager().IsTimerActive(DailyCardTimerHandle)
+		&& GI->businessSimulation && GI->businessSimulation->TimeSystem
+		&& !GI->businessSimulation->TimeSystem->IsEndOfDayReached())
+	{
+		for (TActorIterator<ATutorialTaskManager> It(GetWorld()); It; ++It)
+		{
+			const FName Cue = It->GetConversationCue();
+			if (Cue.IsNone() || Story.ReadGuides.Contains(Cue)) continue;
+			StoryWidget = CreateWidget<UPhotoStoryWidget>(PC);
+			if (StoryWidget) StoryWidget->PlayGuide(Cue, **It);
+			return;
+		}
+	}
+	if (Story.IsReady())
+	{
+		if (PC->bShowMouseCursor && !bStoryBeforeCard) return;
+		if (Story.bClosed && GetWorldTimerManager().IsTimerActive(DailyCardTimerHandle)) return;
+		StoryWidget = CreateWidget<UPhotoStoryWidget>(PC);
+		if (StoryWidget)
+		{
+			StoryWidget->Play(Story.Next, false);
+			return;
+		}
+	}
+	if (bStoryBeforeCard)
+	{
+		bStoryBeforeCard = false;
+		ShowDailyCardToLocalPlayers();
+	}
+}
+
 void ABaseLevelBP::ShowDailyCardToLocalPlayers()
 {
 	UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
@@ -1642,6 +1756,13 @@ void ABaseLevelBP::ShowDailyCardToLocalPlayers()
 	const bool bAwaitNextDay = GI->businessSimulation && GI->businessSimulation->TimeSystem
 		&& GI->businessSimulation->TimeSystem->IsEndOfDayReached();
 
+	if (bAwaitNextDay && GI->curSaveGameData && GI->curSaveGameData->PhotoStory.IsReady()
+		&& GetWorldTimerManager().IsTimerActive(StoryTimer))
+	{
+		bStoryBeforeCard = true;
+		return;
+	}
+
 	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
 	{
 		if (APlayerController* PC = It->Get())
@@ -1650,50 +1771,6 @@ void ABaseLevelBP::ShowDailyCardToLocalPlayers()
 			{
 				if (bAwaitNextDay) UShopGrowthWidget::CloseForPlayer(PC);
 				USeasonDailyCardWidget::ShowForPlayer(PC, GI->seasonSystem, bAwaitNextDay);
-			}
-		}
-	}
-}
-
-void ABaseLevelBP::HandleSeasonWarning(FString Reason, int32 StreakDays, int32 DaysLeft)
-{
-	if (!GetWorld())
-	{
-		return;
-	}
-
-	UE_LOG(LogTemp, Log, TEXT("[SeasonUI] 警告条：%s（连续 %d 天，还剩 %d 天）"), *Reason, StreakDays, DaysLeft);
-
-	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
-	{
-		if (APlayerController* PC = It->Get())
-		{
-			if (PC->IsLocalController())
-			{
-				USeasonWarningWidget::ShowForPlayer(PC, Reason, StreakDays, DaysLeft);
-			}
-		}
-	}
-}
-
-void ABaseLevelBP::HandleSeasonEnded(bool bWon, ESeasonEnding Ending)
-{
-	UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
-	if (!GI || !GI->seasonSystem || !GetWorld())
-	{
-		return;
-	}
-
-	UE_LOG(LogTemp, Log, TEXT("[SeasonUI] 结局界面：胜利=%d 结局=%s"),
-		bWon ? 1 : 0, *GI->seasonSystem->GetEndingName(Ending));
-
-	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
-	{
-		if (APlayerController* PC = It->Get())
-		{
-			if (PC->IsLocalController())
-			{
-				USeasonEndingWidget::ShowForPlayer(PC, GI->seasonSystem, bWon, Ending);
 			}
 		}
 	}

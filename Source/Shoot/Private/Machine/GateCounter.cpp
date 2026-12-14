@@ -1,4 +1,25 @@
 #include "Machine/GateCounter.h"
+#include "UI/MenuNavigation.h"
+#include "UI/FieldCatalogWidget.h"
+#include "UI/RecipeBookWidget.h"
+#include "UI/ModalHudMask.h"
+#include "Blueprint/WidgetTree.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
+#include "Components/Border.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/Image.h"
+#include "Components/ScaleBox.h"
+#include "Components/SizeBox.h"
+#include "Components/TextBlock.h"
+#include "Game/BaseLevelBP.h"
+#include "Game/FoodSystem.h"
+#include "Game/OrderSystem.h"
+#include "Game/ShopGrowth.h"
+#include "Engine/Texture2D.h"
+#include "UObject/ConstructorHelpers.h"
+#include "GameFramework/PlayerController.h"
+#include "TimerManager.h"
 #include "Game/TutorialTaskManager.h"
 #include "EngineUtils.h"
 #include "Components/SphereComponent.h"
@@ -172,4 +193,345 @@ void AGateCounter::OnInteractionEndOverlap(UPrimitiveComponent* OverlappedCompon
 			}
 		}
 	}
+}
+
+namespace
+{
+	const FLinearColor GateMenuInk(FColor(59,57,47)), GateMenuPaper(FColor(255,242,211)), GateMenuTeal(FColor(58,112,105));
+	void GateMenuPlace(UCanvasPanel* Parent, UWidget* Child, float X, float Y, float W, float H)
+	{
+		auto* Position = Parent->AddChildToCanvas(Child);
+		Position->SetPosition({X,Y});
+		Position->SetSize({W,H});
+	}
+
+	UTextBlock* GateMenuCaption(UWidgetTree* Tree, const FString& Value, float Size, FLinearColor Color)
+	{
+		auto* Text = Tree->ConstructWidget<UTextBlock>();
+		Text->SetText(FText::FromString(Value));
+		Text->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Bold"),Size));
+		Text->SetColorAndOpacity(Color);
+		Text->SetJustification(ETextJustify::Center);
+		return Text;
+	}
+
+	UBorder* GateMenuPaperCard(UWidgetTree* Tree, FLinearColor Color, float Radius)
+	{
+		auto* Card = Tree->ConstructWidget<UBorder>();
+		Card->SetBrush(FSlateRoundedBoxBrush(Color,Radius));
+		Card->SetPadding(FMargin(0));
+		Card->SetVerticalAlignment(VAlign_Center);
+		Card->SetHorizontalAlignment(HAlign_Center);
+		return Card;
+	}
+}
+
+UDailyMenuPosters::UDailyMenuPosters(const FObjectInitializer& Initializer) : Super(Initializer)
+{
+	static ConstructorHelpers::FObjectFinder<UTexture2D> Stamp(TEXT("/Game/_Demo/UI/T_ChefThumb"));
+	ChefThumb = Stamp.Object;
+	static ConstructorHelpers::FObjectFinder<UTexture2D> Frame(TEXT("/Game/_Demo/UI/T_PinnedMenuFrame"));
+	PosterFrame = Frame.Object;
+}
+
+TSharedRef<SWidget> UDailyMenuPosters::RebuildWidget()
+{
+	if (!WidgetTree->RootWidget)
+		WidgetTree->RootWidget = WidgetTree->ConstructWidget<UCanvasPanel>();
+	return Super::RebuildWidget();
+}
+
+void UDailyMenuPosters::Draw(const TArray<int32>& Dishes, int32 Recommended)
+{
+	auto* Canvas = Cast<UCanvasPanel>(WidgetTree->RootWidget);
+	if (!Canvas) return;
+	Canvas->ClearChildren();
+	auto* Heading = GateMenuPaperCard(WidgetTree,GateMenuTeal,10);
+	Heading->SetContent(GateMenuCaption(WidgetTree,TEXT("今日菜单"),53,GateMenuPaper));
+	GateMenuPlace(Canvas,Heading,298,16,428,88);
+	auto* GI = GetGameInstance<UBaseGameInstance>();
+	if (!GI || !GI->foodSystem) return;
+	const float Width = FMath::Min(226.f, 946.f / FMath::Max(1,Dishes.Num()) - 12.f);
+	const float Total = (Width + 12.f) * Dishes.Num() - 12.f;
+	for (int32 I=0; I<Dishes.Num(); ++I)
+	{
+		const auto Dish = GI->foodSystem->GetMenuData(Dishes[I]);
+		auto* Sheet = WidgetTree->ConstructWidget<UCanvasPanel>();
+		const float X = (1024.f - Total)*.5f + I*(Width+12.f);
+		GateMenuPlace(Canvas,Sheet,X,126,Width,270);
+		Sheet->SetRenderTransformAngle(I%2 ? 1.5f : -1.5f);
+		auto* Art = WidgetTree->ConstructWidget<UImage>();
+		Art->SetBrushFromTexture(GI->foodSystem->GetFoodIcon(Dishes[I]));
+		// The paper has a circular cutout for the dish illustration.
+		GateMenuPlace(Sheet,Art,Width*.22f,53,Width*.56f,125);
+		auto* Frame = WidgetTree->ConstructWidget<UImage>();
+		Frame->SetBrushFromTexture(PosterFrame);
+		GateMenuPlace(Sheet,Frame,0,0,Width,270);
+		if (Dishes[I] == Recommended)
+		{
+			auto* Stamp = WidgetTree->ConstructWidget<UImage>();
+			Stamp->SetBrushFromTexture(ChefThumb);
+			GateMenuPlace(Sheet,Stamp,Width-62,0,64,64);
+			auto* Ribbon = GateMenuPaperCard(WidgetTree,FLinearColor(FColor(171,45,37)),5);
+			Ribbon->SetContent(GateMenuCaption(WidgetTree,TEXT("主厨推荐"),14,GateMenuPaper));
+			GateMenuPlace(Sheet,Ribbon,Width-84,57,83,26);
+		}
+		GateMenuPlace(Sheet,GateMenuCaption(WidgetTree,Dish.FoodName,22,GateMenuInk),5,190,Width-10,36);
+	}
+}
+
+ADailyMenuWall::ADailyMenuWall()
+{
+	WallMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("WallMesh"));
+	SetRootComponent(WallMesh);
+	WallMesh->SetMobility(EComponentMobility::Static);
+	WallMesh->SetCollisionProfileName(TEXT("BlockAll"));
+	Posters = CreateDefaultSubobject<UWidgetComponent>(TEXT("MenuPosters"));
+	Posters->SetupAttachment(RootComponent);
+	Posters->SetRelativeLocation(FVector(610,-8,171));
+	Posters->SetRelativeRotation(FRotator(0,-90,0));
+	Posters->SetWidgetClass(UDailyMenuPosters::StaticClass());
+	Posters->SetDrawSize({1024,416});
+	Posters->SetBlendMode(EWidgetBlendMode::Transparent);
+	Posters->SetRelativeScale3D(FVector(.28));
+	Posters->SetCastShadow(false);
+	Posters->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Posters->SetCanEverAffectNavigation(false);
+	Posters->SetManuallyRedraw(true);
+}
+
+void ADailyMenuWall::BeginPlay()
+{
+	Super::BeginPlay();
+	GetWorldTimerManager().SetTimer(BindTimer,this,&ADailyMenuWall::BindOrders,.25f,true);
+	BindOrders();
+}
+
+void ADailyMenuWall::BindOrders()
+{
+	auto* GI = GetGameInstance<UBaseGameInstance>();
+	auto* System = GI && GI->curLevelBP ? GI->curLevelBP->orderSystem.Get() : nullptr;
+	if (!System || !System->orderCfg) return;
+	GetWorldTimerManager().ClearTimer(BindTimer);
+	Orders = System;
+	System->OnDailyMenuRefreshed.AddUObject(this,&ADailyMenuWall::RefreshPosters);
+	RefreshPosters();
+}
+
+void ADailyMenuWall::RefreshPosters()
+{
+	if (!Orders.IsValid()) return;
+	const auto Menu = Orders->GetDailyMenu();
+	const int32 Recommended = Orders->GetChefRecommendation();
+	if (bHasDrawn && Displayed == Menu && Recommended == DisplayedRecommendation) return;
+	Posters->InitWidget();
+	if (auto* Sheet = Cast<UDailyMenuPosters>(Posters->GetUserWidgetObject()))
+	{
+		Sheet->TakeWidget();
+		Sheet->Draw(Menu,Recommended);
+		Displayed = Menu;
+		DisplayedRecommendation = Recommended;
+		bHasDrawn = true;
+		Posters->RequestRedraw();
+	}
+}
+
+bool AGateCounter::OpenMenu(APlayerController* Player)
+{
+	auto* GI = GetGameInstance<UBaseGameInstance>();
+	auto* System = GI && GI->curLevelBP ? GI->curLevelBP->orderSystem.Get() : nullptr;
+	if (!Player || !Player->IsLocalController() || !System || !System->orderCfg || !GetTimeSystem()) return false;
+	auto* Menu = CreateWidget<UGateMenuWidget>(Player);
+	return Menu && Menu->Open(this, System);
+}
+
+TSharedRef<SWidget> UGateMenuWidget::RebuildWidget()
+{
+	if (WidgetTree->RootWidget) return Super::RebuildWidget();
+	auto* Root = WidgetTree->ConstructWidget<UCanvasPanel>();
+	WidgetTree->RootWidget = Root;
+	auto* Background = Root->AddChildToCanvas(FieldCatalog::Paper(WidgetTree));
+	Background->SetAnchors(FAnchors(0,0,1,1));
+	Background->SetOffsets(FMargin(0));
+	auto* Scale = WidgetTree->ConstructWidget<UScaleBox>();
+	auto* Fit = Root->AddChildToCanvas(Scale);
+	Fit->SetAnchors(FAnchors(0,0,1,1));
+	Fit->SetOffsets(FMargin(0));
+	Scale->SetStretch(EStretch::ScaleToFit);
+	auto* Size = WidgetTree->ConstructWidget<USizeBox>();
+	Size->SetWidthOverride(FieldCatalog::PageSize.X);
+	Size->SetHeightOverride(FieldCatalog::PageSize.Y);
+	Scale->SetContent(Size);
+	auto* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
+	Size->SetContent(Canvas);
+	const FLinearColor Gold(FColor(246,199,78)), GoldEdge(FColor(255,240,172)), Brown(FColor(141,88,23));
+	auto* Title = GateMenuCaption(WidgetTree,TEXT("今日菜单"),36,GateMenuInk);
+	Title->SetVisibility(ESlateVisibility::HitTestInvisible);
+	GateMenuPlace(Canvas,Title,650,24,300,64);
+	for (const float X : {550.f,922.f})
+	{
+		auto* Rule = GateMenuPaperCard(WidgetTree,GateMenuTeal.CopyWithNewOpacity(.55f),1.f);
+		Rule->SetVisibility(ESlateVisibility::HitTestInvisible);
+		GateMenuPlace(Canvas,Rule,X,53,128,2);
+	}
+	GateMenuPlace(Canvas,GateMenuCaption(WidgetTree,TEXT("选择菜谱调整上架菜品 · E / Esc 关闭"),16,Brown),400,94,800,32);
+	Catalog = CreateWidget<UFieldCatalogWidget>(GetOwningPlayer());
+	Catalog->OnPurchase.BindUObject(this,&UGateMenuWidget::ToggleDish);
+	Catalog->OnSecondaryAction.BindUObject(this,&UGateMenuWidget::RecommendDish);
+	GateMenuPlace(Canvas,Catalog,FieldCatalog::ContentOrigin.X,FieldCatalog::ContentOrigin.Y,
+		FieldCatalog::ContentSize.X,FieldCatalog::ContentSize.Y);
+	auto* Done = WidgetTree->ConstructWidget<URecipeChoiceButton>();
+	auto DoneStyle = Done->GetStyle();
+	DoneStyle.SetNormal(FSlateRoundedBoxBrush(Gold,22.f,GoldEdge,3.f));
+	DoneStyle.SetHovered(FSlateRoundedBoxBrush(GoldEdge,22.f,Gold,3.f));
+	DoneStyle.SetPressed(FSlateRoundedBoxBrush(Gold*.9f,22.f,GoldEdge,3.f));
+	MenuNavigation::Back(WidgetTree, Done);
+	Done->Bind(FSimpleDelegate::CreateUObject(this,&UGateMenuWidget::Close));
+	GateMenuPlace(Canvas,Done,1502,20,58,58);
+	BusinessButton = WidgetTree->ConstructWidget<URecipeChoiceButton>();
+	BusinessButton->SetStyle(DoneStyle);
+	BusinessLabel = GateMenuCaption(WidgetTree,TEXT("营业"),24,Brown);
+	BusinessButton->SetContent(BusinessLabel);
+	BusinessButton->Bind(FSimpleDelegate::CreateUObject(this,&UGateMenuWidget::ApplyBusinessAction));
+	GateMenuPlace(Canvas,BusinessButton,(FieldCatalog::PageSize.X - 250.f) * .5f,728,250,66);
+	Feedback = GateMenuCaption(WidgetTree,FString(),18,Brown);
+	GateMenuPlace(Canvas,Feedback,180,797,1240,54);
+	return Super::RebuildWidget();
+}
+
+bool UGateMenuWidget::Open(AGateCounter* Entrance, AOrderSystem* System)
+{
+	Gate = Entrance;
+	Orders = System;
+	SetIsFocusable(true);
+	if (!AddToPlayerScreen(300)) return false;
+	auto* Clock = Entrance->GetTimeSystem();
+	Clock->OnBusinessOpenChanged.AddDynamic(this,&UGateMenuWidget::OnBusinessChanged);
+	OnBusinessChanged(Clock->IsBusinessOpen());
+	ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::ViewDailyMenu, -1);
+	HudMask = ModalHud::Hide(*this);
+	System->OnDailyMenuRefreshed.AddUObject(this,&UGateMenuWidget::Refresh);
+	Refresh();
+	FInputModeUIOnly Input;
+	Input.SetWidgetToFocus(TakeWidget());
+	GetOwningPlayer()->SetInputMode(Input);
+	GetOwningPlayer()->bShowMouseCursor = true;
+	return true;
+}
+
+void UGateMenuWidget::Refresh()
+{
+	auto* GI = GetGameInstance<UBaseGameInstance>();
+	if (!Catalog || !Orders.IsValid() || !GI || !GI->foodSystem) return;
+	const auto Listed = Orders->GetDailyMenu();
+	const int32 Recommended = Orders->GetChefRecommendation();
+	const auto Available = Orders->GetAvailableDailyDishes();
+	TArray<FFieldCatalogEntry> Rows;
+	for (int32 ID : GI->foodSystem->GetAllFoodIDs())
+	{
+		const auto Dish = GI->foodSystem->GetMenuData(ID);
+		if (!GI->IsRecipeUnlocked(ID) || !Dish.CookedActorClass || Dish.MenuItems.IsEmpty()) continue;
+		const bool bListed = Listed.Contains(ID);
+		auto& Row = Rows.AddDefaulted_GetRef();
+		Row.ID = ID;
+		Row.Icon = GI->foodSystem->GetFoodIcon(ID);
+		Row.Name = Dish.FoodName;
+		Row.Section = bListed ? TEXT("已上架") : TEXT("未上架");
+		if (bListed)
+		{
+			if (ID == Recommended)
+			{
+				Row.TileBadge = TEXT("主厨推荐");
+				Row.Section = TEXT("已上架 · 主厨推荐");
+			}
+			else
+			{
+				Row.TileBadge = Row.Section;
+				Row.SecondaryAction = TEXT("设为主厨推荐");
+			}
+		}
+		Row.Action = bListed ? TEXT("下架") : TEXT("上架");
+		if (!Orders->CanEditDish(ID)) Row.Description = TEXT("当前菜单已锁定");
+		else if (bListed && Listed.Num() <= 1) Row.Description = TEXT("至少保留一道菜");
+		else if (!bListed)
+		{
+			Row.Description = Orders->PreparationIssue(ID);
+			if (Row.Description.IsEmpty() && !Available.Contains(ID)) Row.Description = TEXT("今日无法供应");
+			if (Row.Description.IsEmpty() && Listed.Num() >= Orders->orderCfg->DailyMenuCapacity) Row.Description = TEXT("菜单已满，请先下架一道菜");
+		}
+		Row.bCanBuy = Row.Description.IsEmpty();
+	}
+	Rows.Sort([&Listed](const auto& A,const auto& B){
+		if (Listed.Contains(A.ID) != Listed.Contains(B.ID)) return Listed.Contains(A.ID);
+		return A.ID < B.ID;
+	});
+	Catalog->SetEntries(FString::Printf(TEXT("已上架 %d / %d"),Listed.Num(),Orders->orderCfg->DailyMenuCapacity),MoveTemp(Rows),true);
+}
+
+void UGateMenuWidget::OnBusinessChanged(bool bOpen)
+{
+	bShowingClose = bOpen;
+	BusinessLabel->SetText(FText::FromString(bOpen ? TEXT("打烊") : TEXT("营业")));
+	auto* Clock = Gate.IsValid() ? Gate->GetTimeSystem() : nullptr;
+	bool bEnabled = Clock && !Clock->IsEndOfDayReached() && !Clock->IsWaitingForCheckout();
+	BusinessButton->SetIsEnabled(bEnabled);
+	if (!bEnabled) Feedback->SetText(FText::FromString(bOpen ? TEXT("请先接待完店内的客人") : TEXT("今日营业已结束")));
+	Refresh();
+}
+
+void UGateMenuWidget::ApplyBusinessAction()
+{
+	auto* Clock = Gate.IsValid() ? Gate->GetTimeSystem() : nullptr;
+	if (!Clock) { Close(); return; }
+	if (Clock->IsBusinessOpen() != bShowingClose) { OnBusinessChanged(Clock->IsBusinessOpen()); return; }
+	if (bShowingClose)
+	{
+		Close();
+		Clock->CloseBusiness();
+		return;
+	}
+	if (Gate->OpenBusiness()) Close();
+	else
+	{
+		FText Reason;
+		for (TActorIterator<ATutorialTaskManager> It(GetWorld()); It; ++It)
+			if (!It->CanOpenForTutorial(Reason)) break;
+		Feedback->SetText(Reason.IsEmpty() ? FText::FromString(TEXT("当前不在营业时间")) : Reason);
+	}
+}
+
+void UGateMenuWidget::RecommendDish(int32 ID)
+{
+	if (Orders.IsValid() && !Orders->SetChefRecommendation(ID)) Refresh();
+}
+
+void UGateMenuWidget::ToggleDish(int32 ID)
+{
+	if (Orders.IsValid() && !Orders->ToggleDailyMenuDish(ID)) Refresh();
+}
+
+void UGateMenuWidget::Close() { RemoveFromParent(); }
+
+FReply UGateMenuWidget::NativeOnKeyDown(const FGeometry& Geometry,const FKeyEvent& Key)
+{
+	if (Key.GetKey() == EKeys::Escape || Key.GetKey() == EKeys::E)
+	{
+		Close();
+		return FReply::Handled();
+	}
+	return Super::NativeOnKeyDown(Geometry,Key);
+}
+
+void UGateMenuWidget::NativeDestruct()
+{
+	if (Gate.IsValid())
+		if (auto* Clock = Gate->GetTimeSystem()) Clock->OnBusinessOpenChanged.RemoveDynamic(this,&UGateMenuWidget::OnBusinessChanged);
+	if (Orders.IsValid()) Orders->OnDailyMenuRefreshed.RemoveAll(this);
+	HudMask.Reset();
+	if (auto* PC = GetOwningPlayer())
+	{
+		PC->SetInputMode(FInputModeGameOnly());
+		PC->bShowMouseCursor = false;
+	}
+	Super::NativeDestruct();
 }

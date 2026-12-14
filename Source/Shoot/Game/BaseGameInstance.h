@@ -235,7 +235,7 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Gameplay")
 	TObjectPtr<UBusinessSimulation> businessSimulation;
 
-	/** 赛季系统（48 天三幕 / 日评级 / 胜负 / 幕检查点） */
+	/** Daily rating and restaurant progression. */
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Gameplay|Season")
 	TObjectPtr<USeasonSystem> seasonSystem;
 
@@ -342,6 +342,7 @@ public:
 	/** 野外植物运行时剩余秒数快照（含已卸载区域）；0 表示可采。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Shoot|Plant")
 	TMap<FString, float> WildPlantRegrowRemaining;
+	TMap<FString, FVector> ForestCapOffsets;
 
 	/** 同一运行会话内扣除快照后的时间，保证卸载区域也继续恢复。 */
 	float GetWildPlantRegrowRemaining(const FString& Key) const;

@@ -156,8 +156,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Research")
 	bool AddFood(AItemActor* Food);
 
-	/** 玩家确认开始研究：炉内食材正好匹配某条未解锁配方时才启动计时。
-	 *  @return false 表示配方没凑齐 / 正在研究 */
+	/** 炉内有食材即可开始；计时结束后才判断配方和失败原因。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Research")
 	bool TryStartMatchingResearch();
 
@@ -165,7 +164,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Research")
 	void ClearFoods();
 
-	/** 当前投入的食材是否匹配某条配方（返回索引；无匹配返回 INDEX_NONE）。已解锁的配方不再匹配 */
+	/** 精确匹配材料、数量和做法，优先返回未解锁配方，已知配方供重复研究判定。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Research")
 	int32 FindMatchingRecipeIndex() const;
 
@@ -192,7 +191,7 @@ public:
 	UFUNCTION(BlueprintImplementableEvent, Category = "Shoot|Research")
 	void OnResearchComplete(int32 UnlockFoodID);
 
-	/** 研究/投入失败通知。Reason: "NoFood" / "NoItemID" / "Busy" / "NoRecipe"（该食材凑不出任何配方，不会被投入） */
+	/** 出锅失败原因：WrongMethod / MissingIngredient / AlreadyKnown / NoRecipe。投料错误另报。 */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Shoot|Research")
 	void OnResearchFailed(const FString& Reason);
 
@@ -216,9 +215,6 @@ protected:
 
 	/** 该菜谱是否已解锁（GameInstance 查不到时按未解锁，保持研究炉可用） */
 	bool IsRecipeAlreadyUnlocked(int32 FoodID) const;
-
-	/** 把"还缺 XX×N"拼成一句提示；查不到物品名时用 ItemID 兜底 */
-	FString DescribeMissingItems(const TMap<int32, int32>& MissingItems) const;
 
 	/** 向所有本地玩家弹一张提示卡（多人同屏各自一份） */
 	void NotifyLocalPlayers(const FString& Title, const FString& Body, FLinearColor Accent) const;

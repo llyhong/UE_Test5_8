@@ -14,12 +14,11 @@ TSharedRef<SWidget> UCheckoutHintWidget::RebuildWidget()
 	return SNew(SSpacer);
 }
 
-void UCheckoutHintWidget::ShowCustomer(AGuestCharacter* Customer, bool bCanCollect)
+void UCheckoutHintWidget::ShowCustomer(AGuestCharacter* Customer)
 {
 	if (Customer && WaitingCustomer.Get() != Customer)
 		ArrivalTime = GetWorld()->GetTimeSeconds();
 	WaitingCustomer = Customer;
-	bShowKey = bCanCollect;
 	SetVisibility(Customer ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 }
 
@@ -73,9 +72,9 @@ int32 UCheckoutHintWidget::NativePaint(const FPaintArgs& Args, const FGeometry& 
 	}
 	else
 	{
-		FSlateDrawElement::MakeText(Elements, ++Layer, At(FVector2D(16,6), FVector2D(25,34)), bShowKey ? TEXT("E") : TEXT("¥"), Bold, ESlateDrawEffect::None, Ink);
+		FSlateDrawElement::MakeText(Elements, ++Layer, At(FVector2D(16,6), FVector2D(25,34)), TEXT("¥"), Bold, ESlateDrawEffect::None, Ink);
 	}
-	const FText Label = bShowKey ? (bEdge ? NSLOCTEXT("Checkout", "CollectEdge", "E 收钱") : NSLOCTEXT("Checkout", "Collect", "收钱")) : NSLOCTEXT("Checkout", "Waiting", "客人等结账");
+	const FText Label = NSLOCTEXT("Checkout", "Waiting", "客人等结账");
 	FSlateDrawElement::MakeText(Elements, ++Layer, At(FVector2D(46,6), FVector2D(118,34)), Label,
 		FCoreStyle::GetDefaultFontStyle("Bold", 17), ESlateDrawEffect::None, FLinearColor::White);
 	return Layer;

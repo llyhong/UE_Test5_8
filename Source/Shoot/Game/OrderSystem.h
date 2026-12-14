@@ -27,6 +27,8 @@ public:
 	/** 下单的客人：客人点餐产生的订单会绑定客人；定时自动生成的订单为 null */
 	UPROPERTY(BlueprintReadWrite, Category = "Shoot|Order")
 	TObjectPtr<AGuestCharacter> Guest = nullptr;
+
+	FString TutorialGuestName;
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Order")
 	float GetPercent();
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Order")
@@ -196,6 +198,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
 	TArray<int32> GetDailyMenu() const { return DailyMenuIDs; }
+	int32 GetChefRecommendation() const;
+	bool SetChefRecommendation(int32 FoodID);
 	FSimpleMulticastDelegate OnDailyMenuRefreshed;
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
 	bool IsDailyMenuEditable() const;
@@ -347,6 +351,7 @@ private:
 	int32 KitchenShiftMenuCursor = 0;
 	UPROPERTY(Transient)
 	TArray<int32> DailyMenuIDs;
+	int32 ChefPickID = INDEX_NONE;
 	TArray<int32> PendingTastingIDs;
 	TSet<int32> KnownAvailableDishes;
 	bool bDailyMenuInitialized = false;

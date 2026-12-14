@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Interaction/InteractionConfig.h"
 #include "GameFramework/Actor.h"
+#include "Blueprint/UserWidget.h"
 #include "GateCounter.generated.h"
 
 class USphereComponent;
@@ -64,6 +65,8 @@ public:
 	/** 玩家按 E 开门营业：成功返回 true（已营业也返回 true），未到营业时间返回 false */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Gate")
 	bool OpenBusiness();
+	bool OpenMenu(APlayerController* Player);
+	UTimeSystem* GetTimeSystem() const;
 
 	/** 开门结果通知（蓝图可播放特效 / 音效 / 飘字）：bSuccess=true 已开始营业，false 未到营业时间 */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Shoot|Gate")
@@ -78,10 +81,74 @@ public:
 		UPrimitiveComponent* OtherComp, int32 OtherBodyIndex);
 
 protected:
-	/** 经 GameInstance->businessSimulation 取 TimeSystem；取不到返回 nullptr */
-	UTimeSystem* GetTimeSystem() const;
-
 	/** 当前占用提示控件的本地玩家（多人分屏隔离用，避免提示被其它玩家误显示） */
 	UPROPERTY()
 	TObjectPtr<ULocalPlayer> LocalPlayer;
+};
+
+
+class AOrderSystem;
+class UFieldCatalogWidget;
+class UWidgetComponent;
+
+UCLASS()
+class SHOOT_API UDailyMenuPosters : public UUserWidget
+{
+	GENERATED_BODY()
+public:
+	UDailyMenuPosters(const FObjectInitializer& Initializer);
+	void Draw(const TArray<int32>& Dishes, int32 Recommended);
+protected:
+	UPROPERTY() TObjectPtr<UTexture2D> ChefThumb;
+	UPROPERTY() TObjectPtr<UTexture2D> PosterFrame;
+	virtual TSharedRef<SWidget> RebuildWidget() override;
+};
+
+UCLASS(Blueprintable)
+class SHOOT_API ADailyMenuWall : public AActor
+{
+	GENERATED_BODY()
+public:
+	ADailyMenuWall();
+protected:
+	virtual void BeginPlay() override;
+private:
+	void BindOrders();
+	void RefreshPosters();
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Menu Wall", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UStaticMeshComponent> WallMesh;
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Menu Wall", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UWidgetComponent> Posters;
+	UPROPERTY() TWeakObjectPtr<AOrderSystem> Orders;
+	FTimerHandle BindTimer;
+	TArray<int32> Displayed;
+	int32 DisplayedRecommendation = INDEX_NONE;
+	bool bHasDrawn = false;
+};
+
+UCLASS()
+class SHOOT_API UGateMenuWidget : public UUserWidget
+{
+	GENERATED_BODY()
+public:
+	bool Open(AGateCounter* Entrance, AOrderSystem* System);
+protected:
+	virtual TSharedRef<SWidget> RebuildWidget() override;
+	virtual FReply NativeOnKeyDown(const FGeometry&, const FKeyEvent&) override;
+	virtual void NativeDestruct() override;
+private:
+	void Refresh();
+	void ToggleDish(int32 ID);
+	void RecommendDish(int32 ID);
+	void ApplyBusinessAction();
+	UFUNCTION() void OnBusinessChanged(bool bOpen);
+	TWeakObjectPtr<AGateCounter> Gate;
+	UPROPERTY() TObjectPtr<class UTextBlock> BusinessLabel;
+	UPROPERTY() TObjectPtr<class UTextBlock> Feedback;
+	UPROPERTY() TObjectPtr<class URecipeChoiceButton> BusinessButton;
+	bool bShowingClose = false;
+	void Close();
+	TWeakObjectPtr<AOrderSystem> Orders;
+	UPROPERTY() TObjectPtr<UFieldCatalogWidget> Catalog;
+	TSharedPtr<struct FFridgeHudMask> HudMask;
 };

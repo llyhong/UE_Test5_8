@@ -131,6 +131,7 @@ public:
 	/** 是否已到当日营业结束（等待玩家确认进入下一天） */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Time|Business")
 	bool IsEndOfDayReached() const { return bEndOfDayReached; }
+	bool IsWaitingForCheckout() const { return bWaitingForCheckout; }
 
 	/** 打烊后场景是否强制切到夜晚视觉（常亮白天模式下也会变暗） */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Time|Lighting")

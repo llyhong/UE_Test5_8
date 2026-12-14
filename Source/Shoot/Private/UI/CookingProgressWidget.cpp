@@ -180,7 +180,7 @@ int32 UCookingProgressWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 			ESlateDrawEffect::None, Cream * Tint, true, 2.5f);
 		const AShootCharacter* Character = GetOwningPlayer() ? Cast<AShootCharacter>(GetOwningPlayer()->GetPawn()) : nullptr;
 		const bool bAtMachine = Character && Character->GetCookMachineItem() == Pot;
-		const FString Hint = bAtMachine ? (Character->GetPickingItem() ? TEXT("空手翻面") : TEXT("E 翻面")) : TEXT("翻面");
+		const FString Hint = bAtMachine ? (Character->GetPickingItem() ? TEXT("空手翻面") : TEXT("待翻面")) : TEXT("翻面");
 		const FVector2D HintSize = Measure->Measure(Hint, FCoreStyle::GetDefaultFontStyle("Regular", 12)) + FVector2D(16, 8);
 		const bool bPutLeft = Center.X + 30 + HintSize.X > Size.X;
 		const FVector2D HintPosition(bPutLeft ? -30 - HintSize.X : 30, -HintSize.Y * 0.5);

@@ -17,6 +17,7 @@ struct FFieldCatalogEntry
 	FString Section;
 	FString Description;
 	FString Action;
+	FString SecondaryAction;
 	FString TileBadge;
 	bool bKnown = true;
 	bool bCanBuy = false;
@@ -28,6 +29,9 @@ namespace FieldCatalog
 	inline const FVector2D PageSize(1600,900);
 	inline const FVector2D ContentOrigin(142,196);
 	inline const FVector2D ContentSize(1316,490);
+	inline const FVector2D ShopPanelOrigin(100,162);
+	inline const FVector2D ShopContentOrigin(142,281);
+	inline const FVector2D ShopContentSize(1316,480);
 	UWidget* Paper(UWidgetTree* Tree);
 }
 
@@ -39,15 +43,13 @@ public:
 	void SetEntries(FString InTitle, TArray<FFieldCatalogEntry> InEntries, bool bKeepSelection = false);
 	void LoadGuide(bool bRecipes);
 	void Select(int32 Index);
-	void UseSidePreview() { bSidePreview = true; }
-	void Back();
-	bool InDetail() const { return Selected != INDEX_NONE; }
+	void UseShopGrid() { Columns = 6; }
 	TDelegate<void(int32)> OnPurchase;
+	TDelegate<void(int32)> OnSecondaryAction;
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 private:
 	void Draw();
-	void Move(int32 Direction);
 	void Purchase();
 	UPROPERTY() TObjectPtr<UCanvasPanel> Canvas;
 	UPROPERTY() TObjectPtr<UScrollBox> GridScroll;
@@ -55,5 +57,5 @@ private:
 	FString Title;
 	int32 Selected = INDEX_NONE;
 	float ListOffset = 0;
-	bool bSidePreview = false;
+	int32 Columns = 4;
 };

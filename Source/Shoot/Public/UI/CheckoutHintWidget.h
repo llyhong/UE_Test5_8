@@ -10,7 +10,7 @@ class SHOOT_API UCheckoutHintWidget : public UUserWidget
 {
 	GENERATED_BODY()
 public:
-	void ShowCustomer(AGuestCharacter* Customer, bool bCanCollect);
+	void ShowCustomer(AGuestCharacter* Customer);
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& Geometry, const FSlateRect& Cull,
@@ -18,5 +18,4 @@ protected:
 private:
 	TWeakObjectPtr<AGuestCharacter> WaitingCustomer;
 	double ArrivalTime = 0;
-	bool bShowKey = false;
 };

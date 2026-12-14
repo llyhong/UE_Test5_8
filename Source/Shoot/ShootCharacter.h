@@ -498,6 +498,8 @@ public:
 		/** 排序用的"朝向加权距离"：背后目标会被放大，正前方不放大 */
 		float Score = FLT_MAX;
 		FString Name;
+		enum class EHintKey { Interact, Toss, None };
+		EHintKey HintKey = EHintKey::Interact;
 		/** 该动作作用于哪个 Actor；没有具体目标（如"放下"）时为 nullptr */
 		AActor* Target = nullptr;
 		TFunction<bool()> Run;
@@ -520,32 +522,22 @@ public:
 	UPROPERTY(Transient)
 	TObjectPtr<class UCheckoutHintWidget> CheckoutHint;
 
-	FString ReceptionPrompt;
+	FString InteractionActionLabel;
+	FString InteractionKeyLabel;
 	void RefreshInteractionPromptTarget();
 	void UpdateInteractionPrompt();
 	void UpdateItemInteractionHighlight();
 	TWeakObjectPtr<AItemActor> HighlightedInteractionItem;
 
-	/** 查找目标身上作为“E 提示位置锚点”的 WBP_Prompt 控件（烹饪设备/大门等蓝图里的 TipsWidget）。
-	 *  统一提示显示在它的世界坐标处，保留美术在蓝图里摆的位置；设备自己的提示不再显示。
-	 *  返回 nullptr 表示目标没有提示锚点（食材、植株等），回退到网格包围盒顶部。 */
-	class UWidgetComponent* FindInteractionPromptAnchor(const AActor* Target) const;
-
 	UPROPERTY(VisibleInstanceOnly, Category = "Shoot|Interaction")
 	TObjectPtr<AActor> InteractionPromptTarget;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Interaction", meta = (AllowPrivateAccess = "true"))
-	TObjectPtr<UWidgetComponent> InteractionPrompt;
-
-	/** 统一提示所用的控件类（WBP_Prompt），也用于识别目标身上同类的提示控件作为位置锚点 */
-	UPROPERTY()
-	TObjectPtr<UClass> UnifiedPromptWidgetClass;
+	UPROPERTY(Transient)
+	TObjectPtr<class UCharacterActionHint> CharacterActionHint;
 
 	UPROPERTY(EditDefaultsOnly, Category = "Shoot|Interaction")
 	bool bEnableInteractionPrompt = true;
 
-	UPROPERTY(EditDefaultsOnly, Category = "Shoot|Interaction")
-	float InteractionPromptHeight = 22.f;
 
 	/** 目标重估间隔（秒）：不必每帧，0.15s 足够跟手且几乎无开销 */
 	UPROPERTY(EditDefaultsOnly, Category = "Shoot|Interaction")

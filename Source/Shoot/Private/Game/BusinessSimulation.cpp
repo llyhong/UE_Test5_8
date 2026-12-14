@@ -72,7 +72,7 @@ void UBusinessSimulation::Shutdown()
 
 void UBusinessSimulation::HandleMoneyChanged(int32 NewValue, int32 Delta, EMoneySource Source)
 {
-	if (Source == EMoneySource::SeasonReset || Source == EMoneySource::Debug)
+	if (Source == EMoneySource::Debug)
 	{
 		return;
 	}
@@ -270,7 +270,7 @@ void UBusinessSimulation::OnDay(int32 Y, int32 M, int32 D)
 	}
 	OnDailyReport.Broadcast(R);
 
-	// 赛季：日评级 → 连续失败线 → 丰收祭胜负（用当日报表，账本清零前调用）
+	// Grade the day before clearing its ledger.
 	if (SeasonSystem)
 	{
 		SeasonSystem->EvaluateDay(R.OperatingNet, R.Money, R.Reputation, RestaurantStars, R.Investment);

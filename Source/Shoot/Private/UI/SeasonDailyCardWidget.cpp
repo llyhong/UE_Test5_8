@@ -1168,9 +1168,7 @@ void USeasonDailyCardWidget::Apply(const USeasonSystem* Season)
 
 	if (DayText)
 	{
-		DayText->SetText(FText::FromString(FString::Printf(TEXT("第 %d / %d 天    ·    第 %d 幕"),
-			ReportDay, Season->Config.SeasonDays,
-			(ReportDay - 1) / FMath::Max(1, Season->Config.DaysPerAct) + 1)));
+		DayText->SetText(FText::Format(NSLOCTEXT("DailySettlement", "BusinessDay", "第 {0} 天"), FText::AsNumber(ReportDay)));
 	}
 	if (PhraseText)
 	{

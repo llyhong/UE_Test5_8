@@ -52,17 +52,6 @@ enum class ESeasonGrade : uint8
 	Excellent UMETA(DisplayName = "S 极"),
 };
 
-/** 赛季结局（第 48 天丰收祭结算后写入） */
-UENUM(BlueprintType)
-enum class ESeasonEnding : uint8
-{
-	None         UMETA(DisplayName = "未结束"),
-	Failed       UMETA(DisplayName = "失败"),
-	Reluctant    UMETA(DisplayName = "B 勉强"),
-	Established  UMETA(DisplayName = "A 立足"),
-	Famous       UMETA(DisplayName = "S 名店"),
-};
-
 /**
  * 赛季配置行（数据表 RowStruct = FSeasonConfigRow）。
  * 未配置 ConfigTable 时使用 USeasonSystem 内置默认值，调参不需要改代码。
@@ -72,21 +61,9 @@ struct FSeasonConfigRow : public FTableRowBase
 {
 	GENERATED_BODY()
 public:
-	/** 赛季总天数（默认 48 = 3 幕 × 16 天，约 3 小时） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Season")
-	int32 SeasonDays = 48;
-
 	/** 每幕天数；幕号 = (赛季日-1) / DaysPerAct + 1 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Season", meta = (ClampMin = "1"))
 	int32 DaysPerAct = 16;
-
-	/** 从第几天开始判定失败（之前只警告） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Season", meta = (ClampMin = "1"))
-	int32 FailCheckStartDay = 8;
-
-	/** 连续几天触发失败 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Season", meta = (ClampMin = "1"))
-	int32 ConsecutiveDaysToFail = 3;
 
 	/** 新游戏起始声誉（避免开局 0 星） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Season", meta = (ClampMin = "0"))
@@ -124,32 +101,12 @@ public:
 	int32 GradeB = 60;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Grade")
 	int32 GradeC = 45;
-
-	// ---- 季末丰收祭（第 SeasonDays 天） ----
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Festival")
-	int32 FestivalGuests = 30;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Festival")
-	int32 FestivalMaxTimeouts = 2;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Festival")
-	int32 FestivalWildRequired = 1;
-	/** 达成胜利所需的赛季累计订单收入 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Festival")
-	int32 SeasonMoneyTarget = 15000;
-	/** S 档额外要求的赛季累计收入 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Season|Festival")
-	int32 EndingS_MoneyTarget = 18000;
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FOnSeasonDailyGrade, ESeasonGrade, Grade, int32, Score, int32, Served, int32, Failed);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FOnSeasonWarning, FString, Reason, int32, StreakDays, int32, DaysLeft);
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnSeasonEnded, bool, bWon, ESeasonEnding, Ending);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnSeasonDayChanged, int32, SeasonDay, int32, Act);
 
-/**
- * 赛季系统：48 天三幕、每日评级、失败三线、丰收祭胜负与幕检查点。
- * 由 UBaseGameInstance 持有；日结算由 UBusinessSimulation::OnDay 调 EvaluateDay 驱动。
- * 规则见 营业忙乱机制配置.md 第 18 节。
- */
+/** Tracks daily restaurant results and progression. */
 UCLASS(Blueprintable)
 class SHOOT_API USeasonSystem : public UObject
 {
@@ -173,16 +130,6 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season") int32 SeasonMoneyEarned = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season") ESeasonGrade LastGrade = ESeasonGrade::Poor;
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season") int32 LastGradeScore = 0;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season") int32 ConsecutivePoorDays = 0;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season") int32 ConsecutiveLowRepDays = 0;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season") int32 ConsecutiveDebtDays = 0;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season") bool bSeasonFailed = false;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season") bool bSeasonWon = false;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season") ESeasonEnding Ending = ESeasonEnding::None;
-
-	/** 赛季是否已收尾（胜利 / 失败 / B 结局都算）：置位后日结算不再推进赛季 */
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season") bool bSeasonEnded = false;
-
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Finance")
 	TArray<FDailyFinancialRecord> DailyFinancialHistory;
 
@@ -202,7 +149,7 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Last") FString LastHint;
 
 	// ---- 昨日快照（日结卡做“比昨日进步 / 持平 / 落后”对比） ----
-	/** 是否存在可对比的上一份日结（新档第一天 / 读档后首日 / 回退重来后为 false） */
+	/** Previous results are available after two consecutive settlements. */
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Last") bool bHasPreviousDay = false;
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Last") ESeasonGrade PreviousGrade = ESeasonGrade::Poor;
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Last") int32 PreviousGradeScore = 0;
@@ -215,23 +162,9 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Today") int32 TodayWildServed = 0;
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Today") float TodayWaitSum = 0.f;
 
-	// ---- 幕检查点（失败只回退到本幕第 1 天） ----
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Checkpoint") bool bCheckpointValid = false;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Checkpoint") int32 CheckpointDay = 1;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Checkpoint") int32 CheckpointMoney = 0;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Checkpoint") int32 CheckpointReputation = 0;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Checkpoint") int32 CheckpointSeasonMoneyEarned = 0;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Checkpoint") int32 CheckpointYear = 1;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Checkpoint") int32 CheckpointMonth = 1;
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season|Checkpoint") int32 CheckpointDayOfMonth = 1;
-
 	// ---- 事件 ----
 	UPROPERTY(BlueprintAssignable, Category = "Shoot|Season")
 	FOnSeasonDailyGrade OnDailyGrade;
-	UPROPERTY(BlueprintAssignable, Category = "Shoot|Season")
-	FOnSeasonWarning OnSeasonWarning;
-	UPROPERTY(BlueprintAssignable, Category = "Shoot|Season")
-	FOnSeasonEnded OnSeasonEnded;
 	UPROPERTY(BlueprintAssignable, Category = "Shoot|Season")
 	FOnSeasonDayChanged OnSeasonDayChanged;
 
@@ -239,7 +172,7 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Season")
 	void Init(UEconomySystem* InEconomy, UBusinessSimulation* InBusiness);
 
-	/** 新游戏重置（清空赛季状态并记录第 1 幕检查点） */
+	/** Reset daily records and progression for a new game. */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Season")
 	void ResetForNewGame();
 
@@ -256,7 +189,7 @@ public:
 	void NotifyGuestQueueTimeout();
 
 	/**
-	 * 日结算：算日评级、连续计数、失败/胜利判定，然后推进赛季日。
+	 * Publish the daily rating and advance to the next business day.
 	 * @param DailyNet    当日净收入（收入 - 支出）
 	 * @param Cash        当前现金
 	 * @param Reputation  当前声誉
@@ -268,23 +201,12 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Season")
 	int32 LastDailyInvestment = 0;
 
-	/** 失败后回退到本幕第 1 天（日期 / 金钱 / 声誉 / 季收入都回退，解锁内容保留） */
-	UFUNCTION(BlueprintCallable, Category = "Shoot|Season")
-	void RetryAct();
-
 	/** 声誉对应的星级（只按阈值，不含服务加成） */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Season")
 	int32 GetStarsForReputation(int32 Reputation) const;
 
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Season")
-	int32 GetDaysRemaining() const;
-
-	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Season")
 	FString GetGradeName(ESeasonGrade Grade) const;
-
-	/** 结局名称（结局界面标题下方一行） */
-	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Season")
-	FString GetEndingName(ESeasonEnding InEnding) const;
 
 	/** 当前星级（按实时声誉换算） */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Season")
@@ -296,7 +218,7 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Season")
 	int32 GetReputation() const;
 
-	/** HUD 用的一行进度：第 X/48 天 · 第 N 幕 · 声誉 Y · 评级 Z */
+	/** Current business day, reputation and most recent grade. */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Season")
 	FString GetSeasonProgressText() const;
 
@@ -315,8 +237,4 @@ private:
 	TObjectPtr<UBusinessSimulation> Business;
 
 	void ResetToday();
-	void CaptureCheckpoint();
-	void FailSeason(const FString& Reason);
-	void WarnStreak(const FString& Reason, int32 StreakDays);
-	int32 TakeUnpaidBills();
 };

@@ -1,10 +1,11 @@
  // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "ShootCharacter.h"
-#include "UI/DailyMenuWall.h"
 #include "Game/TutorialTaskManager.h"
 #include "Engine/LocalPlayer.h"
 #include "UI/CheckoutHintWidget.h"
+#include "UI/CharacterActionHint.h"
+#include "CommonInputSubsystem.h"
 #include "UI/PlayerMenuWidget.h"
 #include "UI/ShopScreenWidget.h"
 #include "UI/ShopWidget.h"
@@ -451,21 +452,7 @@ bool AShootCharacter::NeedRepairMachine()
 	TossPreview->SetStaticMesh(PreviewSphere.Object);
 	TossPreview->SetMaterial(0, PreviewGlow.Object);
 
-	InteractionPrompt = CreateDefaultSubobject<UWidgetComponent>(TEXT("InteractionPrompt"));
-	InteractionPrompt->SetupAttachment(RootComponent);
-	InteractionPrompt->SetWidgetSpace(EWidgetSpace::Screen);
-	// E 提示统一使用工程里已有的 WBP_Prompt（烹饪设备/NPC 等蓝图已经在用），不再单独维护一套提示外观
-	static ConstructorHelpers::FClassFinder<UUserWidget> PromptWidgetFinder(TEXT("/Game/_Demo/Blueprints/UI_2D/Tips/WBP_Prompt"));
-	UClass* PromptWidgetClass = PromptWidgetFinder.Succeeded()
-		? PromptWidgetFinder.Class.Get()
-		: UInteractionPromptWidget::StaticClass();
-	InteractionPrompt->SetWidgetClass(PromptWidgetClass);
-	UnifiedPromptWidgetClass = PromptWidgetClass;
-	InteractionPrompt->SetDrawAtDesiredSize(true);
-	InteractionPrompt->SetPivot(FVector2D(0.5f, 1.f));
-	InteractionPrompt->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	InteractionPrompt->SetGenerateOverlapEvents(false);
-	InteractionPrompt->SetVisibility(false);
+
 
  	RetargetMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("RetargetMesh"));
  	RetargetMesh->SetupAttachment(GetMesh());
@@ -2121,17 +2108,6 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 		OutOptions.Add(MoveTemp(Option));
 	};
 
-	TArray<AActor*> NearbyMenuWalls;
-	GetOverlappingActors(NearbyMenuWalls, ADailyMenuWall::StaticClass());
-	for (AActor* NearbyWall : NearbyMenuWalls)
-	{
-		auto* Board = CastChecked<ADailyMenuWall>(NearbyWall);
-		if (Board->InReach(*this))
-			AddOption(TierWorld, DistTo(Board), TEXT("编辑今日菜单"), Board, [this, Board]()
-			{
-				return Board->Open(Cast<APlayerController>(GetController()));
-			});
-	}
 	bool bCanCollectPayment = false;
 	AGuestCharacter* Following = nullptr;
 	TArray<AGuestCharacter*, TInlineAllocator<4>> Arrivals;
@@ -2304,7 +2280,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	if (!PickingItem && CookingMachine && CookingMachine->IsAttentionAvailable())
 	{
 		ACookingMachine* Pan = CookingMachine;
-		AddOption(TierWorld, DistTo(Pan), TEXT("翻面！空手按 E"), Pan,
+		AddOption(TierWorld, DistTo(Pan), TEXT("翻面"), Pan,
 			[this, Pan]() { return Pan->PerformAttentionFor(Cast<APlayerController>(GetController())); });
 	}
 
@@ -2319,11 +2295,12 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 			&& OverlappingPlant->UsesWildHarvest() && OverlappingPlant->CanHarvest()
 			&& !OverlappingPlant->CanHarvestFruitStoreInBasket();
 		AddOption(TierWorld, DistTo(OverlappingPlant),
-			bHarvestNeedsFreeHand ? TEXT("只能手持 · 用投掷键放下篮子") : TEXT("植物"), OverlappingPlant, [this]()
+			bHarvestNeedsFreeHand && !OverlappingPlant->IsShakeTree() ? TEXT("放下篮子后采摘") : OverlappingPlant->GetInteractionVerb(), OverlappingPlant, [this]()
 		{
 			InteractWithPlant();
 			return true;
 		});
+		if (bHarvestNeedsFreeHand && !OverlappingPlant->IsShakeTree()) OutOptions.Last().HintKey = FInteractOption::EHintKey::Toss;
 	}
 
 	// 就餐区散落物：按 E 清理垃圾 / 积水（同层与其他环境交互按距离决胜）
@@ -2356,10 +2333,10 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 		auto* Clock = Kitchen && Kitchen->businessSimulation ? Kitchen->businessSimulation->TimeSystem.Get() : nullptr;
 		const bool bRest = Clock && Clock->GetBusinessDayNumber() == 1 && Clock->IsEndOfDayReached()
 			&& UGameplayStatics::GetCurrentLevelName(this) == TEXT("Kitchen_New");
-		AddOption(TierWorld, DistTo(OverlappingGate), bRest ? TEXT("休息，进入第二天") : TEXT("开门营业"), OverlappingGate, [this, bRest, Clock]()
+		AddOption(TierWorld, DistTo(OverlappingGate), bRest ? TEXT("休息，进入第二天") : (Clock && Clock->IsBusinessOpen() ? TEXT("今日菜单 / 打烊") : TEXT("营业")), OverlappingGate, [this, bRest, Clock]()
 		{
 			if (bRest) Clock->BeginNextBusinessDay();
-			else OverlappingGate->OpenBusiness();
+			else return OverlappingGate->OpenMenu(Cast<APlayerController>(GetController()));
 			return true;
 		});
 	}
@@ -2430,7 +2407,8 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 		{
 			if (GetEquippedBasket())
 			{
-				AddOption(TierWorld, MDist, TEXT("用投掷键放下采集篮"), CookingMachine, []() { return true; });
+				AddOption(TierWorld, MDist, TEXT("放下采集篮"), CookingMachine, []() { return true; });
+				OutOptions.Last().HintKey = FInteractOption::EHintKey::Toss;
 			}
 			else if (NeedDropDown())
 			{
@@ -2495,6 +2473,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 				Oven->Interact(*this);
 				return true;
 			});
+			if (!bCanUseNow) OutOptions.Last().HintKey = FInteractOption::EHintKey::None;
 		}
 	}
 	const bool bHoldingKitchenMeal = PickingItem && PickingItem->IsFinishedMeal() && ShopGrowth::IsKitchen(this);
@@ -2519,7 +2498,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	else if (OverlappingWarehouse && !PickingItem && IsLocallyControlled() && ShopGrowth::IsKitchen(this))
 	{
 		const FString Hint = OverlappingWarehouse->bRememberLastFridgeIngredient && LastFridgeIngredient
-			? FString::Printf(TEXT("取%s ×1  |  长按 E 换食材"), *LastFridgeIngredientName)
+			? FString::Printf(TEXT("取%s ×1  |  长按换食材"), *LastFridgeIngredientName)
 			: TEXT("开冰箱");
 		AddOption(TierWorld, DistTo(OverlappingWarehouse), *Hint, OverlappingWarehouse, [this]()
 		{
@@ -2573,7 +2552,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 		if (bLooseIngredient)
 		{
 			const bool bStorable = Loose->bCanStoreInBasket;
-			AddOption(TierWorld, DistTo(Loose), bStorable ? TEXT("装进篮子") : TEXT("只能手持 · 用投掷键放下篮子"), Loose, [this, Loose]()
+			AddOption(TierWorld, DistTo(Loose), bStorable ? TEXT("装进篮子") : TEXT("放下篮子后拾取"), Loose, [this, Loose]()
 			{
 				if (!IsValid(Loose))
 				{
@@ -2606,6 +2585,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 				}
 				return true;
 			});
+			if (!bStorable) OutOptions.Last().HintKey = FInteractOption::EHintKey::Toss;
 		}
 	}
 
@@ -2655,6 +2635,7 @@ void AShootCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	}
 	HighlightedInteractionItem.Reset();
 	if (CheckoutHint) CheckoutHint->RemoveFromParent();
+	if (CharacterActionHint) CharacterActionHint->RemoveFromParent();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -2684,178 +2665,87 @@ void AShootCharacter::UpdateItemInteractionHighlight()
 void AShootCharacter::RefreshInteractionPromptTarget()
 {
 	InteractionPromptTarget = nullptr;
-	ReceptionPrompt.Reset();
+	InteractionActionLabel.Reset();
+	InteractionKeyLabel.Reset();
 	AGuestCharacter* WaitingCustomer = nullptr;
-	bool bCheckoutSelected = false;
-	if (bEnableInteractionPrompt && IsLocallyControlled() && CharacterState != ECharacterState::ECS_Dead)
+	auto* PC = Cast<APlayerController>(GetController());
+	if (bEnableInteractionPrompt && PC && PC->GetLocalPlayer() && CharacterState != ECharacterState::ECS_Dead)
 	{
 		TArray<FInteractOption, TInlineAllocator<12>> Options;
 		BuildInteractionOptions(Options, &WaitingCustomer);
+		auto HintKey = FInteractOption::EHintKey::Interact;
 		if (IsValid(OverlappingPest))
 		{
 			InteractionPromptTarget = OverlappingPest;
+			InteractionActionLabel = TEXT("捉虫");
 		}
-		else
+		else if (!Options.IsEmpty())
 		{
 			Options.StableSort(InteractionOptionLess);
-			if (!Options.IsEmpty())
+			InteractionPromptTarget = Options[0].Target;
+			InteractionActionLabel = Options[0].Name;
+			HintKey = Options[0].HintKey;
+		}
+		if (InteractionPromptTarget && HintKey != FInteractOption::EHintKey::None)
+		{
+			auto* Input = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PC->GetLocalPlayer());
+			const auto* Device = UCommonInputSubsystem::Get(PC->GetLocalPlayer());
+			const bool bPad = Device && Device->GetCurrentInputType() == ECommonInputType::Gamepad;
+			const UInputAction* Action = HintKey == FInteractOption::EHintKey::Toss ? PushFoodAction : PickAction;
+			if (Input && Action)
 			{
-				InteractionPromptTarget = Options[0].Target;
-				if (Cast<ADailyMenuWall>(InteractionPromptTarget) || Cast<AMicrowave>(InteractionPromptTarget) || (OverlappingWarehouse && InteractionPromptTarget == OverlappingWarehouse
-					&& (!PickingItem || PickingItem->IsFinishedMeal()) && ShopGrowth::IsKitchen(this)))
-					ReceptionPrompt = TEXT("E  ") + Options[0].Name;
-				bCheckoutSelected = Options[0].Name == TEXT("收钱");
-				if (Options[0].Name == TEXT("请客人入座") || Options[0].Name == TEXT("请客人坐窗边") || Options[0].Name == TEXT("这边请") || Options[0].Name == TEXT("接单") || Options[0].Name == TEXT("收钱"))
-					ReceptionPrompt = TEXT("E  ") + Options[0].Name;
+				const TArray<FKey> Keys = Input->QueryKeysMappedToAction(Action);
+				const FKey* Key = Keys.FindByPredicate([bPad](const FKey& K) { return K.IsGamepadKey() == bPad; });
+				if (!Key && !Keys.IsEmpty()) Key = &Keys[0];
+				if (Key)
+				{
+					InteractionKeyLabel = Key->GetDisplayName(false).ToString();
+					const FString Pad = Device ? Device->GetCurrentGamepadName().ToString() : FString();
+					const bool bPS = Pad.StartsWith(TEXT("PS")) || Pad.Contains(TEXT("Dual")) || Pad.Contains(TEXT("PlayStation"));
+					if (*Key == EKeys::Gamepad_FaceButton_Right) InteractionKeyLabel = bPS ? TEXT("○") : TEXT("B");
+					else if (*Key == EKeys::Gamepad_FaceButton_Left) InteractionKeyLabel = bPS ? TEXT("□") : TEXT("X");
+					else if (*Key == EKeys::Gamepad_FaceButton_Top) InteractionKeyLabel = bPS ? TEXT("△") : TEXT("Y");
+					else if (*Key == EKeys::Gamepad_FaceButton_Bottom) InteractionKeyLabel = bPS ? TEXT("×") : TEXT("A");
+				}
 			}
 		}
 	}
-	if (WaitingCustomer && !CheckoutHint)
+	if (WaitingCustomer && !CheckoutHint && PC && PC->GetLocalPlayer())
 	{
-		if (auto* PC = Cast<APlayerController>(GetController()); PC && PC->GetLocalPlayer())
-		{
-			CheckoutHint = CreateWidget<UCheckoutHintWidget>(PC);
-			if (CheckoutHint) CheckoutHint->AddToPlayerScreen(14);
-		}
+		CheckoutHint = CreateWidget<UCheckoutHintWidget>(PC);
+		if (CheckoutHint) CheckoutHint->AddToPlayerScreen(14);
 	}
 	if (CheckoutHint)
 	{
-		CheckoutHint->ShowCustomer(WaitingCustomer, bCheckoutSelected && !IsInteractionAnimPlaying());
-		if (WaitingCustomer && bCheckoutSelected && CheckoutHint->IsInViewport()) InteractionPromptTarget = nullptr;
+		CheckoutHint->ShowCustomer(InteractionActionLabel == TEXT("收钱") ? nullptr : WaitingCustomer);
 	}
 	UpdateItemInteractionHighlight();
 }
 
-UWidgetComponent* AShootCharacter::FindInteractionPromptAnchor(const AActor* Target) const
-{
-	if (!IsValid(Target) || !UnifiedPromptWidgetClass)
-	{
-		return nullptr;
-	}
-
-	// 烹饪设备、大门这类蓝图里有美术摆好的 WBP_Prompt TipsWidget（控件类与统一提示同源）。
-	// 现在 E 提示统一由角色显示（每个本地玩家一份，适配分屏），设备上的这个控件只作为
-	// 位置锚点：沿用它的世界坐标/轴心，提示位置就和美术在蓝图里看到的一致。
-	// 只认 WBP_Prompt 子类，避免把餐桌菜单等其它 Tips 控件误当成提示锚点。
-	TInlineComponentArray<UWidgetComponent*> Widgets(Target);
-	for (UWidgetComponent* Widget : Widgets)
-	{
-		if (!Widget)
-		{
-			continue;
-		}
-
-		const UClass* WidgetClass = Widget->GetWidgetClass();
-		if (WidgetClass && WidgetClass->IsChildOf(UnifiedPromptWidgetClass))
-		{
-			return Widget;
-		}
-	}
-	return nullptr;
-}
-
 void AShootCharacter::UpdateInteractionPrompt()
 {
-	AActor* Target = InteractionPromptTarget;
-	const bool bShow = !FridgeWidget && bEnableInteractionPrompt && IsLocallyControlled() && IsValid(Target)
+	auto* PC = Cast<APlayerController>(GetController());
+	const bool bShow = PC && PC->GetLocalPlayer() && !PC->bShowMouseCursor && !FridgeWidget
+		&& bEnableInteractionPrompt && IsValid(InteractionPromptTarget) && !InteractionActionLabel.IsEmpty()
 		&& CharacterState != ECharacterState::ECS_Dead && !IsInteractionAnimPlaying();
-	InteractionPrompt->SetVisibility(bShow);
+	if (CharacterActionHint && CharacterActionHint->GetOwningPlayer() != PC)
+	{
+		CharacterActionHint->RemoveFromParent();
+		CharacterActionHint = nullptr;
+	}
 	if (!bShow)
 	{
+		if (CharacterActionHint) CharacterActionHint->SetVisibility(ESlateVisibility::Collapsed);
 		return;
 	}
-
-	if (auto* PC = Cast<APlayerController>(GetController())) InteractionPrompt->SetOwnerPlayer(PC->GetLocalPlayer());
-	if (!ReceptionPrompt.IsEmpty())
+	if (!CharacterActionHint)
 	{
-		if (InteractionPrompt->GetWidgetClass() != UInteractionPromptWidget::StaticClass())
-			InteractionPrompt->SetWidgetClass(UInteractionPromptWidget::StaticClass());
-		InteractionPrompt->InitWidget();
-		if (auto* Label = Cast<UInteractionPromptWidget>(InteractionPrompt->GetUserWidgetObject()))
-			Label->SetTossHint(ReceptionPrompt, true);
-		if (const auto* MenuWall = Cast<ADailyMenuWall>(Target))
-		{
-			InteractionPrompt->SetPivot(FVector2D(.5f,1.f));
-			InteractionPrompt->SetWorldLocation(MenuWall->GetPromptLocation());
-			return;
-		}
-		const AChairSeat* Seat = Cast<AChairSeat>(Target);
-		const FVector Position = Seat ? Seat->GetSitTransform().GetLocation() : Target->GetActorLocation();
-		InteractionPrompt->SetWorldLocation(Position + FVector(0, 0, Seat ? 85 : 110));
-		return;
+		CharacterActionHint = CreateWidget<UCharacterActionHint>(PC);
+		if (!CharacterActionHint) return;
+		CharacterActionHint->AddToPlayerScreen(12);
 	}
-	if (InteractionPrompt->GetWidgetClass() != UnifiedPromptWidgetClass)
-		InteractionPrompt->SetWidgetClass(UnifiedPromptWidgetClass);
-
-	if (const APlant* Plant = Cast<APlant>(Target))
-	{
-		if (!Plant->CanHarvest() && !Plant->HasPest() && !Plant->NeedsWater())
-		{
-			InteractionPrompt->SetVisibility(false);
-			return;
-		}
-	}
-
-	if (APlayerController* PC = Cast<APlayerController>(GetController()))
-	{
-		InteractionPrompt->SetOwnerPlayer(PC->GetLocalPlayer());
-	}
-
-	// 目标自带 WBP_Prompt（大门/灶台等）：统一提示直接落在它的锚点上，保留美术在蓝图里
-	// 摆好的位置与轴心。设备上的提示控件本身不再显示，角色提示是每个本地玩家各一份。
-	if (UWidgetComponent* AnchorWidget = FindInteractionPromptAnchor(Target))
-	{
-		// 调试开关：Shoot.DeviceOwnPromptTips 1 时回到旧行为，由设备自己显示提示，
-		// 角色提示让位，否则两边会互相压制。
-		if (InteractionPromptTuning::UseDeviceOwnPromptTips())
-		{
-			InteractionPrompt->SetVisibility(false);
-			return;
-		}
-
-		InteractionPrompt->SetPivot(AnchorWidget->GetPivot());
-		InteractionPrompt->SetWorldLocation(AnchorWidget->GetComponentLocation());
-		// 兜底：若有蓝图逻辑仍把设备自带提示打开了，统一提示出现时强制隐藏，避免叠两层
-		if (AnchorWidget->IsVisible())
-		{
-			AnchorWidget->SetVisibility(false);
-		}
-		return;
-	}
-
-	// 没有提示锚点（食材/植株等）：恢复“底部贴包围盒顶部”的默认摆放
-	InteractionPrompt->SetPivot(FVector2D(0.5f, 1.f));
-
-	FVector Location = Target->GetActorLocation();
-	if (const AFireflyAreaVolume* Area = Cast<AFireflyAreaVolume>(Target))
-	{
-		if (!Area->CanInteract(this))
-		{
-			InteractionPrompt->SetVisibility(false);
-			return;
-		}
-		Location = Area->GetNearestFireflyLocation(GetActorLocation());
-		Location.Z = FMath::Max(Location.Z, GetActorLocation().Z + 90.f);
-	}
-	else
-	{
-		FBox Bounds(ForceInit);
-		TInlineComponentArray<UMeshComponent*> Meshes(Target);
-		for (const UMeshComponent* TargetMesh : Meshes)
-		{
-			if (!TargetMesh->IsA<UWidgetComponent>() && TargetMesh->IsVisible() && !TargetMesh->bHiddenInGame)
-			{
-				Bounds += TargetMesh->Bounds.GetBox();
-			}
-		}
-		if (Bounds.IsValid)
-		{
-			Location = Bounds.GetCenter();
-			Location.Z = Bounds.Max.Z;
-		}
-	}
-	Location.Z += InteractionPromptHeight;
-	InteractionPrompt->SetWorldLocation(Location);
+	CharacterActionHint->SetVisibility(ESlateVisibility::HitTestInvisible);
+	CharacterActionHint->SetAction(InteractionKeyLabel, InteractionActionLabel);
 }
 
 // ============================================================================
