@@ -8,6 +8,10 @@ import { fileURLToPath } from "node:url";
 
 const format = "git-uncommitted-byte-snapshot";
 const excludedPaths = ["Ori5_8_uncommitted.json", "Ori5_8_snapshot.mjs"];
+const isExcludedPath = (relative) => typeof relative === "string" && (
+  [...excludedPaths, "changes.json", "git-snapshot.mjs", "RESTORE_PROMPT.txt", "manifest.json", "parts.json"].includes(relative) ||
+  /^(?:changes\.json|transfer\.zip)\.part[0-9]{3,}$/.test(relative)
+);
 const maxPartBytes = 24_000_000;
 const digest = (bytes) => crypto.createHash("sha256").update(bytes).digest("hex");
 const git = (root, args, input, env = {}) => execFileSync("git", ["-C", root, "--literal-pathspecs", ...args], {
@@ -62,6 +66,7 @@ function exportSnapshot(root, destination) {
   root = fs.realpathSync(root);
   const baseCommit = head(root);
   const before = status(root);
+  const exclusions = [...new Set([...excludedPaths, ...records(before).map((row) => row.slice(3)).filter(isExcludedPath)])];
   const blobs = {};
   const pack = (entry) => {
     if (!entry) return null;
@@ -74,7 +79,7 @@ function exportSnapshot(root, destination) {
     }
     return { mode: entry.mode, sha256, byteLength: entry.bytes.length, ...(entry.oid ? { gitBlobOid: entry.oid } : {}) };
   };
-  const files = records(before).filter((row) => !excludedPaths.includes(row.slice(3))).map((row) => {
+  const files = records(before).filter((row) => !exclusions.includes(row.slice(3))).map((row) => {
     const relative = row.slice(3);
     const base = treeEntry(root, relative);
     const index = indexEntry(root, relative);
@@ -100,8 +105,8 @@ function exportSnapshot(root, destination) {
     source: { repositoryName: path.basename(root), repositoryPath: root, baseCommit, objectFormat: git(root, ["rev-parse", "--show-object-format"]).toString().trim() },
     scope: {
       includes: ["已暂存改动", "未暂存改动", "未跟踪且未被Git忽略的文件", "新增、修改、删除及文件模式变化", "每个变化文件的HEAD原文、暂存区字节和工作区字节"],
-      excludes: ["未变化的基准仓库文件", "Git忽略文件及构建缓存", "UE编辑器内未保存的改动", "Git历史、分支与远程配置", "时间戳、ACL及Git索引内部缓存", "输出文件 Ori5_8_uncommitted.json 和根目录工具 Ori5_8_snapshot.mjs 自身"],
-      excludedPaths,
+      excludes: ["未变化的基准仓库文件", "Git忽略文件及构建缓存", "UE编辑器内未保存的改动", "Git历史、分支与远程配置", "时间戳、ACL及Git索引内部缓存", "根目录固定快照、恢复工具、完整交付文件和命名分片自身，包括取消跟踪后的暂存删除记录"],
+      excludedPaths: exclusions,
       guarantee: "不要求目标HEAD相同或持有来源提交；所有涉及路径的目标基准字节和模式与记录base一致时，可按字节恢复文件及暂存状态。目标其他文件保留自身版本，不保证跨提交后的完整项目与来源相同；不是完整项目或UE语义JSON。",
     },
     summary: {
@@ -218,7 +223,7 @@ function loadSnapshot(filename) {
   const exclusions = snapshot.scope.excludedPaths ?? [];
   assert.ok(Array.isArray(exclusions));
   assert.equal(new Set(exclusions).size, exclusions.length);
-  assert.ok(exclusions.every((relative) => excludedPaths.includes(relative)));
+  assert.ok(exclusions.every(isExcludedPath));
   assert.ok(snapshot.files.every((file) => !exclusions.some((relative) => relative.toLowerCase() === file.path.toLowerCase())));
   for (const [sha256, blob] of Object.entries(snapshot.blobs)) {
     assert.match(sha256, /^[a-f0-9]{64}$/);
