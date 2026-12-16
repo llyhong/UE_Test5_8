@@ -520,6 +520,11 @@ void AGuestCharacter::Tick(float DeltaSeconds)
 	Super::Tick(DeltaSeconds);
 
 	UpdatePanicVisuals(DeltaSeconds);
+	if (bFollowingDeparture)
+	{
+		UpdateDeparture(DeltaSeconds);
+		return;
+	}
 	UpdateReception(DeltaSeconds);
 
 	if (!bSeatedPinned)
@@ -1176,7 +1181,7 @@ void AGuestCharacter::StopPanic()
 
 	if (!bSeatedPinned)
 	{
-		SetActorTickEnabled(GuestState == EGuestState::AwaitingHost || GuestState == EGuestState::FollowingHost || GuestState == EGuestState::ReadingMenu || GuestState == EGuestState::PullingChair);
+		SetActorTickEnabled(bFollowingDeparture || GuestState == EGuestState::AwaitingHost || GuestState == EGuestState::FollowingHost || GuestState == EGuestState::ReadingMenu || GuestState == EGuestState::PullingChair);
 	}
 }
 
@@ -1302,6 +1307,18 @@ void AGuestCharacter::StartLeaving()
 	if (bHadSeat && Manager)
 	{
 		Manager->OnSeatFreed();
+	}
+
+	if (IsValid(Manager) && Manager->GetDepartureRoute())
+	{
+		if (auto* AI = Cast<AGuestAIController>(GetController())) AI->StopWander();
+		bFollowingDeparture = true;
+		RouteDistance = 0.f;
+		RouteStalledTime = 0.f;
+		BestWaypointDistance = BIG_NUMBER;
+		MovementCheck = 0.f;
+		SetActorTickEnabled(true);
+		return;
 	}
 
 	if (LeaveLocation.IsNearlyZero())

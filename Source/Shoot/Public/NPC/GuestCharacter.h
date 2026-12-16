@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "NPC/GuestTypes.h"
+#include "NPC/GuestProfile.h"
 #include "GuestCharacter.generated.h"
 
 class AGuestAIController;
@@ -26,14 +27,6 @@ enum class EGuestOrderAcceptMode : uint8
 	AutoAccept UMETA(DisplayName = "自动接单"),
 	/** 客人坐下后等待玩家交互（E 键）接单，接单后才产生订单 */
 	NeedPlayerAccept UMETA(DisplayName = "需要玩家接单"),
-};
-
-/** 客人类型：普通客人 / 特殊客人（特殊客人完成订单给予更高声誉） */
-UENUM(BlueprintType)
-enum class EGuestType : uint8
-{
-	Normal  UMETA(DisplayName = "普通客人"),
-	Special UMETA(DisplayName = "特殊客人"),
 };
 
 /** 状态变化广播：传出状态 + 是否已吃饱（离场时区分“满意离开”与“等不及走了”） */
@@ -151,6 +144,24 @@ public:
 	/** 客人类型：普通 / 特殊（特殊客人完成订单获得更高声誉）。由 AGuestManager 按概率在生成时设置 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Guest")
 	EGuestType GuestType = EGuestType::Normal;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Shoot|Guest")
+	FName GuestProfileId;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Shoot|Guest")
+	FText GuestDisplayName;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Shoot|Guest")
+	EGuestGender GuestGender = EGuestGender::Unspecified;
+
+	UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly, Category="Shoot|Guest")
+	EGuestAge GuestAge = EGuestAge::Adult;
+
+	/** GetMesh() 始终负责播放共享动画；异骨架外观在这里显示。 */
+	UPROPERTY(Transient, BlueprintReadOnly, Category="Shoot|Guest")
+	TObjectPtr<class UPoseableMeshComponent> GuestAppearance;
+
+	void InitializeGuestProfile(FName Id, const FGuestProfileRow& Profile);
 
 	/** 当前排队序号（-1 表示未在队列中），由 AGuestManager 维护 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Guest")
@@ -351,6 +362,9 @@ public:
 	void OnReachLeavePoint();
 
 protected:
+	TSharedPtr<struct FGuestRetarget> GuestRetarget;
+	void UpdateGuestPose();
+
 	UPROPERTY(Transient)
 	TObjectPtr<const UOrderHandle> TableBill;
 	TWeakObjectPtr<AActor> CashRegister;
@@ -360,6 +374,12 @@ protected:
 	int32 BillStreak = 0;
 	void UpdateCheckoutQueue();
 	void UpdateReception(float DeltaSeconds);
+	bool FollowRoute(class USplineComponent* Route, float EndDistance, float DeltaSeconds);
+	void UpdateDeparture(float DeltaSeconds);
+	float RouteDistance = 0.f;
+	float RouteStalledTime = 0.f;
+	float BestWaypointDistance = BIG_NUMBER;
+	bool bFollowingDeparture = false;
 	void RequestSeatOnArrival();
 	UPROPERTY()
 	TObjectPtr<class USeatingLabelComponent> SeatSpeech;
@@ -378,6 +398,7 @@ protected:
 	TArray<TObjectPtr<class UStaticMeshComponent>> MenuPages;
 	TWeakObjectPtr<AShootCharacter> Host;
 	FVector ReceptionSpot = FVector::ZeroVector;
+	FVector ReceptionFront = FVector::ZeroVector;
 	float ReceptionYaw = 0.f;
 	float StateTime = 0.f;
 	float MovementCheck = 0.f;

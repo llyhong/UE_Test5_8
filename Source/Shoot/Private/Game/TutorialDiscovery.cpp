@@ -27,8 +27,7 @@ void ATutorialTaskManager::UpdateDiscoveryGuidance()
 	auto Point = [&](AActor* Actor)
 	{
 		if (!Actor) return;
-		bHasFocusTarget = true;
-		FocusLocation = Actor->GetActorLocation();
+		PointAt(Actor);
 	};
 	auto PointToGate = [&] { Point(UGameplayStatics::GetActorOfClass(this, AGateCounter::StaticClass())); };
 	if (AppliedDay == 1)

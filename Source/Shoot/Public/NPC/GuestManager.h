@@ -14,6 +14,7 @@ class UUserWidget;
 class UTexture2D;
 class USoundBase;
 class UBusinessSignWidget;
+class USplineComponent;
 
 /** 打烊收尾完成广播：已点菜的客人都处理完（上完菜 / 等待超时离场）后才触发，表示"真正打烊、可以结束这一天" */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnClosingFinishedSignature);
@@ -41,6 +42,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager")
 	TSubclassOf<AGuestCharacter> GuestClass;
 
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shoot|GuestManager", meta=(RequiredAssetDataTags="RowStructure=/Script/Shoot.GuestProfileRow"))
+	TObjectPtr<UDataTable> GuestProfileTable;
+
 	/** 客人生成点；若为空则使用管理器自身位置 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager")
 	FVector SpawnLocation = FVector::ZeroVector;
@@ -48,6 +52,28 @@ public:
 	/** 客人离场目标点（传给每个生成出的客人） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager")
 	FVector LeaveLocation = FVector::ZeroVector;
+
+	/** 进店路线。第一个点是出生点，最后一个点是门口队首，按行走方向编辑。 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|GuestManager|Routes")
+	TObjectPtr<USplineComponent> ArrivalSpline;
+
+	/** 离店路线。客人结账后先走到第一个点，到最后一个点后离场。 */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|GuestManager|Routes")
+	TObjectPtr<USplineComponent> DepartureSpline;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager|Routes")
+	bool bUseArrivalSpline = true;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager|Routes")
+	bool bUseDepartureSpline = true;
+
+	/** 门口单列队伍中相邻客人的中心间距，沿进店路线量取。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager|Queue", meta = (ClampMin = "1", Units = "cm"))
+	float QueueSpacing = 165.f;
+
+	USplineComponent* GetArrivalRoute() const;
+	USplineComponent* GetDepartureRoute() const;
+	int32 GetReceptionIndex(const AGuestCharacter* Guest, const AGuestCharacter*& Ahead) const;
 
 	/** 最大同时在场客人数量（基础值；实际容量还会叠加声誉与“新餐桌”道具加成） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager")
@@ -306,6 +332,12 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|GuestManager")
 	AGuestCharacter* SpawnGuest();
 
+	/** 指定顾客表行名，仍遵守营业状态、人数和间隔限制。 */
+	UFUNCTION(BlueprintCallable, Category="Shoot|GuestManager")
+	AGuestCharacter* SpawnGuestById(FName GuestProfileId);
+
+	FName ChooseGuestProfile(FName RequestedId) const;
+
 	/** 一次性连续生成最多 Count 个客人（仍受 MaxGuests 限制，满了即停）。供招揽台调用 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|GuestManager")
 	void SpawnGuestsBurst(int32 Count);
@@ -406,6 +438,7 @@ private:
 	{
 		float Hour = 0.f;
 		int32 Remaining = 0;
+		FName GuestProfileId;
 	};
 
 	/** 当天排程（已按时刻升序）；Remaining 用于容量不足时分批补上 */

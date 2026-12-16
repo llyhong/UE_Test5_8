@@ -462,6 +462,12 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 #include "UI/SeatingLabelComponent.h"
 #include "Game/BaseLevelBP.h"
 #include "NPC/GuestCharacter.h"
+#include "NPC/GuestManager.h"
+#include "Animation/AnimSequence.h"
+#include "Components/PoseableMeshComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
+#include "Materials/MaterialInterface.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Game/PlateSystem.h"
 #include "NPC/ChairSeat.h"
 #include "Components/ScrollBox.h"
@@ -647,6 +653,145 @@ namespace
 
 #include "UI/OrderHUDWidget.h"
 #include "Components/SizeBox.h"
+#include "Data/TutorialSpotlight.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTutorialSpotlightTest, "Shoot.Gameplay.TutorialSpotlight",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTutorialSpotlightTest::RunTest(const FString&)
+{
+	auto* Table = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialSpotlights"));
+	if (!TestNotNull(TEXT("Guide table loads"), Table)) return false;
+	const auto* Row = Table->FindRow<FTutorialSpotlight>(TEXT("MenuSign"), TEXT("Test"));
+	if (!TestNotNull(TEXT("MenuSign is a spotlight row"), Row)) return false;
+	FTutorialSpotlight Settings = *Row;
+	Settings.ComponentName = TEXT("MovingSign");
+	Settings.Offset = FVector(0, 0, 15);
+	FIsolatedUiWorld Fixture;
+	auto* Target = Fixture.World->SpawnActor<AActor>();
+	auto* Root = NewObject<USceneComponent>(Target);
+	Target->SetRootComponent(Root);
+	Root->RegisterComponent();
+	auto* Sign = NewObject<USceneComponent>(Target, Settings.ComponentName);
+	Sign->SetupAttachment(Root);
+	Sign->RegisterComponent();
+	Settings.TargetName = Target->GetFName();
+	TestTrue(TEXT("Resolve object name"), Settings.FindNamedActor(Fixture.World, FVector::ZeroVector) == Target);
+	Settings.TargetName = TEXT("GuideDoor");
+	Target->Tags.Add(Settings.TargetName);
+	auto* Anchor = Settings.FindAnchor(Settings.FindNamedActor(Fixture.World, FVector::ZeroVector));
+	if (!TestTrue(TEXT("Resolve tag and child component"), Anchor == Sign)) return false;
+	TestTrue(TEXT("Initial offset"), Settings.GetCenter(*Anchor).Equals(FVector(0, 0, 15)));
+	Target->SetActorLocation(FVector(400, -200, 10));
+	Sign->SetRelativeLocation(FVector(0, 30, 70));
+	TestTrue(TEXT("Anchor follows actor and component movement"), Settings.GetCenter(*Anchor).Equals(FVector(400, -170, 95)));
+	Target->Destroy();
+	TestNull(TEXT("Destroyed actor no longer matches"), Settings.FindNamedActor(Fixture.World, FVector::ZeroVector));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGuestProfilesTest, "Shoot.Gameplay.GuestProfiles",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FGuestProfilesTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture;
+	auto* Business = NewObject<UBusinessSimulation>(Fixture.Instance);
+	Fixture.Instance->businessSimulation = Business;
+	Business->TimeSystem = NewObject<UTimeSystem>(Business);
+	Business->TimeSystem->bIsBusinessOpen = true;
+	auto* ManagerClass = LoadClass<AGuestManager>(nullptr, TEXT("/Game/_Demo/Blueprints/Guest/BP_GuestManger.BP_GuestManger_C"));
+	auto* Walk = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/CropCharacters/Animations/A_Walk.A_Walk"));
+	auto* Ready = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/_Demo/GuestReception/A_SeatedReadyToOrder.A_SeatedReadyToOrder"));
+	auto* Eat = LoadObject<UAnimSequence>(nullptr, TEXT("/Game/_Demo/GuestReception/A_SeatedEating.A_SeatedEating"));
+	if (!ManagerClass || !Walk || !Ready || !Eat) return false;
+	TArray<AGuestCharacter*> Guests;
+	for (FName Id : {FName("NormalMale"), FName("XiaoYang"), FName("TaiShangLaoJun")})
+	{
+		auto* Manager = Fixture.World->SpawnActor<AGuestManager>(ManagerClass);
+		if (!Manager || !TestNotNull(TEXT("Default profile table"), Manager->GuestProfileTable.Get())) return false;
+		Manager->bShowDebugInfo = false;
+		Manager->SpecialGuestChance = Id == TEXT("NormalMale") ? 1.f : 0.f;
+		const FName RandomId = Manager->ChooseGuestProfile(NAME_None);
+		TestTrue(TEXT("Random type respects probability"), !RandomId.IsNone() && (RandomId == TEXT("NormalMale")) == (Manager->SpecialGuestChance == 0));
+		auto* Guest = Manager->SpawnGuestById(Id);
+		Guests.Add(Guest);
+		if (!TestNotNull(*Id.ToString(), Guest) || !TestNotNull(TEXT("Retarget mesh"), Guest->GuestAppearance.Get())) return false;
+		TestEqual(TEXT("Requested ID overrides random pool"), Guest->GuestProfileId, Id);
+		TestEqual(TEXT("Special reward eligibility"), Guest->GuestType == EGuestType::Special, Id != TEXT("NormalMale"));
+		const auto* Row = Manager->GuestProfileTable->FindRow<FGuestProfileRow>(Id, TEXT("Test"));
+		auto* Visible = Guest->GuestAppearance.Get();
+		auto* Driver = Guest->GetMesh();
+		TestTrue(TEXT("Shared driver is hidden and target is visible"), !Driver->IsVisible() && Visible->IsVisible());
+		TestTrue(TEXT("Selected mesh"), Visible->GetSkinnedAsset() == Row->Mesh.Get());
+		const auto Sample = [&](UAnimSequence* Clip, float Seconds, FName Joint)
+		{
+			Driver->PlayAnimation(Clip, false);
+			Driver->SetPosition(Seconds, false);
+			Driver->TickAnimation(0.f, false);
+			Driver->RefreshBoneTransforms();
+			const FVector P = Visible->GetSocketLocation(Row->BoneMap.FindChecked(Joint));
+			return Guest->GetActorTransform().InverseTransformPosition(P);
+		};
+		const FVector Foot = Sample(Walk, .2f, TEXT("foot_l"));
+		const FVector Step = Sample(Walk, .6f, TEXT("foot_l"));
+		const FVector Raised = Sample(Ready, .2f, TEXT("hand_r"));
+		const FVector Eating = Sample(Eat, .2f, TEXT("hand_r"));
+		AddInfo(FString::Printf(TEXT("%s feet %s -> %s, hands %s -> %s"), *Id.ToString(), *Foot.ToString(), *Step.ToString(), *Raised.ToString(), *Eating.ToString()));
+		TestTrue(TEXT("Stride is forward/back and within capsule height"), FMath::Abs(Foot.X-Step.X) > 4 && Foot.Z > -95 && Foot.Z < -30);
+		TestTrue(TEXT("Ready and eating gestures differ"), Raised.Z > Eating.Z + 5 && Raised.X > 0 && Raised.Size() < 120);
+	}
+	if (FParse::Param(FCommandLine::Get(), TEXT("GuestPreview")))
+	{
+		auto* Cap = NewObject<USceneCaptureComponent2D>(Fixture.World->SpawnActor<AActor>());
+		Cap->TextureTarget = NewObject<UTextureRenderTarget2D>();
+		Cap->TextureTarget->InitCustomFormat(1200, 1500, PF_B8G8R8A8, false);
+		Cap->CaptureSource = ESceneCaptureSource::SCS_BaseColor;
+		Cap->bCaptureEveryFrame = Cap->bCaptureOnMovement = false;
+		Cap->FOVAngle = 38;
+		Cap->RegisterComponent();
+		Cap->SetWorldLocationAndRotation(FVector(700,0,0), FRotator(0,180,0));
+		FAssetCompilingManager::Get().FinishAllCompilation();
+		int32 Height = 190;
+		for (auto* Clip : {Walk, Ready, Eat})
+		{
+			int32 Index = 0;
+			for (auto* Original : Guests)
+			{
+				auto* G = Fixture.World->SpawnActor<AGuestCharacter>(Original->GetClass());
+				const auto* Data = Original->Manager->GuestProfileTable->FindRow<FGuestProfileRow>(Original->GuestProfileId,TEXT("Test"));
+				G->InitializeGuestProfile(Original->GuestProfileId,*Data);
+				Original->SetActorHiddenInGame(true);
+				G->SetActorLocationAndRotation(FVector(0,145-145*Index++,Height),FRotator(0,-20,0));
+				FindFProperty<FBoolProperty>(G->GetClass(),TEXT("bIsSitting"))->SetPropertyValue_InContainer(G, Clip != Walk);
+				for (auto* Mat : G->GuestAppearance->GetMaterials()) if (Mat) Mat->EnsureIsComplete();
+				G->GetMesh()->PlayAnimation(Clip, false);
+				G->GetMesh()->SetPosition(.2f, false);
+				G->GetMesh()->TickAnimation(0.f, false);
+				G->GetMesh()->RefreshBoneTransforms();
+			}
+			Height -= 190;
+		}
+		{
+			UMaterialInterface::SubmitRemainingJobsForWorld(Fixture.World);
+			FAssetCompilingManager::Get().FinishAllCompilation();
+			Fixture.World->SendAllEndOfFrameUpdates();
+			FlushRenderingCommands();
+			Cap->CaptureScene();
+			FlushRenderingCommands();
+			FAssetCompilingManager::Get().FinishAllCompilation();
+			Fixture.World->SendAllEndOfFrameUpdates();
+			FlushRenderingCommands();
+			Cap->CaptureScene();
+			FlushRenderingCommands();
+			FImage Image;
+			if (FImageUtils::GetRenderTargetImage(Cap->TextureTarget, Image))
+			{
+				FImageCore::SetAlphaOpaque(Image);
+				FImageUtils::SaveImageByExtension(*(FPaths::ProjectSavedDir() / TEXT("GuestRetargetPreview.png")), Image);
+			}
+		}
+	}
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOrderPosterWarningTest, "Shoot.UI.OrderPosterDeadlineAndIngredients",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

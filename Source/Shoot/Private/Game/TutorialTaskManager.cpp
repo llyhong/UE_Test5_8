@@ -100,6 +100,8 @@ void ATutorialTaskManager::BeginPlay()
 		TaskTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialTasks"));
 	}
 
+	if (!SpotlightTable)
+		SpotlightTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialSpotlights"), nullptr, LOAD_NoWarn);
 	InitDelay = 0.4f;
 	PollAccum = PollInterval;
 
@@ -414,6 +416,7 @@ void ATutorialTaskManager::ResetRuntimeState()
 	PrevHeldItemID.Reset();
 	FocusHint = FText::GetEmpty();
 	FocusLocation = FVector::ZeroVector;
+	FocusActor.Reset();
 	bHasFocusTarget = false;
 	ServeBaseline = 0;
 	TrashBaseline = 0;
@@ -1180,7 +1183,8 @@ FName ATutorialTaskManager::GetConversationCue() const
 {
 	if (!bEnable || GuideName.IsEmpty() || AppliedDay != GetCurrentDay()) return NAME_None;
 	const auto* Task = ActiveTasks.FindByPredicate([](const FActiveTask& T) { return !T.bDone; });
-	if (!Task) return NAME_None;
+	// An action may advance the task between focus polling and dialogue playback.
+	if (!Task || Task->Row.StepOrder != FocusStepOrder) return NAME_None;
 	switch (Task->Row.TaskType)
 	{
 	case ETutorialTaskType::ViewDailyMenu: return TEXT("MenuSign");
@@ -1211,13 +1215,21 @@ void ATutorialTaskManager::Say(const TCHAR* Name, const TCHAR* Line)
 	GuideLine = Line;
 }
 
+void ATutorialTaskManager::PointAt(AActor* Target)
+{
+	FocusActor = Target;
+	bHasFocusTarget = IsValid(Target);
+}
+
 void ATutorialTaskManager::UpdateFocusTarget()
 {
+	FocusActor.Reset();
 	GuideName.Reset();
 	GuideLine.Reset();
 	bHasFocusTarget = false;
 	FocusHint = FText::GetEmpty();
 	const auto* Current = ActiveTasks.FindByPredicate([](const FActiveTask& T){ return !T.bDone; });
+	FocusStepOrder = Current ? Current->Row.StepOrder : INDEX_NONE;
 	if ((AppliedDay == 2 && UsesDiscoveryLesson()) || (Current && Current->Row.TaskType >= ETutorialTaskType::ViewDailyMenu))
 	{
 		UpdateDiscoveryGuidance();
@@ -1244,8 +1256,7 @@ void ATutorialTaskManager::UpdateFocusTarget()
 				Gate = *It;
 		if (Gate)
 		{
-			FocusLocation = Gate->GetActorLocation();
-			bHasFocusTarget = true;
+			PointAt(Gate);
 		}
 		return;
 	}
@@ -1295,7 +1306,7 @@ void ATutorialTaskManager::UpdateFocusTarget()
 			{
 				if (AppliedDay == 1) Say(TEXT("小杨"), TEXT("这边！我想好吃什么了。"));
 				FocusHint = FText::FromString(TEXT("有客人举手了，走到那把椅子旁接单。"));
-				if (Task.Row.bShowNavigation) { FocusLocation = ReadySeat->GetActorLocation(); bHasFocusTarget = true; }
+				if (Task.Row.bShowNavigation) PointAt(ReadySeat);
 			}
 			else if (bGoingToSeat)
 			{
@@ -1305,7 +1316,7 @@ void ATutorialTaskManager::UpdateFocusTarget()
 			else if (AtDoor)
 			{
 				if (AppliedDay == 1) Say(TEXT("小杨"), TEXT("真开门了？我带着狗，一个位子就行。"));
-				if (Task.Row.bShowNavigation) { FocusLocation = AtDoor->GetActorLocation(); bHasFocusTarget = true; }
+				if (Task.Row.bShowNavigation) PointAt(AtDoor);
 			}
 			return;
 		}
@@ -1333,8 +1344,7 @@ void ATutorialTaskManager::UpdateFocusTarget()
 				FocusHint = HasDirtyPlateInHand()
 					? NSLOCTEXT("Tutorial", "ReturnFirstPlate", "到洗碗机按 E 放回空碟")
 					: NSLOCTEXT("Tutorial", "CollectFirstPlate", "在餐桌旁按 E 收碟");
-				FocusLocation = Target->GetActorLocation();
-				bHasFocusTarget = true;
+				PointAt(Target);
 			}
 			else
 			{
@@ -1392,8 +1402,7 @@ void ATutorialTaskManager::UpdateFocusTarget()
 		}
 		if (AActor* Target = FindTargetActor(Task))
 		{
-			FocusLocation = Target->GetActorLocation();
-			bHasFocusTarget = true;
+			PointAt(Target);
 			FocusHint = Task.Row.HintText.IsEmpty() ? Task.Row.Description : Task.Row.HintText;
 			return;
 		}
@@ -1460,7 +1469,8 @@ bool ATutorialTaskManager::GetFocusTargetLocation(FVector& OutLocation) const
 	{
 		return false;
 	}
-	OutLocation = FocusLocation;
+	if (FocusActor.IsStale()) return false;
+	OutLocation = FocusActor.IsValid() ? FocusActor->GetActorLocation() : FocusLocation;
 	return true;
 }
 

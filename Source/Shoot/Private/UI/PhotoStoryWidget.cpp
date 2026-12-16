@@ -1,5 +1,6 @@
 #include "UI/PhotoStoryWidget.h"
 #include "Blueprint/GameViewportSubsystem.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -14,6 +15,13 @@
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Layout/SSpacer.h"
+
+namespace
+{
+	// Shared 1600 x 900 design coordinates for both the story and the in-world guide.
+	const FSlateRect SkipBounds(1376.f, 7.f, 1572.f, 53.f);
+	constexpr float CoveredAt = .45f;
+}
 
 TSharedRef<SWidget> UPhotoStoryWidget::RebuildWidget()
 {
@@ -122,6 +130,11 @@ void UPhotoStoryWidget::Advance(bool bSecond)
 		ShowLine();
 		return;
 	}
+	FinishDialogue(false);
+}
+
+void UPhotoStoryWidget::FinishDialogue(bool bSkip)
+{
 	auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
 	if (!GuideCue.IsNone())
 	{
@@ -137,6 +150,7 @@ void UPhotoStoryWidget::Advance(bool bSecond)
 		GI->SaveGameData();
 	if (!bReadingAlbum && Scene == EPhotoScene::Home)
 	{
+		bFastReveal = bSkip;
 		RevealTime = 0.f;
 		if (auto* PC = GetOwningPlayer()) PC->bShowMouseCursor = false;
 		return;
@@ -147,7 +161,9 @@ void UPhotoStoryWidget::Advance(bool bSecond)
 void UPhotoStoryWidget::TickOpeningReveal(float Delta)
 {
 	// Slate time keeps moving while the restaurant and player input are paused.
-	RevealTime += Delta;
+	RevealTime += Delta * (bFastReveal ? 4.f : 1.f);
+	// A skip can start on the fridge shot. Restore the player camera under the veil.
+	if (RevealTime >= CoveredAt && Camera.IsValid()) EndShot();
 	constexpr float HudStart = 1.55f;
 	constexpr float FinishAt = 2.1f;
 	if (RevealTime < HudStart) return;
@@ -192,6 +208,14 @@ void UPhotoStoryWidget::EndShot()
 	if (!Camera.IsValid()) return;
 	if (auto* PC = GetOwningPlayer(); PC && PC->GetViewTarget() == Camera.Get())
 	{
+		if (!GuideCue.IsNone() && !bPlaying && !GetWorld()->bIsTearingDown)
+		{
+			PC->SetViewTargetWithBlend(PreviousTarget.IsValid() ? PreviousTarget.Get() : PC->GetPawn(),
+				.32f, VTBlend_EaseInOut, 2.f, true);
+			Camera->SetLifeSpan(.45f);
+			Camera.Reset();
+			return;
+		}
 		PC->SetViewTarget(PreviousTarget.IsValid() ? PreviousTarget.Get() : PC->GetPawn());
 		if (PC->PlayerCameraManager) PC->PlayerCameraManager->UpdateCamera(0.f);
 	}
@@ -208,6 +232,12 @@ void UPhotoStoryWidget::NativeTick(const FGeometry& Geometry, float Delta)
 		return;
 	}
 	Elapsed += Delta;
+	if (!GuideCue.IsNone())
+	{
+		if ((bRetryTarget || !SpotlightAnchor.IsValid()) && Elapsed >= RetryAt) BindSpotlight();
+		if (Index == 1) UpdateGuideCamera();
+		return;
+	}
 	if (Camera.IsValid() && GetOwningPlayer() && GetOwningPlayer()->PlayerCameraManager)
 	{
 		const float T = FMath::SmoothStep(0.f, 3.f, Elapsed);
@@ -220,6 +250,11 @@ FReply UPhotoStoryWidget::NativeOnKeyDown(const FGeometry& Geometry, const FKeyE
 {
 	if (!bPlaying || RevealTime >= 0.f || Event.IsRepeat()) return FReply::Handled();
 	const FKey Key = Event.GetKey();
+	if (!bReadingAlbum && (Key == EKeys::F || Key == EKeys::Gamepad_FaceButton_Top))
+	{
+		FinishDialogue(true);
+		return FReply::Handled();
+	}
 	if (Key == EKeys::Left || Key == EKeys::Gamepad_DPad_Left) bSecondSelected = false;
 	if (Key == EKeys::Right || Key == EKeys::Gamepad_DPad_Right) bSecondSelected = true;
 	if (Key == EKeys::SpaceBar || Key == EKeys::Enter || Key == EKeys::Gamepad_FaceButton_Bottom)
@@ -242,7 +277,8 @@ FReply UPhotoStoryWidget::NativeOnMouseButtonDown(const FGeometry& Geometry, con
 		const FVector2D Size = Geometry.GetLocalSize();
 		const float Scale = FMath::Min(Size.X / 1600., Size.Y / 900.);
 		const FVector2D Point = (Geometry.AbsoluteToLocal(Event.GetScreenSpacePosition()) - Size * .5) / Scale + FVector2D(800,450);
-		if (!Lines[Index].Alternative) Advance(false);
+		if (!bReadingAlbum && SkipBounds.ContainsPoint(FVector2f(Point))) FinishDialogue(true);
+		else if (!Lines[Index].Alternative) Advance(false);
 		else if (Point.Y >= 812 && Point.Y <= 876)
 		{
 			if (Point.X >= 930 && Point.X <= 1190) Advance(false);
@@ -256,7 +292,6 @@ int32 UPhotoStoryWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Ge
 	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const
 {
 	if (!bPlaying || !Lines.IsValidIndex(Index)) return Layer;
-	if (!GuideCue.IsNone()) return DrawGuide(Geometry, Elements, Layer);
 	const FVector2f Size(Geometry.GetLocalSize());
 	const float Scale = FMath::Min(Size.X / 1600.f, Size.Y / 900.f);
 	const FVector2f Origin = Size * .5f - FVector2f(800,450) * Scale;
@@ -277,7 +312,21 @@ int32 UPhotoStoryWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Ge
 	const FLinearColor Ink = FLinearColor::FromSRGBColor(FColor(22,44,43));
 	const FLinearColor Paper = FLinearColor::FromSRGBColor(FColor(255,249,226));
 	const FLinearColor Gold = FLinearColor::FromSRGBColor(FColor(255,203,111));
-	constexpr float CoveredAt = .45f;
+	const auto DrawSkip = [&]()
+	{
+		if (bReadingAlbum || RevealTime >= 0.f) return;
+		static const FSlateRoundedBoxBrush Pill(FLinearColor::White, 23.f);
+		FSlateDrawElement::MakeBox(Elements, ++Layer, Place(SkipBounds.Left, SkipBounds.Top,
+			SkipBounds.GetSize().X, SkipBounds.GetSize().Y), &Pill, ESlateDrawEffect::None,
+			FLinearColor::FromSRGBColor(FColor(51,78,73)));
+		Label(SkipBounds.Left + 22, 14, TEXT("F  ·  跳过剧情"), 17, Paper);
+	};
+	if (!GuideCue.IsNone())
+	{
+		Layer = DrawGuide(Geometry, Elements, Layer);
+		DrawSkip();
+		return Layer;
+	}
 	const auto DrawVeil = [&](float Alpha)
 	{
 		if (Alpha > 0.f)
@@ -306,7 +355,8 @@ int32 UPhotoStoryWidget::NativePaint(const FPaintArgs& Args, const FGeometry& Ge
 	}
 	Rect(-2000,-1000,5600,1060,Ink);
 	Label(108,12,Title,19,Paper);
-	Label(1380,12,FString::Printf(TEXT("%02d  /  %02d"), Index+1, Lines.Num()),18,Gold);
+	Label(bReadingAlbum ? 1380 : 1210,12,FString::Printf(TEXT("%02d  /  %02d"), Index+1, Lines.Num()),18,Gold);
+	DrawSkip();
 	Rect(-2000,658,5600,1300,Ink);
 	Rect(110,658,110,5,Gold);
 	Label(110,676,Line.Speaker,21,Gold);

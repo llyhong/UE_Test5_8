@@ -232,7 +232,7 @@ bool ATutorialTaskManager::ResolveIngredientRoute(int32 ItemID, bool bMustStore,
 	const TCHAR* Name = ItemID == 0 ? TEXT("番茄") : TEXT("鸡蛋");
 	auto Point = [&](AActor* Actor)
 	{
-		if (Actor) { FocusLocation = Actor->GetActorLocation(); bHasFocusTarget = true; }
+		if (Actor) PointAt(Actor);
 		return Actor != nullptr;
 	};
 	auto Warehouse = [&]() -> AActor*

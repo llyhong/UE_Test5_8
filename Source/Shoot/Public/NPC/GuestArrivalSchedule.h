@@ -33,6 +33,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestArrival", meta = (ClampMin = "1", ClampMax = "10"))
 	int32 Count = 1;
 
+	/** 对应顾客表行名，留空按普通/特殊概率和行权重随机。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestArrival")
+	FName GuestProfileId;
+
 	/** 备注（仅编辑时查看，运行时不使用） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestArrival")
 	FString Note;

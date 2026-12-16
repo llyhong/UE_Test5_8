@@ -96,12 +96,13 @@ void ABaseLevelBP::BeginPlay()
 #if WITH_EDITOR
 			if (FParse::Param(FCommandLine::Get(), TEXT("PhotoStoryPreview")) && !GIsEditor)
 			{
-				FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this, [this, Step = 0, GuideStep = 0, bCapture = true](float) mutable
+				FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateWeakLambda(this,
+					[this, Step = 0, GuideStep = 0, bCapture = true, CapturedWidget = TWeakObjectPtr<UPhotoStoryWidget>()](float) mutable
 				{
 					auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
 					if (!GI || !GI->bUseTemporaryKitchenProgress || !GI->curSaveGameData) return false;
 					auto& Progress = GI->curSaveGameData->PhotoStory;
-					if (++Step > 110 || Progress.Next == EPhotoScene::Complete)
+					if (++Step > 170 || Progress.Next == EPhotoScene::Complete)
 					{
 						UE_LOG(LogTemp, Display, TEXT("[PhotoStoryPreview] Final scene %d, paused %d"), int32(Progress.Next), GetWorld()->IsPaused());
 						FPlatformMisc::RequestExit(false);
@@ -114,6 +115,11 @@ void ABaseLevelBP::BeginPlay()
 					}
 					else if (StoryWidget && StoryWidget->IsInViewport())
 					{
+						if (CapturedWidget.Get() != StoryWidget)
+						{
+							CapturedWidget = StoryWidget;
+							bCapture = true;
+						}
 						if (bCapture)
 						{
 							FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots") /
@@ -125,12 +131,20 @@ void ABaseLevelBP::BeginPlay()
 							{
 								FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(K, FModifierKeysState(), 0, false, 0, 0));
 							};
-							if (Progress.Next == EPhotoScene::Meat || Progress.Next == EPhotoScene::Egg) Key(EKeys::Right);
-							Key(EKeys::Enter);
+							if (FParse::Param(FCommandLine::Get(), TEXT("SkipStoryShots"))
+								&& (Progress.Next != EPhotoScene::Home || Step >= 9))
+							{
+								Key(Progress.Next == EPhotoScene::Li ? EKeys::Gamepad_FaceButton_Top : EKeys::F);
+							}
+							else
+							{
+								if (Progress.Next == EPhotoScene::Meat || Progress.Next == EPhotoScene::Egg) Key(EKeys::Right);
+								Key(EKeys::Enter);
+							}
 						}
 						bCapture = !bCapture;
 					}
-					else if (Progress.Next == EPhotoScene::Yang && GuideStep < 16 && GI->businessSimulation
+					else if (Progress.Next == EPhotoScene::Yang && GuideStep < 19 && GI->businessSimulation
 						&& GI->businessSimulation->TimeSystem && FParse::Param(FCommandLine::Get(), TEXT("GuideShots")))
 					{
 						auto* Time = GI->businessSimulation->TimeSystem.Get();
@@ -142,9 +156,9 @@ void ABaseLevelBP::BeginPlay()
 						++GuideStep;
 						if (GuideStep == 4) ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::ViewDailyMenu, -1);
 						if (GuideStep == 7) Time->OpenBusiness();
-						if (GuideStep == 9) ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::AcceptOrder, -1);
-						if (GuideStep == 12) Time->Day = 2; // Preview only: no real checkout or settlement.
-						if (GuideStep == 3 || GuideStep == 6 || GuideStep == 8 || GuideStep == 11 || GuideStep == 16)
+						if (GuideStep == 11) ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::AcceptOrder, -1);
+						if (GuideStep == 15) Time->Day = 2; // Preview only: no real checkout or settlement.
+						if (GuideStep == 3 || GuideStep == 6 || GuideStep == 8 || GuideStep == 14 || GuideStep == 19)
 							FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots") /
 								FString::Printf(TEXT("Guide_%02d.png"), GuideStep), true, false);
 					}

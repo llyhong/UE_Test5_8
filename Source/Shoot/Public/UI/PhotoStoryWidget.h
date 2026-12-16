@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
 #include "Game/PhotoStory.h"
+#include "Data/TutorialSpotlight.h"
 #include "PhotoStoryWidget.generated.h"
 
 class ACameraActor;
@@ -41,6 +42,7 @@ private:
 	void BuildScript();
 	void ShowLine();
 	void Advance(bool bSecond);
+	void FinishDialogue(bool bSkip);
 	void SetUpShot();
 	void EndShot();
 	void TickOpeningReveal(float Delta);
@@ -49,7 +51,17 @@ private:
 	FString GuideName;
 	FString GuideText;
 	FString GuideHint;
-	TOptional<FVector> SpotlightTarget;
+	FTutorialSpotlight Spotlight;
+	TWeakObjectPtr<ATutorialTaskManager> GuideManager;
+	TWeakObjectPtr<USceneComponent> SpotlightAnchor;
+	float RetryAt = 0.f;
+	bool bRetryTarget = false;
+	void BindSpotlight();
+	void UpdateGuideCamera();
+	float GuidePanStart = 0.f;
+	FVector GuideEye = FVector::ZeroVector;
+	FVector GuideViewOffset = FVector::ZeroVector;
+	bool GetSpotlightPosition(FVector& Out) const;
 	FSlateBrush SpotlightMask;
 
 	EPhotoScene Scene = EPhotoScene::Home;
@@ -58,6 +70,7 @@ private:
 	int32 Index = 0;
 	float Elapsed = 0;
 	float RevealTime = -1.f;
+	bool bFastReveal = false;
 	bool bReadingAlbum = false;
 	bool bPlaying = false;
 	bool bHint = false;

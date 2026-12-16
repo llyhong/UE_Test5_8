@@ -1,4 +1,6 @@
 #include "NPC/GuestCharacter.h"
+#include "NPC/GuestManager.h"
+#include "Components/SplineComponent.h"
 #include "UI/SeatingLabelComponent.h"
 #include "NPC/ChairSeat.h"
 #include "NPC/GuestAIController.h"
@@ -30,35 +32,26 @@ void AGuestCharacter::AwaitReception()
 	SetActorTickEnabled(true);
 	bArrivedAtDoor = false;
 	MovementCheck = 0.f;
+	RouteDistance = 0.f;
+	BestWaypointDistance = BIG_NUMBER;
+	RouteStalledTime = 0.f;
+	ReceptionFront = GetActorLocation();
+	ReceptionYaw = GetActorRotation().Yaw;
+	if (IsValid(Manager) && Manager->GetArrivalRoute())
+	{
+		// If the host disconnected, walk back to the door instead of restarting at the spawn point.
+		if (bRangBell) RouteDistance = Manager->GetArrivalRoute()->GetSplineLength();
+		return;
+	}
 	for (TActorIterator<AGateCounter> Gate(GetWorld()); Gate; ++Gate)
 	{
 		const FVector Door = Gate->GetActorLocation();
 		FVector Outside = (GetActorLocation() - Door).GetSafeNormal2D();
 		if (Outside.IsNearlyZero()) Outside = Gate->GetActorForwardVector();
-		// Give each arrival a free standing spot across the entrance.
-		ReceptionSpot = Door + Outside * 95.f;
-		const FVector Across(-Outside.Y, Outside.X, 0);
-		for (int32 Slot = 0; Slot < 10; ++Slot)
-		{
-			const int32 Row = Slot / 2;
-			FVector Candidate = Door + Outside * (95.f + Row * 165.f) + Across * (Slot % 2) * 165.f;
-			FNavLocation Nav;
-			auto* NavSys = UNavigationSystemV1::GetCurrent(GetWorld());
-			if (!NavSys || !NavSys->ProjectPointToNavigation(Candidate, Nav, FVector(130,130,450))) continue;
-			bool bOccupied = false;
-			for (TActorIterator<AGuestCharacter> Other(GetWorld()); Other; ++Other)
-				if (*Other != this && Other->GuestState == EGuestState::AwaitingHost
-					&& FVector::DistSquared2D(Nav.Location, Other->ReceptionSpot) < FMath::Square(150.f))
-				{ bOccupied = true; break; }
-			if (!bOccupied) { ReceptionSpot = Nav.Location; break; }
-		}
+		ReceptionFront = Door + Outside * 95.f;
 		ReceptionYaw = (-Outside).Rotation().Yaw;
-		UE_LOG(LogTemp, Warning, TEXT("[Reception] %s 找到门 %s spot=%s"), *GetName(), *Gate->GetName(), *ReceptionSpot.ToString());
-		return;
+		break;
 	}
-	UE_LOG(LogTemp, Warning, TEXT("[Reception] %s 场景里没有 AGateCounter，走原地兜底"), *GetName());
-	ReceptionSpot = GetActorLocation();
-	ReceptionYaw = GetActorRotation().Yaw;
 }
 
 bool AGuestCharacter::Follows(const AShootCharacter* Player) const
@@ -80,8 +73,16 @@ void AGuestCharacter::RequestSeatOnArrival()
 
 bool AGuestCharacter::CanGreet(const AShootCharacter* Player) const
 {
-	return IsValid(Player) && GuestState == EGuestState::AwaitingHost && bArrivedAtDoor
-		&& FVector::DistSquared(GetActorLocation(), Player->GetActorLocation()) <= FMath::Square(170.f);
+	if (!IsValid(Player) || GuestState != EGuestState::AwaitingHost || !bArrivedAtDoor) return false;
+	const AGuestCharacter* Ahead = nullptr;
+	if (IsValid(Manager))
+	{
+		if (Manager->GetReceptionIndex(this, Ahead) != 0) return false;
+		// The previous head may have been greeted this frame, before we started moving up.
+		const USplineComponent* Route = Manager->GetArrivalRoute();
+		if (Route && RouteDistance < Route->GetSplineLength()) return false;
+	}
+	return FVector::DistSquared(GetActorLocation(), Player->GetActorLocation()) <= FMath::Square(170.f);
 }
 
 bool AGuestCharacter::Greet(AShootCharacter* Player)
@@ -140,6 +141,64 @@ void AGuestCharacter::HideSeatSpeech()
 	SeatSpeech->ClearLabel();
 }
 
+bool AGuestCharacter::FollowRoute(USplineComponent* Route, float EndDistance, float DeltaSeconds)
+{
+	auto* AI = Cast<AGuestAIController>(GetController());
+	if (!AI) return false;
+	MovementCheck -= DeltaSeconds;
+	RouteStalledTime += DeltaSeconds;
+	// Keep an arc-length cursor. A nearest-point search could jump across a hairpin or crossing.
+	RouteDistance = FMath::Min(RouteDistance, EndDistance);
+	if (Route)
+		ReceptionSpot = Route->GetLocationAtDistanceAlongSpline(RouteDistance, ESplineCoordinateSpace::World);
+
+	// MoveTo projects onto navigation. Near a curb, compare against that reachable point as well.
+	float Remaining = FVector::Dist2D(GetActorLocation(), ReceptionSpot);
+	if (Remaining > 10.f && MovementCheck <= 0.f && AI->GetMoveStatus() == EPathFollowingStatus::Idle)
+	{
+		FNavLocation Projected;
+		auto* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
+		if (Nav && Nav->ProjectPointToNavigation(ReceptionSpot, Projected, FVector(50, 50, 250)))
+			Remaining = FMath::Min(Remaining, float(FVector::Dist2D(GetActorLocation(), Projected.Location)));
+	}
+	if (Remaining < BestWaypointDistance - 2.f)
+	{
+		BestWaypointDistance = Remaining;
+		RouteStalledTime = 0.f;
+	}
+	if (Remaining <= (RouteDistance < EndDistance ? 24.f : 10.f))
+	{
+		if (!Route || RouteDistance >= EndDistance)
+		{
+			if (AI->GetMoveStatus() != EPathFollowingStatus::Idle) AI->StopMovement();
+			return true;
+		}
+		RouteDistance = FMath::Min(RouteDistance + 65.f, EndDistance);
+		ReceptionSpot = Route->GetLocationAtDistanceAlongSpline(RouteDistance, ESplineCoordinateSpace::World);
+		BestWaypointDistance = BIG_NUMBER;
+		RouteStalledTime = 0.f;
+		MovementCheck = 0.f;
+	}
+	if (MovementCheck <= 0.f)
+	{
+		AI->MoveToLocation(ReceptionSpot, 4.f, false, true, true, false, nullptr, false);
+		MovementCheck = 1.f;
+	}
+	return false;
+}
+
+void AGuestCharacter::UpdateDeparture(float DeltaSeconds)
+{
+	USplineComponent* Route = IsValid(Manager) ? Manager->GetDepartureRoute() : nullptr;
+	// Apply the timeout only to stalled movement. Long authored paths can take more than ten seconds.
+	if (!Route || !GetController() || FollowRoute(Route, Route->GetSplineLength(), DeltaSeconds)
+		|| RouteStalledTime >= 10.f)
+	{
+		bFollowingDeparture = false;
+		OnReachLeavePoint();
+	}
+}
+
 void AGuestCharacter::UpdateReception(float DeltaSeconds)
 {
 	StateTime += DeltaSeconds;
@@ -160,32 +219,43 @@ void AGuestCharacter::UpdateReception(float DeltaSeconds)
 	if (GuestState != EGuestState::AwaitingHost && GuestState != EGuestState::FollowingHost) return;
 	auto* AI = Cast<AGuestAIController>(GetController());
 	if (!AI) return;
-	MovementCheck -= DeltaSeconds;
 	if (GuestState == EGuestState::AwaitingHost)
 	{
-		if (!bArrivedAtDoor)
+		const AGuestCharacter* Ahead = nullptr;
+		const int32 Index = IsValid(Manager) ? Manager->GetReceptionIndex(this, Ahead) : 0;
+		const float Spacing = IsValid(Manager) ? FMath::Max(1.f, Manager->QueueSpacing) : 165.f;
+		USplineComponent* Route = IsValid(Manager) ? Manager->GetArrivalRoute() : nullptr;
+		float Slot = 0.f;
+		if (Route)
 		{
-			if (FVector::Dist2D(GetActorLocation(), ReceptionSpot) <= 18.f)
-			{
-				bArrivedAtDoor = true;
-				AI->StopMovement();
-				if (!bRangBell) RequestSeatOnArrival();
-				if (!bRangBell && EntranceBell) UGameplayStatics::PlaySound2D(this, EntranceBell, 0.65f);
-				bRangBell = true;
-			}
-			else if (MovementCheck <= 0.f)
-			{
-				MovementCheck = 1.f;
-				if (AI->GetMoveStatus() != EPathFollowingStatus::Moving)
-				{
-					UE_LOG(LogTemp, Warning, TEXT("[Reception] %s 发起 MoveTo %s dist=%.0f"), *GetName(), *ReceptionSpot.ToString(), FVector::Dist2D(GetActorLocation(), ReceptionSpot));
-					AI->MoveToLocation(ReceptionSpot, 6.f, false, true, true);
-				}
-			}
+			Slot = FMath::Max(0.f, Route->GetSplineLength() - Index * Spacing);
+			ReceptionYaw = Route->GetDirectionAtDistanceAlongSpline(Slot, ESplineCoordinateSpace::World).Rotation().Yaw;
 		}
-		else SetActorRotation(FRotator(0, ReceptionYaw + 20.f * FMath::Sin(StateTime * 1.4f), 0));
+		else
+		{
+			ReceptionSpot = ReceptionFront - FRotator(0, ReceptionYaw, 0).Vector() * (Index * Spacing);
+		}
+		// Do not catch up to someone still walking to their slot.
+		const float Limit = Ahead && Route ? FMath::Clamp(Ahead->RouteDistance - Spacing, 0.f, Slot) : Slot;
+		bArrivedAtDoor = FollowRoute(Route, Limit, DeltaSeconds) && Limit >= Slot;
+		if (bArrivedAtDoor) RouteStalledTime = 0.f;
+		if (!Ahead && RouteStalledTime > 20.f)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[Reception] %s cannot reach %s. Check the entry spline and NavMesh."),
+				*GetName(), *ReceptionSpot.ToString());
+			StartLeaving();
+			return;
+		}
+		if (bArrivedAtDoor)
+		{
+			if (!bRangBell) RequestSeatOnArrival();
+			if (!bRangBell && EntranceBell) UGameplayStatics::PlaySound2D(this, EntranceBell, 0.65f);
+			bRangBell = true;
+			SetActorRotation(FRotator(0, ReceptionYaw + 20.f * FMath::Sin(StateTime * 1.4f), 0));
+		}
 		return;
 	}
+	MovementCheck -= DeltaSeconds;
 	AShootCharacter* Player = Host.Get();
 	if (!IsValid(Player) || !Player->GetController()) { AwaitReception(); return; }
 	const float Nod = FMath::Clamp(StateTime / 0.4f, 0.f, 1.f);

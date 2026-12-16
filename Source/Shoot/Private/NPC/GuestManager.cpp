@@ -4,6 +4,8 @@
 #include "NPC/GuestCharacter.h"
 #include "NPC/ChairSeat.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/SplineComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -41,6 +43,19 @@ AGuestManager::AGuestManager()
 	PrimaryActorTick.bCanEverTick = true;
 	PrimaryActorTick.bStartWithTickEnabled = false;
 
+	SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("RouteRoot")));
+	ArrivalSpline = CreateDefaultSubobject<USplineComponent>(TEXT("ArrivalSpline"));
+	DepartureSpline = CreateDefaultSubobject<USplineComponent>(TEXT("DepartureSpline"));
+	ArrivalSpline->SetupAttachment(RootComponent);
+	DepartureSpline->SetupAttachment(RootComponent);
+	// Local, ground-level defaults for Kitchen_New. Only seed the templates, never overwrite edited points.
+	ArrivalSpline->SetSplinePoints({{0, 0, -70}, {-850, 100, -70}, {-1662, 359, -70}}, ESplineCoordinateSpace::Local);
+	DepartureSpline->SetSplinePoints({{-1662, 480, -70}, {-850, 625, -70}, {0, 710, -70}}, ESplineCoordinateSpace::Local);
+	ArrivalSpline->SetUnselectedSplineSegmentColor(FLinearColor::Green);
+	DepartureSpline->SetUnselectedSplineSegmentColor(FLinearColor(1.f, 0.3f, 0.f));
+
+	GuestProfileTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/DT_GuestProfiles.DT_GuestProfiles"), nullptr, LOAD_NoWarn);
+
 	static ConstructorHelpers::FClassFinder<UUserWidget> BannerClass(TEXT("/Game/_Demo/Blueprints/UI_2D/WBP_EventBanner"));
 	RushBannerClass = BannerClass.Class;
 	static ConstructorHelpers::FObjectFinder<UTexture2D> BannerIcon(TEXT("/Game/_Demo/Textures/ICON/T_Event_Rush"));
@@ -62,6 +77,35 @@ AGuestManager::AGuestManager()
 
 	// 开店前期逐位来客：1、1、1、2、1、2，走完才进入常规波峰节奏
 	EarlyArrivalPattern = {1, 1, 1, 2, 1, 2};
+}
+
+USplineComponent* AGuestManager::GetArrivalRoute() const
+{
+	return bUseArrivalSpline && IsValid(ArrivalSpline) && ArrivalSpline->GetSplineLength() > 1.f
+		? ArrivalSpline.Get() : nullptr;
+}
+
+USplineComponent* AGuestManager::GetDepartureRoute() const
+{
+	return bUseDepartureSpline && IsValid(DepartureSpline) && DepartureSpline->GetSplineLength() > 1.f
+		? DepartureSpline.Get() : nullptr;
+}
+
+int32 AGuestManager::GetReceptionIndex(const AGuestCharacter* Guest, const AGuestCharacter*& Ahead) const
+{
+	// ActiveGuests keeps spawn order. A greeted or removed guest immediately frees their spot.
+	Ahead = nullptr;
+	int32 Index = 0;
+	for (const AGuestCharacter* Other : ActiveGuests)
+	{
+		if (Other == Guest) break;
+		if (IsValid(Other) && Other->GuestState == EGuestState::AwaitingHost)
+		{
+			Ahead = Other;
+			++Index;
+		}
+	}
+	return Index;
 }
 
 void AGuestManager::BeginPlay()
@@ -754,6 +798,20 @@ void AGuestManager::DrawQueueDebug()
 		return;
 	}
 
+	if (const USplineComponent* Route = GetArrivalRoute())
+	{
+		int32 Index = 0;
+		for (const AGuestCharacter* Guest : ActiveGuests)
+		{
+			if (!IsValid(Guest) || Guest->GuestState != EGuestState::AwaitingHost) continue;
+			const float Distance = FMath::Max(0.f, Route->GetSplineLength() - Index * FMath::Max(1.f, QueueSpacing));
+			const FVector Target = Route->GetLocationAtDistanceAlongSpline(Distance, ESplineCoordinateSpace::World);
+			DrawDebugSphere(World, Target, QueueDebugSphereRadius, 12, FColor::Green);
+			DrawDebugString(World, Target + FVector(0, 0, 200),
+				FString::Printf(TEXT("#%d"), ++Index), nullptr, FColor::Green, -1.f, true);
+		}
+		if (WaitingQueue.IsEmpty()) return;
+	}
 	const FVector Center = GetQueueWanderCenter();
 	const FColor AreaColor = FColor(0, 140, 255);
 
@@ -796,31 +854,72 @@ void AGuestManager::DrawSpawnLeaveDebug() const
 		return;
 	}
 
-	const FVector Center = GetActorLocation();
-	const FVector Spawn = SpawnLocation.IsNearlyZero() ? Center : SpawnLocation;
-
-	// 生成点：绿色球 + 文字标签
-	DrawDebugSphere(World, Spawn, 50.f, 12, FColor::Green, false, -1.f, 0, 4.f);
-	DrawDebugString(World, Spawn + FVector(0.f, 0.f, 90.f), TEXT("Spawn"), nullptr, FColor::Green, -1.f, true);
-
-	// 离场点：红色球 + 标签；若为默认零向量（意味着客人原地直接销毁、不走离场点）则用黄色警告
-	if (LeaveLocation.IsNearlyZero())
+	auto DrawRoute = [World](const USplineComponent* Route, FColor Color)
 	{
-		DrawDebugSphere(World, Center, 50.f, 12, FColor::Yellow, false, -1.f, 0, 4.f);
-		DrawDebugString(World, Center + FVector(0.f, 0.f, 90.f),
-			TEXT("Leave=Zero(客人原地销毁!)"), nullptr, FColor::Yellow, -1.f, true);
-	}
-	else
+		const float Length = Route->GetSplineLength();
+		FVector Previous = Route->GetLocationAtDistanceAlongSpline(0, ESplineCoordinateSpace::World);
+		for (float D = 0.f; D < Length; D += 50.f)
+		{
+			const FVector Next = Route->GetLocationAtDistanceAlongSpline(FMath::Min(D + 50.f, Length), ESplineCoordinateSpace::World);
+			DrawDebugLine(World, Previous, Next, Color, false, -1.f, 0, 2.f);
+			Previous = Next;
+		}
+	};
+	const USplineComponent* Arrival = GetArrivalRoute();
+	const USplineComponent* Departure = GetDepartureRoute();
+	if (Arrival) DrawRoute(Arrival, FColor::Green);
+	if (Departure) DrawRoute(Departure, FColor::Orange);
+	const FVector Spawn = Arrival ? Arrival->GetLocationAtDistanceAlongSpline(0, ESplineCoordinateSpace::World)
+		: (SpawnLocation.IsNearlyZero() ? GetActorLocation() : SpawnLocation);
+	const FVector Exit = Departure ? Departure->GetLocationAtDistanceAlongSpline(Departure->GetSplineLength(), ESplineCoordinateSpace::World)
+		: LeaveLocation;
+	DrawDebugSphere(World, Spawn, 50.f, 12, FColor::Green);
+	DrawDebugString(World, Spawn + FVector(0, 0, 90), TEXT("Spawn"), nullptr, FColor::Green, -1.f, true);
+	if (Departure || !Exit.IsNearlyZero())
 	{
-		DrawDebugSphere(World, LeaveLocation, 50.f, 12, FColor::Red, false, -1.f, 0, 4.f);
-		DrawDebugString(World, LeaveLocation + FVector(0.f, 0.f, 90.f), TEXT("Leave"), nullptr, FColor::Red, -1.f, true);
-
-		// Spawn -> Leave 连线，直观看客人入场/离场路径
-		DrawDebugLine(World, Spawn, LeaveLocation, FColor::Cyan, false, -1.f, 0, 2.f);
+		DrawDebugSphere(World, Exit, 50.f, 12, FColor::Orange);
+		DrawDebugString(World, Exit + FVector(0, 0, 90), TEXT("Leave"), nullptr, FColor::Orange, -1.f, true);
 	}
 }
 
+FName AGuestManager::ChooseGuestProfile(FName RequestedId) const
+{
+	if (!GuestProfileTable || GuestProfileTable->GetRowStruct() != FGuestProfileRow::StaticStruct())
+	{
+		return NAME_None;
+	}
+	if (!RequestedId.IsNone())
+	{
+		const auto* Row = GuestProfileTable->FindRow<FGuestProfileRow>(RequestedId, TEXT("Guest"), false);
+		if (Row && !Row->Mesh.IsNull()) return RequestedId;
+		UE_LOG(LogTemp, Warning, TEXT("[Guest] Invalid profile %s, using random selection"), *RequestedId.ToString());
+	}
+
+	// Weighted reservoir per type. Adding more specials never changes the overall special chance.
+	struct FPool
+	{
+		FName Id;
+		double Total = 0;
+	};
+	FPool Normal, Special;
+	GuestProfileTable->ForeachRow<FGuestProfileRow>(TEXT("Guest"), [&](FName Id, const FGuestProfileRow& Row)
+	{
+		if (Row.Weight <= 0 || Row.Mesh.IsNull()) return;
+		FPool& Pool = Row.GuestType == EGuestType::Special ? Special : Normal;
+		Pool.Total += Row.Weight;
+		if (Pool.Id.IsNone() || FMath::FRand() * Pool.Total < Row.Weight) Pool.Id = Id;
+	});
+	if (Special.Id.IsNone()) return Normal.Id;
+	if (Normal.Id.IsNone()) return Special.Id;
+	return SpecialGuestChance >= 1.f || FMath::FRand() < SpecialGuestChance ? Special.Id : Normal.Id;
+}
+
 AGuestCharacter* AGuestManager::SpawnGuest()
+{
+	return SpawnGuestById(NAME_None);
+}
+
+AGuestCharacter* AGuestManager::SpawnGuestById(FName GuestProfileId)
 {
 	const ATutorialTaskManager* DayTwoLesson = nullptr;
 	for (TActorIterator<ATutorialTaskManager> It(GetWorld()); It; ++It)
@@ -911,16 +1010,27 @@ AGuestCharacter* AGuestManager::SpawnGuest()
 		return nullptr;
 	}
 
-	const FVector Loc = SpawnLocation.IsNearlyZero() ? GetActorLocation() : SpawnLocation;
+	const USplineComponent* Route = GetArrivalRoute();
+	FVector Loc = SpawnLocation.IsNearlyZero() ? GetActorLocation() : SpawnLocation;
+	FRotator Rot = GetActorRotation();
+	if (Route)
+	{
+		const AGuestCharacter* Ahead;
+		const int32 Index = GetReceptionIndex(nullptr, Ahead);
+		if (Index * FMath::Max(1.f, QueueSpacing) > Route->GetSplineLength()) return nullptr;
+		Loc = Route->GetLocationAtDistanceAlongSpline(0.f, ESplineCoordinateSpace::World);
+		Loc.Z += GuestClass.GetDefaultObject()->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.f;
+		Rot = Route->GetDirectionAtDistanceAlongSpline(0.f, ESplineCoordinateSpace::World).GetSafeNormal2D().Rotation();
+	}
 	const double Now = World->GetTimeSeconds();
 	if (Now < NextGuestSpawnTime) return nullptr;
 	for (const AGuestCharacter* Existing : ActiveGuests)
 		if (IsValid(Existing) && FVector::DistSquared2D(Existing->GetActorLocation(), Loc) < FMath::Square(155.f))
 			return nullptr;
-	const FRotator Rot = GetActorRotation();
 
 	FActorSpawnParameters SpawnParams;
 	SpawnParams.Owner = this;
+	SpawnParams.bDeferConstruction = true;
 	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
 	NextGuestSpawnTime = Now + MinArrivalGap;
@@ -942,12 +1052,17 @@ AGuestCharacter* AGuestManager::SpawnGuest()
 	// 接单方式下发：管理器开关统一覆盖每个生成出的客人
 	Guest->OrderAcceptMode = OrderAcceptMode;
 
-	// 按概率决定是否为特殊客人（默认 Normal，故仅命中时改写）。
-	// 特殊客人完成订单会获得额外声誉（AGuestCharacter::SpecialReputationBonus）。
-	if (FMath::FRand() < SpecialGuestChance)
+	const FName Id = ChooseGuestProfile(GuestProfileId);
+	if (!Id.IsNone())
+	{
+		Guest->InitializeGuestProfile(Id, *GuestProfileTable->FindRow<FGuestProfileRow>(Id, TEXT("Guest")));
+	}
+	else if (!GuestProfileTable && FMath::FRand() < SpecialGuestChance)
 	{
 		Guest->GuestType = EGuestType::Special;
 	}
+	Guest->FinishSpawning(Guest->GetActorTransform(), true);
+	if (!IsValid(Guest)) return nullptr;
 
 	ActiveGuests.Add(Guest);
 
@@ -1293,6 +1408,7 @@ void AGuestManager::PrepareArrivalSchedule()
 				FGuestArrivalRuntime Runtime;
 				Runtime.Hour = Row->ArrivalHour;
 				Runtime.Remaining = Row->Count;
+				Runtime.GuestProfileId = Row->GuestProfileId;
 				TodayArrivals.Add(Runtime);
 			}
 		}
@@ -1345,7 +1461,7 @@ void AGuestManager::TickArrivalSchedule(UTimeSystem* TS)
 		}
 	}
 
-	const int32 Spawned = SpawnGuest() ? 1 : 0;
+	const int32 Spawned = SpawnGuestById(Next.GuestProfileId) ? 1 : 0;
 	TodayArrivals[TodayArrivalIndex].Remaining -= Spawned;
 	if (TodayArrivals[TodayArrivalIndex].Remaining <= 0)
 	{

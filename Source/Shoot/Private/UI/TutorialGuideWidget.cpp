@@ -191,7 +191,7 @@ TSharedRef<SWidget> UTutorialGuideWidget::RebuildWidget()
 		LayerSlot->SetPosition(Center);
 		LayerSlot->SetSize(Size);
 	};
-	const auto Gold = TutorialColor(TEXT("FFE87D"));
+	const auto TutorialGold = TutorialColor(TEXT("FFE87D"));
 	AddLayer(TaskDot(WidgetTree,40.f),{50,50},{40,40});
 
 	auto MakeLabel = [&](int32 Size,FLinearColor Color)
@@ -208,7 +208,7 @@ TSharedRef<SWidget> UTutorialGuideWidget::RebuildWidget()
 	DistanceLabel = MakeLabel(18,TutorialColor(TEXT("FFF7D7")));
 	AddLayer(DistanceLabel,{50,86},{110,28});
 	DisplayedMeters = INDEX_NONE;
-	DirectionTip = MakeLabel(20,Gold);
+	DirectionTip = MakeLabel(20,TutorialGold);
 	DirectionTip->SetText(FText::FromString(TEXT("▶")));
 	AddLayer(DirectionTip,{50,50},{32,32});
 

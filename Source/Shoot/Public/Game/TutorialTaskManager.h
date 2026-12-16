@@ -53,6 +53,11 @@ public:
 		meta = (RequiredAssetDataTags = "RowStructure=/Script/Shoot.TutorialTaskRow"))
 	TObjectPtr<UDataTable> TaskTable;
 
+	/** 以对话节点为行名。留空使用 DT_TutorialSpotlights。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shoot|Tutorial",
+		meta=(RequiredAssetDataTags="RowStructure=/Script/Shoot.TutorialSpotlight"))
+	TObjectPtr<UDataTable> SpotlightTable;
+
 	/** 总开关 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial")
 	bool bEnable = true;
@@ -103,6 +108,7 @@ public:
 	const FString& GetGuideName() const { return GuideName; }
 	const FString& GetGuideLine() const { return GuideLine; }
 	FName GetConversationCue() const;
+	AActor* GetFocusActor() const { return FocusActor.Get(); }
 
 	/** 当前引导目标位置；返回 false 表示当前没有可指引的目标 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Tutorial")
@@ -156,6 +162,9 @@ private:
 
 	FText FocusHint;
 	FVector FocusLocation = FVector::ZeroVector;
+	TWeakObjectPtr<AActor> FocusActor;
+	int32 FocusStepOrder = INDEX_NONE;
+	void PointAt(AActor* Target);
 	bool bHasFocusTarget = false;
 	bool bRestoring = false;
 	bool bSavePending = false;
