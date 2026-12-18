@@ -462,6 +462,9 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 #include "UI/SeatingLabelComponent.h"
 #include "Game/BaseLevelBP.h"
 #include "NPC/GuestCharacter.h"
+#include "NPC/UpgradeNPC.h"
+#include "Dialogue/DialogueComponent.h"
+#include "UI/DialogueWidget.h"
 #include "NPC/GuestManager.h"
 #include "Animation/AnimSequence.h"
 #include "Components/PoseableMeshComponent.h"
@@ -654,6 +657,118 @@ namespace
 #include "UI/OrderHUDWidget.h"
 #include "Components/SizeBox.h"
 #include "Data/TutorialSpotlight.h"
+
+// Trigger the actual CommonUI button so its Blueprint binding chooses the action.
+static bool ClickDialogueChoice(UDialogueWidget* Dialogue, const FText& Label)
+{
+	UUserWidget* Choice = nullptr;
+	Dialogue->WidgetTree->ForEachWidget([&](UWidget* Widget)
+	{
+		auto* Button = Cast<UUserWidget>(Widget);
+		if (!Button || !Button->FindFunction(TEXT("HandleButtonClicked"))) return;
+		Button->WidgetTree->ForEachWidget([&](UWidget* Child)
+		{
+			const auto* Caption = Cast<UTextBlock>(Child);
+			if (Caption && Caption->GetText().EqualTo(Label)) Choice = Button;
+		});
+	});
+	if (!Choice) return false;
+	const auto* Clicked = FindFProperty<FMulticastDelegateProperty>(Choice->GetClass(), TEXT("OnButtonBaseClicked"));
+	if (!Clicked) return false;
+	const auto* Event = Clicked->GetMulticastDelegate(Clicked->ContainerPtrToValuePtr<void>(Choice));
+	if (!Event || !Event->IsBound()) return false;
+	Event->ProcessDelegate<UObject>(&Choice);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNPCInteractionTest, "Shoot.Gameplay.NPCInteraction",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FNPCInteractionTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture(TEXT("Kitchen_New"));
+	APlayerController* PC = Fixture.AddPlayer();
+	auto* PlayerClass = LoadClass<AShootCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Character/BP_RobotCharacter.BP_RobotCharacter_C"));
+	auto* ShopClass = LoadClass<ANPC>(nullptr, TEXT("/Game/_Demo/Blueprints/NPC/BP_Shopkeeper.BP_Shopkeeper_C"));
+	auto* UpgradeClass = LoadClass<AUpgradeNPC>(nullptr, TEXT("/Game/_Demo/Blueprints/NPC/BP_UpgradeNPC.BP_UpgradeNPC_C"));
+	if (!PlayerClass || !ShopClass || !UpgradeClass) return false;
+	auto* Player = Fixture.World->SpawnActor<AShootCharacter>(PlayerClass);
+	auto* Shop = Fixture.World->SpawnActor<ANPC>(ShopClass, FVector(500,0,0), FRotator::ZeroRotator);
+	auto* Upgrade = Fixture.World->SpawnActor<AUpgradeNPC>(UpgradeClass, FVector(-500,0,0), FRotator::ZeroRotator);
+	if (!Player || !Shop || !Upgrade) return false;
+	PC->Possess(Player);
+	TestNotNull(TEXT("Configured shop model"), Shop->GetMesh()->GetSkeletalMeshAsset());
+	TestTrue(TEXT("Existing upgrade blueprint inherits upgrade row"), Upgrade->GetNPCProfile().NPCType == ENPCType::Upgrade);
+	Fixture.Instance->curSaveGameData = nullptr;
+	TestFalse(TEXT("No empty growth page without a save"), Upgrade->OpenNPCPage(Player));
+	Fixture.Instance->curSaveGameData = NewObject<UMySaveGame>(Fixture.Instance);
+	Upgrade->UpgradeOptions.AddDefaulted();
+	const auto Data = IDialogueProvider::Execute_RequestDialogueData(Upgrade, Player);
+	TestTrue(TEXT("Upgrade action survives"), Data.Buttons.ContainsByPredicate([](const FDialogueButton& B){return B.ButtonID == 1;}));
+	TestTrue(TEXT("Upgrade has page action"), Data.Buttons.ContainsByPredicate([](const FDialogueButton& B){return B.ButtonID == DIALOGUE_OPEN_PAGE_BUTTON_ID;}));
+
+	TestEqual(TEXT("Shopkeeper prompt"), Shop->DialogueComponent->GetInteractionLabel(), FString(TEXT("开始对话")));
+	const auto ShopData = IDialogueProvider::Execute_RequestDialogueData(Shop, Player);
+	TestEqual(TEXT("Shopkeeper greeting"), ShopData.Body.ToString(), FString(TEXT("你要买什么呀？")));
+	if (!TestEqual(TEXT("Two shopkeeper choices"), ShopData.Buttons.Num(), 2)) return false;
+	TestEqual(TEXT("Shop action"), ShopData.Buttons[0].Label.ToString(), FString(TEXT("商城")));
+	TestEqual(TEXT("Exit action"), ShopData.Buttons[1].Label.ToString(), FString(TEXT("退出")));
+	Shop->DialogueComponent->StartDialogue(Player);
+	auto* ShopDialog = FindTestWidget<UDialogueWidget>(Fixture.World, PC);
+	if (!TestNotNull(TEXT("Shopkeeper greets player"), ShopDialog)) return false;
+	TestFalse(TEXT("No shop until selected"), UPlayerMenuWidget::IsOpenForPlayer(PC));
+	SaveTestWidget(ShopDialog, FVector2D(1600, 900), TEXT("ShopkeeperDialogue.png"));
+	if (!TestTrue(TEXT("Click exit button"), ClickDialogueChoice(ShopDialog, ShopData.Buttons[1].Label))) return false;
+	TestFalse(TEXT("Exit closes dialogue"), Shop->DialogueComponent->IsDialogueOpen());
+	TestFalse(TEXT("Exit leaves player in game"), PC->bShowMouseCursor || UPlayerMenuWidget::IsOpenForPlayer(PC));
+	Shop->DialogueComponent->StartDialogue(Player);
+	ShopDialog = FindTestWidget<UDialogueWidget>(Fixture.World, PC);
+	if (!TestNotNull(TEXT("Talk to shopkeeper again"), ShopDialog)) return false;
+	if (!TestTrue(TEXT("Click shop button"), ClickDialogueChoice(ShopDialog, ShopData.Buttons[0].Label))) return false;
+	TestFalse(TEXT("Shop replaces dialogue"), Shop->DialogueComponent->IsDialogueOpen());
+	TestTrue(TEXT("Menu owns input"), PC->bShowMouseCursor && UPlayerMenuWidget::IsOpenForPlayer(PC));
+	auto* Menu = FindTestWidget<UPlayerMenuWidget>(Fixture.World, PC);
+	if (!TestNotNull(TEXT("Player menu visible"), Menu)) return false;
+	TestEqual(TEXT("Shopkeeper opens shop"), Menu->GetCurrentTab(), static_cast<int32>(EPlayerMenuTab::Shop));
+	auto* ShopPanel = FindTestWidget<UShopScreenWidget>(Fixture.World, PC);
+	if (!TestNotNull(TEXT("Shop panel is on screen"), ShopPanel)) return false;
+	TestTrue(TEXT("Shop content visible"), ShopPanel->IsVisible());
+	SaveTestWidget(ShopPanel, FVector2D(1600, 900), TEXT("ShopkeeperStore.png"));
+	TestTrue(TEXT("Opening the same page twice keeps it open"), Shop->OpenNPCPage(Player));
+	UPlayerMenuWidget::CloseForPlayer(PC);
+	TestFalse(TEXT("Closing restores game cursor"), PC->bShowMouseCursor);
+
+	Upgrade->DialogueComponent->StartDialogue(Player);
+	auto* Dialog = FindTestWidget<UDialogueWidget>(Fixture.World, PC);
+	if (!TestNotNull(TEXT("Upgrade still uses dialogue"), Dialog)) return false;
+	const auto* GrowthButton = Data.Buttons.FindByPredicate([](const FDialogueButton& B) { return B.ButtonID == DIALOGUE_OPEN_PAGE_BUTTON_ID; });
+	if (!GrowthButton || !TestTrue(TEXT("Click growth button"), ClickDialogueChoice(Dialog, GrowthButton->Label))) return false;
+	TestTrue(TEXT("Switch to growth"), UShopGrowthWidget::IsOpenForPlayer(PC));
+	UPlayerMenuWidget::CloseForPlayer(PC);
+
+	auto* Table = NewObject<UDataTable>();
+	Table->RowStruct = FNPCProfileRow::StaticStruct();
+	FNPCProfileRow Custom = Shop->GetNPCProfile();
+	Custom.InteractionMode = ENPCInteractionMode::Direct;
+	Custom.PageMode = ENPCPageMode::Specific;
+	Custom.Page = EPlayerMenuTab::Recipes;
+	Table->AddRow(TEXT("Reader"), Custom);
+	Custom.PageMode = ENPCPageMode::None;
+	Table->AddRow(TEXT("NoPage"), Custom);
+	Shop->NPCProfile.DataTable = Table;
+	Shop->NPCProfile.RowName = TEXT("Reader");
+	Shop->DialogueComponent->StartDialogue(Player);
+	Menu = FindTestWidget<UPlayerMenuWidget>(Fixture.World, PC);
+	if (!TestNotNull(TEXT("Custom menu visible"), Menu)) return false;
+	TestEqual(TEXT("Recipe tab active"), Menu->GetCurrentTab(), static_cast<int32>(EPlayerMenuTab::Recipes));
+	UPlayerMenuWidget::CloseForPlayer(PC);
+	Shop->NPCProfile.RowName = TEXT("NoPage");
+	TestEqual(TEXT("Only cancel remains"), IDialogueProvider::Execute_RequestDialogueData(Shop, Player).Buttons.Num(), 1);
+	TestFalse(TEXT("Disabled page cannot open"), Shop->OpenNPCPage(Player));
+	Shop->DialogueComponent->StartDialogue(Player);
+	TestTrue(TEXT("No page falls back to dialogue"), Shop->DialogueComponent->IsDialogueOpen());
+	Shop->DialogueComponent->CloseDialogue();
+	return true;
+}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTutorialSpotlightTest, "Shoot.Gameplay.TutorialSpotlight",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)

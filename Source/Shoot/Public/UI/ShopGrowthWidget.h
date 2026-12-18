@@ -22,6 +22,7 @@ public:
 	static void Toggle(APlayerController* Player);
 	static void CloseForPlayer(APlayerController* Player);
 	static bool IsOpenForPlayer(const APlayerController* Player);
+	static bool CanOpen(const UObject* Context);
 
 	/** 找到该玩家当前存在的小店成长簿实例（由关卡 HUD 创建），没有则返回 nullptr */
 	static UShopGrowthWidget* FindForPlayer(const APlayerController* Player);

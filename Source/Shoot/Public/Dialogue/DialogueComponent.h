@@ -64,7 +64,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Dialogue")
 	FText DefaultTitle;
 
-	/** 开始对话（玩家按 E 触发）。已对话时忽略 */
+	FString GetInteractionLabel() const;
+
+	/** 玩家按 E 触发，优先执行直接交互，否则开始对话。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Dialogue")
 	void StartDialogue(APawn* Interactor);
 

@@ -80,18 +80,27 @@ void UInteractionDialogueComponent::BeginPlay()
 	SetComponentTickEnabled(bDebugDrawRadius);
 }
 
+FString UInteractionDialogueComponent::GetInteractionLabel() const
+{
+	const auto* Provider = Cast<IDialogueProvider>(GetOwner());
+	return Provider ? Provider->GetInteractionLabel() : TEXT("开始对话");
+}
+
 void UInteractionDialogueComponent::StartDialogue(APawn* Interactor)
 {
+	if (ActiveDialogueWidget || !Interactor)
+	{
+		return;
+	}
+	if (auto* Provider = Cast<IDialogueProvider>(GetOwner()); Provider && Provider->TryDirectInteraction(Interactor))
+	{
+		return;
+	}
 	if (!DialogueWidgetClass)
 	{
 		UE_LOG(LogTemp, Warning, TEXT("[Dialogue] StartDialogue 失败: DialogueWidgetClass 未配置 (Owner=%s)"), *GetNameSafe(GetOwner()));
 		return;
 	}
-	if (ActiveDialogueWidget || !Interactor)
-	{
-		return;
-	}
-
 	APlayerController* PC = Cast<APlayerController>(Interactor->GetController());
 	if (!PC)
 	{

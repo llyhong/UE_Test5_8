@@ -1,25 +1,13 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "NPC/UpgradeNPC.h"
-#include "GameFramework/CharacterMovementComponent.h"
-#include "Dialogue/DialogueComponent.h"
 #include "Game/BaseGameInstance.h"
 #include "Game/BaseLevelBP.h"
 #include "Game/EconomySystem.h"
 
 AUpgradeNPC::AUpgradeNPC()
 {
-	PrimaryActorTick.bCanEverTick = false;
-
-	// 角色不使用自带的移动输入（原地站立的 NPC），关闭自动寻路移动
-	if (UCharacterMovementComponent* MoveComp = GetCharacterMovement())
-	{
-		MoveComp->SetMovementMode(MOVE_None);
-	}
-
-	// 通用对话组件（自带交互球 + 提示 + 对话框），处理按 E 对话与离开自动关闭。
-	// 可在蓝图子类里配置 DialogueWidgetClass / PromptWidgetClass。
-	DialogueComponent = CreateDefaultSubobject<UInteractionDialogueComponent>(TEXT("DialogueComponent"));
+	NPCProfile.RowName = TEXT("Upgrade");
 }
 
 UEconomySystem* AUpgradeNPC::GetEconomy() const
@@ -140,12 +128,8 @@ bool AUpgradeNPC::ApplyEffect(const FUpgradeOption& Option)
 	return false;
 }
 
-FDialogueData AUpgradeNPC::RequestDialogueData_Implementation(APawn* Interactor)
+void AUpgradeNPC::AppendDialogueButtons(FDialogueData& Data) const
 {
-	FDialogueData Data;
-	Data.Title = FText::FromString(TEXT("升级台"));
-	Data.Body = FText::FromString(TEXT("欢迎，选择你要进行的操作："));
-
 	// 领取关卡奖励（仅当可领取时显示）
 	if (CanClaimLevelGoalReward())
 	{
@@ -166,12 +150,6 @@ FDialogueData AUpgradeNPC::RequestDialogueData_Implementation(APawn* Interactor)
 		Data.Buttons.Add(Btn);
 	}
 
-	// 取消按钮（约定 ID = -1，由对话组件统一关闭）
-	FDialogueButton Cancel;
-	Cancel.Label = FText::FromString(TEXT("取消"));
-	Cancel.ButtonID = DIALOGUE_CLOSE_BUTTON_ID;
-	Data.Buttons.Add(Cancel);
-
 	// 关卡目标已达成：提供“进入下一关”入口（在同一张大地图内切换 LevelID / 目标 / 订单）
 	if (HasLevelGoalAchieved())
 	{
@@ -180,8 +158,6 @@ FDialogueData AUpgradeNPC::RequestDialogueData_Implementation(APawn* Interactor)
 		Next.ButtonID = DIALOGUE_ADVANCE_LEVEL_BUTTON_ID;
 		Data.Buttons.Add(Next);
 	}
-
-	return Data;
 }
 
 void AUpgradeNPC::HandleDialogueButton_Implementation(APawn* Interactor, int32 ButtonID)
@@ -209,5 +185,8 @@ void AUpgradeNPC::HandleDialogueButton_Implementation(APawn* Interactor, int32 B
 		// 重置本 NPC 的奖励领取标记，使下一关达成后仍可再次领取
 		bLevelGoalRewardClaimed = false;
 	}
-	// -1（取消）由对话组件处理关闭；其它 ID 忽略
+	else
+	{
+		Super::HandleDialogueButton_Implementation(Interactor, ButtonID);
+	}
 }

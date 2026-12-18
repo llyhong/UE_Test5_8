@@ -100,7 +100,7 @@ void ATutorialTaskManager::BeginPlay()
 		TaskTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialTasks"));
 	}
 
-	if (!SpotlightTable)
+	if (bEnableStory && !SpotlightTable)
 		SpotlightTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialSpotlights"), nullptr, LOAD_NoWarn);
 	InitDelay = 0.4f;
 	PollAccum = PollInterval;
@@ -1206,7 +1206,7 @@ FName ATutorialTaskManager::GetConversationCue() const
 
 void ATutorialTaskManager::Say(const TCHAR* Name, const TCHAR* Line)
 {
-	if (!ShopGrowth::IsKitchen(this)) return;
+	if (!bEnableStory || !ShopGrowth::IsKitchen(this)) return;
 	// PlayGuide pauses the world, including the timer that removes the business sign.
 	// Leave the speaker empty until the sign clears; the next poll uses the current task.
 	for (TActorIterator<AGuestManager> It(GetWorld()); It; ++It)

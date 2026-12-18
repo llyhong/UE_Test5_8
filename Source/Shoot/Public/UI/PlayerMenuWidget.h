@@ -14,13 +14,13 @@ class UShopGrowthWidget;
 class UPlayerMenuWidget;
 
 /** 统一界面的页签：以后要加新界面，在这里加枚举 + GetPlayerMenuTabLabel + ShowCurrentPage 里加一行 */
-UENUM()
+UENUM(BlueprintType)
 enum class EPlayerMenuTab : uint8
 {
-	Shop = 0,		// 商城
-	Growth = 1,		// 小店成长簿
-	Ingredients,
-	Recipes,
+	Shop = 0 UMETA(DisplayName = "商城"),
+	Growth = 1 UMETA(DisplayName = "小店成长簿"),
+	Ingredients UMETA(DisplayName = "食材图鉴"),
+	Recipes UMETA(DisplayName = "食谱图鉴"),
 	Count UMETA(Hidden)
 };
 
@@ -66,6 +66,9 @@ public:
 	 * @param DesiredTab 打开时定位到哪个页签；INDEX_NONE 表示沿用上次停留的页签
 	 */
 	static void ToggleForPlayer(APlayerController* PC, AShootCharacter* Character, int32 DesiredTab = INDEX_NONE);
+	/** NPC 等明确指定页面的入口，重复打开同一页不会关闭菜单。 */
+	static void OpenForPlayer(APlayerController* PC, AShootCharacter* Character, int32 DesiredTab);
+	static const TCHAR* GetTabLabel(int32 TabIndex);
 
 	static void CloseForPlayer(APlayerController* PC);
 	static bool IsOpenForPlayer(const APlayerController* PC);

@@ -92,7 +92,17 @@ void ABaseLevelBP::BeginPlay()
 		GetWorldTimerManager().SetTimer(GrowthRefreshTimer, this, &ABaseLevelBP::RefreshShopGrowth, 0.25f, true);
 		if (!FString(FCommandLine::Get()).Contains(TEXT("AutoUIShot")) && !IsRunningDedicatedServer())
 		{
-			GetWorldTimerManager().SetTimer(StoryTimer, this, &ABaseLevelBP::CheckPhotoStory, .2f, true, .5f);
+			const auto* Tutorial = Cast<ATutorialTaskManager>(UGameplayStatics::GetActorOfClass(this, ATutorialTaskManager::StaticClass()));
+			// Closing progress and the daily card also check whether StoryTimer is active.
+			if (Tutorial && Tutorial->bEnableStory)
+			{
+				GetWorldTimerManager().SetTimer(StoryTimer, this, &ABaseLevelBP::CheckPhotoStory, .2f, true, .5f);
+				if (auto* PC = UGameplayStatics::GetPlayerController(this, 0))
+				{
+					EnableInput(PC);
+					InputComponent->BindKey(EKeys::K, IE_Pressed, this, &ABaseLevelBP::OpenPhotoAlbum);
+				}
+			}
 #if WITH_EDITOR
 			if (FParse::Param(FCommandLine::Get(), TEXT("PhotoStoryPreview")) && !GIsEditor)
 			{
@@ -102,7 +112,8 @@ void ABaseLevelBP::BeginPlay()
 					auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
 					if (!GI || !GI->bUseTemporaryKitchenProgress || !GI->curSaveGameData) return false;
 					auto& Progress = GI->curSaveGameData->PhotoStory;
-					if (++Step > 170 || Progress.Next == EPhotoScene::Complete)
+					const bool bStoryActive = GetWorldTimerManager().IsTimerActive(StoryTimer);
+					if (++Step > (bStoryActive ? 170 : 10) || Progress.Next == EPhotoScene::Complete)
 					{
 						UE_LOG(LogTemp, Display, TEXT("[PhotoStoryPreview] Final scene %d, paused %d"), int32(Progress.Next), GetWorld()->IsPaused());
 						FPlatformMisc::RequestExit(false);
@@ -112,6 +123,11 @@ void ABaseLevelBP::BeginPlay()
 					{
 						const auto Roles = GI->GetSelectableRoleIDs();
 						if (Roles.Num()) GI->ConfirmRoleSelection(Roles[0]);
+					}
+					else if (!bStoryActive)
+					{
+						if (Step == 9)
+							FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/StoryDisabled.png"), true, false);
 					}
 					else if (StoryWidget && StoryWidget->IsInViewport())
 					{
@@ -170,11 +186,6 @@ void ABaseLevelBP::BeginPlay()
 				}), .35f);
 			}
 #endif
-			if (auto* PC = UGameplayStatics::GetPlayerController(this, 0))
-			{
-				EnableInput(PC);
-				InputComponent->BindKey(EKeys::K, IE_Pressed, this, &ABaseLevelBP::OpenPhotoAlbum);
-			}
 		}
 	}
 

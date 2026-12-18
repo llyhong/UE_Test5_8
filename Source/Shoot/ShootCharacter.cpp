@@ -2319,7 +2319,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	// 通用对话（未打开时）
 	if (OverlappingDialogue && !OverlappingDialogue->IsDialogueOpen())
 	{
-		AddOption(TierWorld, DistTo(OverlappingDialogue->GetOwner()), TEXT("开始对话"), OverlappingDialogue->GetOwner(), [this]()
+		AddOption(TierWorld, DistTo(OverlappingDialogue->GetOwner()), *OverlappingDialogue->GetInteractionLabel(), OverlappingDialogue->GetOwner(), [this]()
 		{
 			OverlappingDialogue->StartDialogue(this);
 			return true;

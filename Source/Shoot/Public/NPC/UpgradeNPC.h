@@ -3,14 +3,10 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameFramework/Character.h"
-#include "Dialogue/DialogueDefinitions.h"
-#include "Dialogue/DialogueProvider.h"
+#include "NPC/NPC.h"
 #include "UpgradeNPC.generated.h"
 
 class UEconomySystem;
-class UBaseGameInstance;
-class UInteractionDialogueComponent;
 
 /** 升级选项效果类型 */
 UENUM(BlueprintType)
@@ -54,23 +50,14 @@ public:
 	int32 EffectValue = 0;
 };
 
-/**
- * 升级 / 关卡管理 NPC（角色类，可播放骨骼动画）。
- * 复用通用对话系统：挂载 UInteractionDialogueComponent（自带交互球、提示、对话框），
- * 并实现 IDialogueProvider 提供“升级 / 领取奖励”对话内容。
- * 玩家靠近按 E 打开对话框，离开时对话框自动隐藏。
- */
+/** 在通用 NPC 的对话中追加升级、领奖和进入下一关。 */
 UCLASS(Blueprintable)
-class SHOOT_API AUpgradeNPC : public ACharacter, public IDialogueProvider
+class SHOOT_API AUpgradeNPC : public ANPC
 {
 	GENERATED_BODY()
 
 public:
 	AUpgradeNPC();
-
-	/** 通用对话交互组件（自带交互球 + 提示 + 对话框）。可在蓝图子类配置 WidgetClass */
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Components")
-	TObjectPtr<UInteractionDialogueComponent> DialogueComponent;
 
 	/** 可提供的升级选项列表（在编辑器为每个 NPC 实例配置） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Upgrade")
@@ -108,11 +95,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|NPC")
 	bool ApplyUpgrade(int32 UpgradeID);
 
-	// —— IDialogueProvider 实现：提供对话内容并处理按钮 ——
-	virtual FDialogueData RequestDialogueData_Implementation(APawn* Interactor) override;
 	virtual void HandleDialogueButton_Implementation(APawn* Interactor, int32 ButtonID) override;
 
 protected:
+	virtual void AppendDialogueButtons(FDialogueData& Data) const override;
+
 	/** 应用单个升级效果（扣费已在调用方处理，BuyShopItem 除外） */
 	bool ApplyEffect(const FUpgradeOption& Option);
 

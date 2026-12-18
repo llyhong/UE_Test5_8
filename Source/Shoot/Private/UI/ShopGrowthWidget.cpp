@@ -192,6 +192,14 @@ void UShopGrowthWidget::ApplyPanelAnchors()
 	}
 }
 
+bool UShopGrowthWidget::CanOpen(const UObject* Context)
+{
+	if (!ShopGrowth::Read(Context)) return false;
+	const auto* GI = Cast<UBaseGameInstance>(Context->GetWorld()->GetGameInstance());
+	return !GI->businessSimulation || !GI->businessSimulation->TimeSystem ||
+		!GI->businessSimulation->TimeSystem->IsEndOfDayReached();
+}
+
 void UShopGrowthWidget::SetHostedVisible(bool bVisible)
 {
 	if (!Panel) return;
@@ -202,10 +210,7 @@ void UShopGrowthWidget::SetHostedVisible(bool bVisible)
 		ApplyHostedChrome();
 		return;
 	}
-	if (!ShopGrowth::Read(this)) return;
-	const auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
-	if (GI && GI->businessSimulation && GI->businessSimulation->TimeSystem &&
-		GI->businessSimulation->TimeSystem->IsEndOfDayReached()) return;
+	if (!CanOpen(this)) return;
 	bOpen = true;
 	ShowRoute();
 	bLocateChapter = true;

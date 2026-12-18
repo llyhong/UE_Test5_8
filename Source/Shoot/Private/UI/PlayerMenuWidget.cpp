@@ -26,18 +26,6 @@ namespace
 		return FLinearColor::FromSRGBColor(FColor::FromHex(Hex));
 	}
 
-	const TCHAR* GetTabLabel(int32 TabIndex)
-	{
-		switch (static_cast<EPlayerMenuTab>(TabIndex))
-		{
-		case EPlayerMenuTab::Shop:   return TEXT("商城");
-		case EPlayerMenuTab::Growth: return TEXT("小店成长铺");
-		case EPlayerMenuTab::Ingredients: return TEXT("食材图鉴");
-		case EPlayerMenuTab::Recipes: return TEXT("食谱图鉴");
-		default:                     return TEXT("");
-		}
-	}
-
 	const int32 MenuTabCount = static_cast<int32>(EPlayerMenuTab::Count);
 
 	FButtonStyle MenuButtonStyle(FLinearColor Fill, FLinearColor Outline, float Radius)
@@ -113,6 +101,18 @@ void UPlayerMenuButton::HandleClicked()
 
 // ============================ UPlayerMenuWidget ============================
 
+const TCHAR* UPlayerMenuWidget::GetTabLabel(int32 TabIndex)
+{
+	switch (static_cast<EPlayerMenuTab>(TabIndex))
+	{
+	case EPlayerMenuTab::Shop:   return TEXT("商城");
+	case EPlayerMenuTab::Growth: return TEXT("小店成长铺");
+	case EPlayerMenuTab::Ingredients: return TEXT("食材图鉴");
+	case EPlayerMenuTab::Recipes: return TEXT("食谱图鉴");
+	default:                     return TEXT("");
+	}
+}
+
 void UPlayerMenuWidget::ToggleForPlayer(APlayerController* PC, AShootCharacter* Character, int32 DesiredTab)
 {
 	if (!PC || !PC->IsLocalController())
@@ -121,14 +121,24 @@ void UPlayerMenuWidget::ToggleForPlayer(APlayerController* PC, AShootCharacter* 
 	}
 
 	UPlayerMenuWidget* Menu = FindMenu(PC);
+	if (Menu && Menu->IsMenuOpen() && (DesiredTab == INDEX_NONE || DesiredTab == Menu->GetCurrentTab()))
+	{
+		Menu->Close();
+		return;
+	}
+	OpenForPlayer(PC, Character, DesiredTab);
+}
+
+void UPlayerMenuWidget::OpenForPlayer(APlayerController* PC, AShootCharacter* Character, int32 DesiredTab)
+{
+	if (!PC || !PC->IsLocalController())
+	{
+		return;
+	}
+	UPlayerMenuWidget* Menu = FindMenu(PC);
 	if (Menu && Menu->IsMenuOpen())
 	{
-		// 已经在目标页签上（或没指定页签）→ 再按一次关闭
-		if (DesiredTab == INDEX_NONE || DesiredTab == Menu->GetCurrentTab())
-		{
-			Menu->Close();
-		}
-		else
+		if (DesiredTab != INDEX_NONE && DesiredTab != Menu->GetCurrentTab())
 		{
 			Menu->SelectTab(DesiredTab);
 		}

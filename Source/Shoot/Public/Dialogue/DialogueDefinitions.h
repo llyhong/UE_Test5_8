@@ -47,3 +47,6 @@ static constexpr int32 DIALOGUE_CLOSE_BUTTON_ID = -1;
 
 /** 约定：进入下一关按钮使用此 ID，由升级 NPC 转发给 BaseLevelBP::AdvanceToLevel 处理 */
 static constexpr int32 DIALOGUE_ADVANCE_LEVEL_BUTTON_ID = -2;
+
+/** NPC 的配置页面入口，避开升级选项和领奖按钮。 */
+static constexpr int32 DIALOGUE_OPEN_PAGE_BUTTON_ID = -3;

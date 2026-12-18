@@ -53,9 +53,13 @@ public:
 		meta = (RequiredAssetDataTags = "RowStructure=/Script/Shoot.TutorialTaskRow"))
 	TObjectPtr<UDataTable> TaskTable;
 
+	/** 进入关卡时启用开场、角色对白、剧情镜头、打烊剧情和相册。关闭时保留任务与导航。 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Shoot|Tutorial", meta=(DisplayName="启用剧情"))
+	bool bEnableStory = false;
+
 	/** 以对话节点为行名。留空使用 DT_TutorialSpotlights。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Shoot|Tutorial",
-		meta=(RequiredAssetDataTags="RowStructure=/Script/Shoot.TutorialSpotlight"))
+		meta=(EditCondition="bEnableStory", RequiredAssetDataTags="RowStructure=/Script/Shoot.TutorialSpotlight"))
 	TObjectPtr<UDataTable> SpotlightTable;
 
 	/** 总开关 */

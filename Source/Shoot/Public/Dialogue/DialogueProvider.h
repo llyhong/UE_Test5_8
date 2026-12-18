@@ -21,6 +21,10 @@ class SHOOT_API IDialogueProvider
 	GENERATED_BODY()
 
 public:
+	/** 提供交互提示，并允许直接处理交互。返回 false 时组件继续打开对话。 */
+	virtual FString GetInteractionLabel() const { return TEXT("开始对话"); }
+	virtual bool TryDirectInteraction(APawn* Interactor) { return false; }
+
 	/** 提供对话内容（标题 / 正文 / 按钮）。C++ 与蓝图均可实现 */
 	UFUNCTION(BlueprintNativeEvent, Category = "Shoot|Dialogue")
 	FDialogueData RequestDialogueData(APawn* Interactor);
