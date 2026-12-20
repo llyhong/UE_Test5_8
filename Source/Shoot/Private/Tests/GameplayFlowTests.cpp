@@ -2325,6 +2325,83 @@ bool FPlateSupplyUiRenderTest::RunTest(const FString&)
 	return true;
 }
 
+#include "UI/GladeDevelopmentWidget.h"
+#include "Environment/KitchenGladeRegion.h"
+#include "Item/ChoppableTree.h"
+#include "Item/ClearableRock.h"
+#include "Components/BoxComponent.h"
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGladeUiRenderTest, "Shoot.UI.GladeDevelopment",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FGladeUiRenderTest::RunTest(const FString&)
+{
+	if (!GEngine || GEngine->GameViewport || !FSlateApplication::IsInitialized() || !FApp::CanEverRender()) return false;
+	FIsolatedUiWorld Fixture;
+	auto SpawnRegion = [&](float X)
+	{
+		auto* Region = Fixture.World->SpawnActor<AKitchenGladeRegion>();
+		auto* Box = NewObject<UBoxComponent>(Region, TEXT("ScatterOrigin"));
+		Region->SetRootComponent(Box);
+		Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Box->SetBoxExtent(FVector(900.f, 900.f, 50.f));
+		Box->RegisterComponent();
+		Region->SetActorLocation(FVector(X, 0.f, 0.f));
+		return Region;
+	};
+	auto* RegionA = SpawnRegion(0.f);
+	RegionA->RegionName = FText::FromString(TEXT("河畔林地"));
+	auto* RegionB = SpawnRegion(4000.f);
+	RegionB->RegionName = FText::FromString(TEXT("山坡林地"));
+	auto* Tree = Fixture.World->SpawnActor<AChoppableTree>();
+	Tree->AttachToActor(RegionA, FAttachmentTransformRules::KeepWorldTransform);
+	auto* Rock = Fixture.World->SpawnActor<AClearableRock>();
+	Rock->AttachToActor(RegionA, FAttachmentTransformRules::KeepWorldTransform);
+	auto* OtherTree = Fixture.World->SpawnActor<AChoppableTree>();
+	OtherTree->AttachToActor(RegionB, FAttachmentTransformRules::KeepWorldTransform);
+	auto AddPlayer = [&](float X)
+	{
+		auto* PC = Fixture.AddPlayer();
+		auto* Pawn = Fixture.World->SpawnActor<APawn>();
+		auto* Root = NewObject<USceneComponent>(Pawn);
+		Pawn->SetRootComponent(Root);
+		Root->RegisterComponent();
+		Pawn->SetActorLocation(FVector(X, 0.f, 1000.f));
+		PC->Possess(Pawn);
+		UGladeDevelopmentWidget::EnsureForPlayer(PC);
+		return PC;
+	};
+	auto* FirstPC = AddPlayer(0.f);
+	auto* SecondPC = AddPlayer(4000.f);
+	auto* FirstCard = FindTestWidget<UGladeDevelopmentWidget>(Fixture.World, FirstPC);
+	auto* SecondCard = FindTestWidget<UGladeDevelopmentWidget>(Fixture.World, SecondPC);
+	if (!TestNotNull(TEXT("First player has region UI"), FirstCard) || !TestNotNull(TEXT("Second player has independent UI"), SecondCard)) return false;
+	TestNotEqual(TEXT("Split-screen cards are not shared"), FirstCard, SecondCard);
+	auto Text = [](UGladeDevelopmentWidget* Card, const TCHAR* Name)
+	{
+		return CastChecked<UTextBlock>(Card->GetWidgetFromName(Name))->GetText().ToString();
+	};
+	FirstCard->NativeTick(FirstCard->GetCachedGeometry(), 0.3f);
+	SecondCard->NativeTick(SecondCard->GetCachedGeometry(), 0.3f);
+	TestEqual(TEXT("First player sees their region"), Text(FirstCard, TEXT("GladeTitle")), FString(TEXT("河畔林地")));
+	TestEqual(TEXT("Second player sees another region"), Text(SecondCard, TEXT("GladeTitle")), FString(TEXT("山坡林地")));
+	TestTrue(TEXT("Initial card renders"), SaveTestWidget(FirstCard, FVector2D(1366, 768), TEXT("GladeDevelopment_Initial.png")));
+	Tree->bFelled = true;
+	FirstCard->NativeTick(FirstCard->GetCachedGeometry(), 0.3f);
+	TestTrue(TEXT("Partial progress reads fifty percent"), Text(FirstCard, TEXT("GladeStatus")).Contains(TEXT("50%")));
+	TestTrue(TEXT("Partial progress renders"), SaveTestWidget(FirstCard, FVector2D(1366, 768), TEXT("GladeDevelopment_Half.png")));
+	Rock->bCleared = true;
+	FirstCard->NativeTick(FirstCard->GetCachedGeometry(), 0.3f);
+	SecondCard->NativeTick(SecondCard->GetCachedGeometry(), 0.3f);
+	TestTrue(TEXT("Opened region reads available"), Text(FirstCard, TEXT("GladeStatus")).Contains(TEXT("已开放")));
+	TestTrue(TEXT("Other player retains zero progress"), Text(SecondCard, TEXT("GladeStatus")).Contains(TEXT("0%")));
+	TestTrue(TEXT("Opened region renders"), SaveTestWidget(FirstCard, FVector2D(1366, 768), TEXT("GladeDevelopment_Open.png")));
+	FirstPC->GetPawn()->SetActorLocation(FVector(10000.f, 0.f, 0.f));
+	FirstCard->NativeTick(FirstCard->GetCachedGeometry(), 0.3f);
+	TestEqual(TEXT("Leaving the region hides the card"), FirstCard->GetWidgetFromName(TEXT("GladeCard"))->GetVisibility(), ESlateVisibility::Collapsed);
+	TestTrue(TEXT("Region membership ignores projected landscape height"), RegionA->ContainsLocation(FVector(0.f, 0.f, 9000.f)));
+	return true;
+}
+
 static FAutoConsoleCommand ValidatePlateUiCommand(
 	TEXT("Shoot.ValidatePlateUI"), TEXT("Render the isolated plate supply card test without starting gameplay."),
 	FConsoleCommandDelegate::CreateLambda([]()

@@ -115,6 +115,12 @@ class SHOOT_API UMySaveGame : public USaveGame
 	UPROPERTY(SaveGame)
 	TMap<FString, FVector> ForestCapOffsets;
 
+	UPROPERTY(SaveGame)
+	TSet<FString> FelledTreeKeys;
+
+	UPROPERTY(SaveGame)
+	TSet<FString> ClearedRockKeys;
+
 	/** 已发现过的物品键（DT 行名，如 "7"）：用于首次发现弹窗与奖励只触发一次。跨存档持久化。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Discovery")
 	TArray<FName> DiscoveredItemKeys;

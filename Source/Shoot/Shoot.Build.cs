@@ -26,7 +26,7 @@ public class Shoot : ModuleRules
 			"PhysicsCore",
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "SlateCore", "CommonInput" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "SlateCore", "CommonInput", "PCG" });
 		if (Target.bBuildEditor)
 		{
 			PrivateDependencyModuleNames.AddRange(new string[] { "RenderCore", "ImageCore", "UnrealEd", "UMGEditor" });

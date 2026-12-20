@@ -12,6 +12,7 @@
 #include "Game/BaseLevelBP.h"
 #include "Game/TutorialTaskManager.h"
 #include "UI/SupplyWarningWidget.h"
+#include "UI/GladeDevelopmentWidget.h"
 #include "Kismet/GameplayStatics.h"
 
 void AShootPlayerController::BeginPlay()
@@ -41,6 +42,7 @@ void AShootPlayerController::BeginPlay()
 	if (IsLocalPlayerController())
 	{
 		USupplyWarningWidget::EnsureForPlayer(this);
+		UGladeDevelopmentWidget::EnsureForPlayer(this);
 
 		// 关卡里没摆任务管理器时自动补一个，保证新手引导开箱可用（配置表由 CDO 指定）
 		if (GetWorld() && !UGameplayStatics::GetActorOfClass(this, ATutorialTaskManager::StaticClass()))

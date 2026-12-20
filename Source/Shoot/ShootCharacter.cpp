@@ -20,6 +20,7 @@
 #include "Dialogue/DialogueComponent.h"
 #include "Item/Plant.h"
 #include "Item/ItemActor.h"
+#include "Item/Weapon.h"
 #include "Item/FoodSpawner.h"
 #include "Item/Dish.h"
 #include "Item/Desk.h"
@@ -3252,11 +3253,11 @@ void AShootCharacter::DoAttack()
  		Weapon->AttachMeshToSocket(RetargetMesh, FName("hand_rSocket"));
  	}
 	UAnimInstance* AnimInstance = GetMesh()->GetAnimInstance();
-	if (AnimInstance && AttackMontage)
-	{
-		AnimInstance->Montage_Play(AttackMontage);
-	}
+	UAnimMontage* Montage = Weapon && Weapon->IsResourceTool() && Weapon->ToolAttackMontage
+		? Weapon->ToolAttackMontage.Get() : AttackMontage;
 	CharacterActionState = ECharacterActionState::EAS_Attacking;
+	const float Duration = AnimInstance && Montage ? AnimInstance->Montage_Play(Montage) : 0.f;
+	if (Weapon && Weapon->IsResourceTool()) Weapon->StartResourceAttack(Duration > 0.f ? Duration : 1.2f);
 
 }
 
@@ -3270,6 +3271,20 @@ void AShootCharacter::DoPick()
 	if (Cast<AFoodSpawner>(OverlappingItem))
 	{
 		DoSpwan();
+		return;
+	}
+
+	if (AWeapon* Weapon = Cast<AWeapon>(OverlappingItem); Weapon && Weapon->IsResourceTool())
+	{
+		if (AWeapon* Previous = GetEqiuppedWeapon(); Previous && Previous != Weapon)
+		{
+			Previous->DeAttachMeshToSocket();
+			Previous->SetOwner(nullptr);
+			Previous->SetItemState(EItemState::EIS_Idle);
+			Previous->SetActorLocation(GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 25.f));
+		}
+		SetEqiuppedWeapon(Weapon);
+		Weapon->AttachMeshToSocket(RetargetMesh, FName("hand_rSocket"));
 		return;
 	}
 

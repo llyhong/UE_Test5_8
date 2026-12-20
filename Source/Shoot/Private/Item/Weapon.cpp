@@ -4,10 +4,15 @@
 #include "Item/Weapon.h"
 
 #include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Animal/AnimalCharacter.h"
 #include "ShootCharacter.h"
+#include "Item/ChoppableTree.h"
+#include "Item/ClearableRock.h"
+#include "TimerManager.h"
+#include "Engine/World.h"
 
 AWeapon::AWeapon()
 {
@@ -36,7 +41,8 @@ void AWeapon::BeginPlay()
 void AWeapon::OnBoxOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp,
 	int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
-	
+	if (IsResourceTool()) return;
+
 	// 仅在持有者(ShootCharacter)处于攻击状态时才进行碰撞检测
 	const AShootCharacter* OwnerChar = Cast<AShootCharacter>(GetOwner());
 	if (!OwnerChar || OwnerChar->GetActionState() != ECharacterActionState::EAS_Attacking)
@@ -99,6 +105,59 @@ void AWeapon::DealDamageToAnimal(AAnimalCharacter* Animal, const FVector& Impact
 	// 攻击状态已在 OnBoxOverlap 的碰撞检测入口校验过；
 	// 这里武器只传入一刀的伤害量，读血 / 判死 / 扣血的命中处理交给动物自身
 	Animal->TakeWeaponDamage(Damage);
+}
+
+void AWeapon::StartResourceAttack(float Duration)
+{
+	if (!IsResourceTool()) return;
+	IgnoreActors.Empty();
+	WeaponBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	GetWorldTimerManager().SetTimer(ResourceStrikeTimer, this, &AWeapon::StrikeResource, Duration * 0.45f, false);
+	GetWorldTimerManager().SetTimer(ResourceFinishTimer, this, &AWeapon::FinishResourceAttack, Duration, false);
+}
+
+void AWeapon::StrikeResource()
+{
+	const AShootCharacter* Character = Cast<AShootCharacter>(GetOwner());
+	if (!Character || Character->GetEqiuppedWeapon() != this ||
+		Character->GetActionState() != ECharacterActionState::EAS_Attacking) return;
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(ResourceStrike), false, Character);
+	Params.AddIgnoredActor(this);
+	if (CanMineRocks())
+	{
+		const FVector Start = Character->GetActorLocation() - FVector(0.f, 0.f, Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 35.f);
+		const FVector End = Start + Character->GetActorForwardVector() * 200.f;
+		FCollisionObjectQueryParams Objects(ECC_WorldDynamic);
+		TArray<FHitResult> Hits;
+		// A ground-level mining sweep must exclude the landscape so it can reach flat stones.
+		GetWorld()->SweepMultiByObjectType(Hits, Start, End, FQuat::Identity, Objects, FCollisionShape::MakeSphere(35.f), Params);
+		for (const FHitResult& Hit : Hits)
+		{
+			if (AClearableRock* Rock = Cast<AClearableRock>(Hit.GetActor()); Rock && !Rock->bCleared)
+			{
+				Rock->TakePickaxeHit(this);
+				break;
+			}
+		}
+		return;
+	}
+	const FVector Start = Character->GetActorLocation() - FVector(0.f, 0.f, 20.f);
+	const FVector End = Start + Character->GetActorForwardVector() * 200.f;
+	FHitResult Hit;
+	if (GetWorld()->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(25.f), Params))
+	{
+		if (AChoppableTree* Tree = Cast<AChoppableTree>(Hit.GetActor())) Tree->TakeAxeHit(this);
+	}
+}
+
+void AWeapon::FinishResourceAttack()
+{
+	WeaponBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (AShootCharacter* Character = Cast<AShootCharacter>(GetOwner()))
+	{
+		if (Character->GetEqiuppedWeapon() == this && Character->GetActionState() == ECharacterActionState::EAS_Attacking)
+			Character->CharacterActionState = ECharacterActionState::EAS_Unoccupied;
+	}
 }
 
 void AWeapon::BoxTrace(FHitResult& BoxHit)

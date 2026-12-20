@@ -344,6 +344,18 @@ public:
 	TMap<FString, float> WildPlantRegrowRemaining;
 	TMap<FString, FVector> ForestCapOffsets;
 
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Shoot|Tree")
+	TSet<FString> FelledTreeKeys;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "Shoot|Glade")
+	TSet<FString> ClearedRockKeys;
+
+	bool IsRockCleared(const FString& Key) const;
+	bool RegisterClearedRock(const FString& Key);
+	bool IsTreeFelled(const FString& Key) const;
+	bool RegisterFelledTree(const FString& Key);
+	void RestoreCurrentWorldTrees();
+
 	/** 同一运行会话内扣除快照后的时间，保证卸载区域也继续恢复。 */
 	float GetWildPlantRegrowRemaining(const FString& Key) const;
 	void SetWildPlantRegrowRemaining(const FString& Key, float Remaining);

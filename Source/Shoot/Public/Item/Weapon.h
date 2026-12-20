@@ -20,6 +20,20 @@ public:
 	AWeapon();
 
 	TArray<AActor*> IgnoreActors;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shoot|Chopping")
+	bool bCanChopTrees = false;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shoot|Chopping")
+	TObjectPtr<class UAnimMontage> ToolAttackMontage;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shoot|Mining")
+	bool bCanMineRocks = false;
+
+	bool CanChopTrees() const { return bCanChopTrees; }
+	bool CanMineRocks() const { return bCanMineRocks; }
+	bool IsResourceTool() const { return bCanChopTrees || bCanMineRocks; }
+	void StartResourceAttack(float Duration);
 	
 protected:
 	virtual void BeginPlay() override;
@@ -33,6 +47,10 @@ protected:
 	
 private:
 	void BoxTrace(FHitResult& BoxHit);
+	void StrikeResource();
+	void FinishResourceAttack();
+	FTimerHandle ResourceStrikeTimer;
+	FTimerHandle ResourceFinishTimer;
 	
 	UPROPERTY(VisibleAnywhere, Category = "Shoot|Weapon Properties")
 	UBoxComponent* WeaponBox;

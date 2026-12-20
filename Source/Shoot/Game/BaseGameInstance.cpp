@@ -12,6 +12,9 @@
 #include "NPC/GuestCharacter.h"
 #include "Machine/StorageWarehouse.h"
 #include "Item/Plant.h"
+#include "Item/ChoppableTree.h"
+#include "Item/ClearableRock.h"
+#include "Environment/KitchenGladeRegion.h"
 #include "Engine/World.h"
 #include "HAL/PlatformTime.h"
 #include "GameFramework/PlayerController.h"
@@ -447,8 +450,11 @@ void UBaseGameInstance::NewGameData()
 	DiscoveredItemKeys.Reset();
 	WildPlantRegrowRemaining.Reset();
 	ForestCapOffsets.Reset();
+	FelledTreeKeys.Reset();
+	ClearedRockKeys.Reset();
 	WildPlantSnapshotTimes.Reset();
 	RestoreCurrentWorldWildPlants();
+	RestoreCurrentWorldTrees();
 	SaveGameData();
 	if (economySystem)
 	{
@@ -490,6 +496,8 @@ void UBaseGameInstance::SaveGameData()
 
 		curSaveGameData->WildPlantRegrowRemaining = WildPlantRegrowRemaining;
 		curSaveGameData->ForestCapOffsets = ForestCapOffsets;
+		curSaveGameData->FelledTreeKeys = FelledTreeKeys;
+		curSaveGameData->ClearedRockKeys = ClearedRockKeys;
 		if (UWorld* World = GetWorld())
 			for (TActorIterator<ATutorialTaskManager> It(World); It; ++It) It->CaptureTutorialState();
 
@@ -514,6 +522,8 @@ bool UBaseGameInstance::LoadGameData() {
 	curSaveGameData = LoadedData;
 	WildPlantRegrowRemaining = LoadedData->WildPlantRegrowRemaining;
 	ForestCapOffsets = LoadedData->ForestCapOffsets;
+	FelledTreeKeys = LoadedData->FelledTreeKeys;
+	ClearedRockKeys = LoadedData->ClearedRockKeys;
 	WildPlantSnapshotTimes.Reset();
 	const double Now = FPlatformTime::Seconds();
 	for (TPair<FString, float>& Entry : WildPlantRegrowRemaining)
@@ -568,6 +578,7 @@ bool UBaseGameInstance::LoadGameData() {
 		}
 	}
 	RestoreCurrentWorldWildPlants();
+	RestoreCurrentWorldTrees();
 	return true;
 }
 
@@ -630,6 +641,46 @@ void UBaseGameInstance::RestoreCurrentWorldWildPlants()
 				It->RestoreWildHarvestState();
 			}
 		}
+	}
+}
+
+bool UBaseGameInstance::IsRockCleared(const FString& Key) const
+{
+	return ClearedRockKeys.Contains(Key);
+}
+
+bool UBaseGameInstance::RegisterClearedRock(const FString& Key)
+{
+	if (Key.IsEmpty() || ClearedRockKeys.Contains(Key)) return false;
+	ClearedRockKeys.Add(Key);
+	return true;
+}
+
+bool UBaseGameInstance::IsTreeFelled(const FString& Key) const
+{
+	return FelledTreeKeys.Contains(Key);
+}
+
+bool UBaseGameInstance::RegisterFelledTree(const FString& Key)
+{
+	if (Key.IsEmpty() || FelledTreeKeys.Contains(Key)) return false;
+	FelledTreeKeys.Add(Key);
+	return true;
+}
+
+void UBaseGameInstance::RestoreCurrentWorldTrees()
+{
+	if (UWorld* World = GetWorld())
+	{
+		for (TActorIterator<AChoppableTree> It(World); It; ++It)
+		{
+			if (It->HasActorBegunPlay() && !It->IsActorBeingDestroyed()) It->RestoreTreeState();
+		}
+		for (TActorIterator<AClearableRock> It(World); It; ++It)
+		{
+			if (It->HasActorBegunPlay() && !It->IsActorBeingDestroyed()) It->RestoreRockState();
+		}
+		for (TActorIterator<AKitchenGladeRegion> It(World); It; ++It) It->RefreshDevelopmentProgress();
 	}
 }
 
