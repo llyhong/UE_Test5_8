@@ -80,7 +80,7 @@ namespace
 	const FLinearColor Aqua(FColor(143,196,195)), Teal(FColor(51,124,124)), Dark(FColor(60,50,40));
 	TMap<TWeakObjectPtr<APlayerController>, TWeakObjectPtr<URecipeBookWidget>> ActiveBooks;
 
-	UTextBlock* Label(UWidgetTree* Tree, const FString& Text, int32 Size, FLinearColor Color = RecipeInk)
+	UTextBlock* RecipeLabel(UWidgetTree* Tree, const FString& Text, int32 Size, FLinearColor Color = RecipeInk)
 	{
 		auto* W = Tree->ConstructWidget<UTextBlock>();
 		W->SetText(FText::FromString(Text));
@@ -90,7 +90,7 @@ namespace
 		return W;
 	}
 
-	UBorder* Panel(UWidgetTree* Tree, FLinearColor Color, float Radius)
+	UBorder* RecipePanel(UWidgetTree* Tree, FLinearColor Color, float Radius)
 	{
 		auto* W = Tree->ConstructWidget<UBorder>();
 		W->SetBrush(FSlateRoundedBoxBrush(Color, Radius));
@@ -100,7 +100,7 @@ namespace
 		return W;
 	}
 
-	void Place(UCanvasPanel* Canvas, UWidget* W, float X, float Y, float Width, float Height)
+	void RecipePlace(UCanvasPanel* Canvas, UWidget* W, float X, float Y, float Width, float Height)
 	{
 		auto* S = Canvas->AddChildToCanvas(W);
 		S->SetPosition(FVector2D(X,Y));
@@ -122,16 +122,16 @@ namespace
 	{
 		auto* B = Tree->ConstructWidget<UButton>();
 		Style(B,Fill,20,Fill);
-		B->SetContent(Label(Tree,Caption,Size,TextColor));
+		B->SetContent(RecipeLabel(Tree,Caption,Size,TextColor));
 		return B;
 	}
 
 	UWidget* Medallion(UWidgetTree* Tree, UTexture2D* Tex, float Diameter, const FString& Fallback)
 	{
-		auto* Disc = Panel(Tree,RecipeCream,Diameter/2);
+		auto* Disc = RecipePanel(Tree,RecipeCream,Diameter/2);
 		if (!Tex)
 		{
-			Disc->SetContent(Label(Tree,Fallback,Diameter*.4f,Teal));
+			Disc->SetContent(RecipeLabel(Tree,Fallback,Diameter*.4f,Teal));
 			return Disc;
 		}
 		auto* Art = Tree->ConstructWidget<UImage>();
@@ -154,22 +154,22 @@ UCanvasPanel* RecipeCards::Build(UWidgetTree* WidgetTree, UButton* Tile, const F
 	auto* Face = WidgetTree->ConstructWidget<UCanvasPanel>();
 	Size->SetContent(Face);
 	Tile->SetContent(Size);
-	auto* Stamp = Panel(WidgetTree,bKnown ? FLinearColor(FColor(193,221,211)) : FLinearColor(FColor(157,187,179)),45);
-	Place(Face,Stamp,23,10,90,90);
+	auto* Stamp = RecipePanel(WidgetTree,bKnown ? FLinearColor(FColor(193,221,211)) : FLinearColor(FColor(157,187,179)),45);
+	RecipePlace(Face,Stamp,23,10,90,90);
 	auto* Preview = Medallion(WidgetTree,Icon,74,bKnown ? Name.Left(1) : TEXT("?"));
 	Preview->SetRenderOpacity(bKnown ? 1.f : .55f);
-	Place(Face,Preview,31,18,74,74);
-	auto* Ribbon = Panel(WidgetTree,bKnown ? FLinearColor(FColor(221,238,224)) : Teal,9);
-	auto* Caption = Label(WidgetTree,Name,16,bKnown ? RecipeInk : RecipeCream);
+	RecipePlace(Face,Preview,31,18,74,74);
+	auto* Ribbon = RecipePanel(WidgetTree,bKnown ? FLinearColor(FColor(221,238,224)) : Teal,9);
+	auto* Caption = RecipeLabel(WidgetTree,Name,16,bKnown ? RecipeInk : RecipeCream);
 	Caption->SetTextOverflowPolicy(ETextOverflowPolicy::Ellipsis);
 	Ribbon->SetHorizontalAlignment(HAlign_Fill);
 	Ribbon->SetClipping(EWidgetClipping::ClipToBounds);
 	Ribbon->SetContent(Caption);
-	Place(Face,Ribbon,7,111,121,34);
+	RecipePlace(Face,Ribbon,7,111,121,34);
 	for (int32 Corner = 0; Corner < 2; ++Corner)
 	{
-		Place(Face,Panel(WidgetTree,FLinearColor(1,1,1,.15f),3),9+Corner*103,82,13,13);
-		Place(Face,Panel(WidgetTree,FLinearColor(1,1,1,.15f),3),20+Corner*81,94,10,10);
+		RecipePlace(Face,RecipePanel(WidgetTree,FLinearColor(1,1,1,.15f),3),9+Corner*103,82,13,13);
+		RecipePlace(Face,RecipePanel(WidgetTree,FLinearColor(1,1,1,.15f),3),20+Corner*81,94,10,10);
 	}
 	return Face;
 }
@@ -263,40 +263,40 @@ TSharedRef<SWidget> URecipeBookWidget::RebuildWidget()
 	auto* Pages = WidgetTree->ConstructWidget<UCanvasPanel>();
 	Page->SetContent(Pages);
 	Catalog = Canvas;
-	Place(Pages,Catalog,0,0,1440,810);
+	RecipePlace(Pages,Catalog,0,0,1440,810);
 	Exploration = WidgetTree->ConstructWidget<UCanvasPanel>();
-	Place(Pages,Exploration,0,0,1440,810);
+	RecipePlace(Pages,Exploration,0,0,1440,810);
 	Exploration->SetVisibility(ESlateVisibility::Collapsed);
-	Place(Canvas,Panel(WidgetTree,FLinearColor(.12f,.085f,.05f,.62f),18),25,76,465,686);
+	RecipePlace(Canvas,RecipePanel(WidgetTree,FLinearColor(.12f,.085f,.05f,.62f),18),25,76,465,686);
 	ScrollBox = WidgetTree->ConstructWidget<UScrollBox>();
 	ScrollBox->SetConsumeMouseWheel(EConsumeMouseWheel::Always);
 	ScrollBox->SetScrollbarThickness(FVector2D(7,7));
-	Place(Canvas,ScrollBox,33,98,454,651);
+	RecipePlace(Canvas,ScrollBox,33,98,454,651);
 	Grid = WidgetTree->ConstructWidget<UUniformGridPanel>();
 	Grid->SetSlotPadding(FMargin(4));
 	ScrollBox->AddChild(Grid);
 
 	DetailLayer = WidgetTree->ConstructWidget<UCanvasPanel>();
-	Place(Canvas,DetailLayer,0,0,1440,810);
+	RecipePlace(Canvas,DetailLayer,0,0,1440,810);
 	DetailLayer->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 
-	Place(Canvas,Panel(WidgetTree,RecipeAmber,8),7,31,488,62);
-	auto* Heading = Label(WidgetTree,TEXT("菜谱册"),25,RecipeCream);
-	Place(Canvas,Heading,33,36,146,52);
+	RecipePlace(Canvas,RecipePanel(WidgetTree,RecipeAmber,8),7,31,488,62);
+	auto* Heading = RecipeLabel(WidgetTree,TEXT("菜谱册"),25,RecipeCream);
+	RecipePlace(Canvas,Heading,33,36,146,52);
 
-	Place(Canvas,Panel(WidgetTree,Dark,32),1090,17,231,61);
-	auto* Seal = Panel(WidgetTree,Honey,34);
-	Seal->SetContent(Label(WidgetTree,TEXT("谱"),24));
-	Place(Canvas,Seal,1083,12,69,69);
-	ProgressText = Label(WidgetTree,TEXT("菜谱收集"),16,RecipeCream);
-	Place(Canvas,ProgressText,1154,24,150,30);
+	RecipePlace(Canvas,RecipePanel(WidgetTree,Dark,32),1090,17,231,61);
+	auto* Seal = RecipePanel(WidgetTree,Honey,34);
+	Seal->SetContent(RecipeLabel(WidgetTree,TEXT("谱"),24));
+	RecipePlace(Canvas,Seal,1083,12,69,69);
+	ProgressText = RecipeLabel(WidgetTree,TEXT("菜谱收集"),16,RecipeCream);
+	RecipePlace(Canvas,ProgressText,1154,24,150,30);
 	MasteryBar = WidgetTree->ConstructWidget<UProgressBar>();
 	MasteryBar->SetFillColorAndOpacity(Honey);
-	Place(Canvas,MasteryBar,1165,58,128,8);
+	RecipePlace(Canvas,MasteryBar,1165,58,128,8);
 	auto* Close = WidgetTree->ConstructWidget<UButton>();
 	MenuNavigation::Back(WidgetTree, Close, FText::FromString(TEXT("关闭菜谱册（Esc）")));
 	Close->OnClicked.AddDynamic(this,&URecipeBookWidget::HandleCloseButtonClicked);
-	Place(Canvas,Close,1346,20,62,55);
+	RecipePlace(Canvas,Close,1346,20,62,55);
 	return Super::RebuildWidget();
 }
 
@@ -365,37 +365,37 @@ void URecipeBookWidget::RefreshDetail()
 	auto* GI = GetGameInstance<UBaseGameInstance>();
 	auto* FS = GI->foodSystem.Get();
 	auto* Layer = DetailLayer.Get();
-	Place(Layer,Panel(WidgetTree,RecipePaper,23),503,115,269,403);
-	Place(Layer,Panel(WidgetTree,FLinearColor(FColor(232,218,180)),15),513,126,249,56);
+	RecipePlace(Layer,RecipePanel(WidgetTree,RecipePaper,23),503,115,269,403);
+	RecipePlace(Layer,RecipePanel(WidgetTree,FLinearColor(FColor(232,218,180)),15),513,126,249,56);
 	const bool bKnown = SelectedID != INDEX_NONE && GI->IsRecipeUnlocked(SelectedID);
-	auto* Rim = Panel(WidgetTree,Aqua,53);
-	Place(Layer,Rim,585,74,106,106);
+	auto* Rim = RecipePanel(WidgetTree,Aqua,53);
+	RecipePlace(Layer,Rim,585,74,106,106);
 	auto* Preview = Medallion(WidgetTree,bKnown ? FS->GetFoodIcon(SelectedID) : FS->GetMenuData(SelectedID).MenuIcon.Get(),90,TEXT("?"));
 	Preview->SetRenderOpacity(bKnown ? 1.f : .6f);
-	Place(Layer,Preview,593,82,90,90);
+	RecipePlace(Layer,Preview,593,82,90,90);
 	if (!bKnown)
 	{
-		Place(Layer,Label(WidgetTree,TEXT("待探索的菜"),24),516,210,243,46);
-		auto* Hint = Label(WidgetTree,TEXT("根据食材的香气和口感，\n选一种做法试试。"),16,RecipeMuted);
-		Place(Layer,Hint,516,283,243,80);
+		RecipePlace(Layer,RecipeLabel(WidgetTree,TEXT("待探索的菜"),24),516,210,243,46);
+		auto* Hint = RecipeLabel(WidgetTree,TEXT("根据食材的香气和口感，\n选一种做法试试。"),16,RecipeMuted);
+		RecipePlace(Layer,Hint,516,283,243,80);
 		for (int32 I = 0; I < 2; ++I)
-			Place(Layer,Medallion(WidgetTree,nullptr,70,TEXT("?")),1312,321+I*98,70,70);
+			RecipePlace(Layer,Medallion(WidgetTree,nullptr,70,TEXT("?")),1312,321+I*98,70,70);
 		auto* Explore = ButtonLabel(WidgetTree,TEXT("探索菜肴"),Aqua,RecipeInk,21);
 		Explore->OnClicked.AddDynamic(this,&URecipeBookWidget::OpenExploration);
 		Explore->SetIsEnabled(SelectedID != INDEX_NONE);
-		Place(Layer,Label(WidgetTree,TEXT("尚未掌握"),17,RecipeCream),875,728,180,50);
-		Place(Layer,Explore,1150,724,250,57);
+		RecipePlace(Layer,RecipeLabel(WidgetTree,TEXT("尚未掌握"),17,RecipeCream),875,728,180,50);
+		RecipePlace(Layer,Explore,1150,724,250,57);
 		return;
 	}
 	const auto Menu = FS->GetMenuData(SelectedID);
-	Place(Layer,Label(WidgetTree,Menu.FoodName,24),514,199,247,43);
+	RecipePlace(Layer,RecipeLabel(WidgetTree,Menu.FoodName,24),514,199,247,43);
 	const TCHAR* MethodName = SelectedID == MenuShopping::RoastApple ? TEXT("烤") : Menu.MachineID == 1002 ? TEXT("煮")
 		: Menu.MachineID == 1004 ? TEXT("切配") : Menu.MachineID == 2005 ? TEXT("榨汁") : TEXT("煎烤");
-	auto* MethodBand = Panel(WidgetTree,FLinearColor(FColor(234,223,192)),17);
-	MethodBand->SetContent(Label(WidgetTree,MethodName,15));
-	Place(Layer,MethodBand,582,250,112,32);
+	auto* MethodBand = RecipePanel(WidgetTree,FLinearColor(FColor(234,223,192)),17);
+	MethodBand->SetContent(RecipeLabel(WidgetTree,MethodName,15));
+	RecipePlace(Layer,MethodBand,582,250,112,32);
 	auto* Details = WidgetTree->ConstructWidget<UScrollBox>();
-	Place(Layer,Details,519,299,237,201);
+	RecipePlace(Layer,Details,519,299,237,201);
 	TArray<int32> Ingredients;
 	Menu.MenuItems.GetKeys(Ingredients);
 	Ingredients.Sort();
@@ -403,17 +403,17 @@ void URecipeBookWidget::RefreshDetail()
 	{
 		const int32 ID = Ingredients[I];
 		const FString Name = FS->GetItemDisplayName(ID);
-		auto* Ingredient = Label(WidgetTree,FString::Printf(TEXT("%s × %d"),*Name,Menu.MenuItems[ID]),16);
+		auto* Ingredient = RecipeLabel(WidgetTree,FString::Printf(TEXT("%s × %d"),*Name,Menu.MenuItems[ID]),16);
 		Ingredient->SetAutoWrapText(true);
 		CastChecked<UScrollBoxSlot>(Details->AddChild(Ingredient))->SetPadding(FMargin(0,3));
 		if (I < 4)
 		{
 			auto* Icon = Medallion(WidgetTree,FS->GetItemIcon(ID),66,Name.Left(1));
 			Icon->SetToolTipText(FText::FromString(Name));
-			Place(Layer,Icon,1314,306+I*94,66,66);
-			auto* Count = Panel(WidgetTree,Dark,10);
-			Count->SetContent(Label(WidgetTree,FString::Printf(TEXT("×%d"),Menu.MenuItems[ID]),12,RecipeCream));
-			Place(Layer,Count,1360,352+I*94,30,22);
+			RecipePlace(Layer,Icon,1314,306+I*94,66,66);
+			auto* Count = RecipePanel(WidgetTree,Dark,10);
+			Count->SetContent(RecipeLabel(WidgetTree,FString::Printf(TEXT("×%d"),Menu.MenuItems[ID]),12,RecipeCream));
+			RecipePlace(Layer,Count,1360,352+I*94,30,22);
 		}
 	}
 }
@@ -635,20 +635,20 @@ void URecipeBookWidget::DrawPresentation()
 	auto* Effects = WidgetTree->ConstructWidget<UNativeWidgetHost>();
 	Effects->SetContent(SNew(SDishSparkles).Burnt(!Success));
 	Effects->SetVisibility(ESlateVisibility::HitTestInvisible);
-	Place(Layer,Effects,440,240,560,330);
+	RecipePlace(Layer,Effects,440,240,560,330);
 
-	auto* Heading = Panel(WidgetTree,Success ? Aqua : Honey,29);
-	Heading->SetContent(Label(WidgetTree,Success ? TEXT("研究成功") : TEXT("研究失败"),30));
-	Place(Layer,Heading,572,174,296,58);
+	auto* Heading = RecipePanel(WidgetTree,Success ? Aqua : Honey,29);
+	Heading->SetContent(RecipeLabel(WidgetTree,Success ? TEXT("研究成功") : TEXT("研究失败"),30));
+	RecipePlace(Layer,Heading,572,174,296,58);
 	if (Success && !ResultModel && FS)
-		Place(Layer,Medallion(WidgetTree,FS->GetFoodIcon(ResultDish),188,TEXT("?")),626,311,188,188);
+		RecipePlace(Layer,Medallion(WidgetTree,FS->GetFoodIcon(ResultDish),188,TEXT("?")),626,311,188,188);
 
-	auto* CaptionPanel = Panel(WidgetTree,RecipePaper,24);
+	auto* CaptionPanel = RecipePanel(WidgetTree,RecipePaper,24);
 	const FString Caption = Success && FS ? FS->GetMenuData(ResultDish).FoodName : Feedback;
 	const float Width = Success ? 304.f : FMath::Clamp(66.f + Caption.Len() * 28.f, 420.f, 800.f);
-	CaptionPanel->SetContent(Label(WidgetTree,Caption,Success ? 26 : 20));
-	Place(Layer,CaptionPanel,720.f - Width * .5f,670,Width,50);
-	Place(Layer,Back,1345,724,55,55);
+	CaptionPanel->SetContent(RecipeLabel(WidgetTree,Caption,Success ? 26 : 20));
+	RecipePlace(Layer,CaptionPanel,720.f - Width * .5f,670,Width,50);
+	RecipePlace(Layer,Back,1345,724,55,55);
 }
 void URecipeBookWidget::ShowResultModel()
 {
@@ -742,8 +742,8 @@ void URecipeBookWidget::DrawExploration()
 	const auto Milk = FLinearColor(FColor(248,238,209));
 	auto Badge = [&](const FString& Caption, FLinearColor Fill, FLinearColor Font, int32 Size, float Radius)
 	{
-		auto* B = Panel(WidgetTree,Fill,Radius);
-		B->SetContent(Label(WidgetTree,Caption,Size,Font));
+		auto* B = RecipePanel(WidgetTree,Fill,Radius);
+		B->SetContent(RecipeLabel(WidgetTree,Caption,Size,Font));
 		return B;
 	};
 	auto Choice = [&](FSimpleDelegate Action, FLinearColor Fill, float Radius)
@@ -753,28 +753,28 @@ void URecipeBookWidget::DrawExploration()
 		Style(B,Fill,Radius,Fill);
 		return B;
 	};
-	Place(Layer,Panel(WidgetTree,RecipePaper,32),28,40,438,754);
-	Place(Layer,Panel(WidgetTree,Aqua,10),16,15,472,76);
-	Place(Layer,Medallion(WidgetTree,FS->GetMenuData(SelectedID).MenuIcon,70,TEXT("?")),28,16,70,70);
-	Place(Layer,Label(WidgetTree,TEXT("菜谱册  /  试菜台"),14,Teal),108,21,230,26);
-	Place(Layer,Label(WidgetTree,TEXT("探索未知菜肴"),24),108,43,230,40);
-	Place(Layer,Badge(TEXT("?    ???"),Milk,RecipeMuted,19,16),47,103,173,45);
-	Place(Layer,Badge(TEXT("?    ???"),Milk,RecipeMuted,19,16),239,103,173,45);
-	Place(Layer,Panel(WidgetTree,Aqua,2),47,162,391,3);
+	RecipePlace(Layer,RecipePanel(WidgetTree,RecipePaper,32),28,40,438,754);
+	RecipePlace(Layer,RecipePanel(WidgetTree,Aqua,10),16,15,472,76);
+	RecipePlace(Layer,Medallion(WidgetTree,FS->GetMenuData(SelectedID).MenuIcon,70,TEXT("?")),28,16,70,70);
+	RecipePlace(Layer,RecipeLabel(WidgetTree,TEXT("菜谱册  /  试菜台"),14,Teal),108,21,230,26);
+	RecipePlace(Layer,RecipeLabel(WidgetTree,TEXT("探索未知菜肴"),24),108,43,230,40);
+	RecipePlace(Layer,Badge(TEXT("?    ???"),Milk,RecipeMuted,19,16),47,103,173,45);
+	RecipePlace(Layer,Badge(TEXT("?    ???"),Milk,RecipeMuted,19,16),239,103,173,45);
+	RecipePlace(Layer,RecipePanel(WidgetTree,Aqua,2),47,162,391,3);
 	const TCHAR* Filters[] = {TEXT("全部"),TEXT("篮子"),TEXT("冰箱")};
 	for (int32 I = 0; I < 3; ++I)
 	{
 		auto* B = Choice(FSimpleDelegate::CreateUObject(this,&URecipeBookWidget::FilterIngredients,I),SourceFilter == I ? Teal : Milk,20);
-		B->SetContent(Label(WidgetTree,Filters[I],14,SourceFilter == I ? RecipeCream : RecipeInk));
-		Place(Layer,B,39,208+I*67,60,50);
+		B->SetContent(RecipeLabel(WidgetTree,Filters[I],14,SourceFilter == I ? RecipeCream : RecipeInk));
+		RecipePlace(Layer,B,39,208+I*67,60,50);
 	}
-	Place(Layer,Label(WidgetTree,Filters[SourceFilter],17,RecipeMuted),108,177,309,34);
+	RecipePlace(Layer,RecipeLabel(WidgetTree,Filters[SourceFilter],17,RecipeMuted),108,177,309,34);
 	TArray<int32> IDs;
 	if (SourceFilter != 2) BasketStock.GetKeys(IDs);
 	if (SourceFilter != 1) for (auto Pair : ColdStock) IDs.AddUnique(Pair.Key);
 	IDs.Sort();
 	auto* Scroll = WidgetTree->ConstructWidget<UScrollBox>();
-	Place(Layer,Scroll,104,219,346,541);
+	RecipePlace(Layer,Scroll,104,219,346,541);
 	auto* Ingredients = WidgetTree->ConstructWidget<UUniformGridPanel>();
 	Ingredients->SetSlotPadding(FMargin(4));
 	Scroll->AddChild(Ingredients);
@@ -795,30 +795,30 @@ void URecipeBookWidget::DrawExploration()
 		B->SetToolTipText(FText::FromString(Name));
 		Style(B,Milk,36,Count ? Honey : Aqua,Count ? 4 : 2);
 		B->SetContent(Medallion(WidgetTree,FS->GetItemIcon(ID),58,Name.Left(1)));
-		Place(Face,B,0,7,72,72);
-		auto* Amount = Label(WidgetTree,Left >= MAX_int32 ? TEXT("不限") : FString::Printf(TEXT("×%lld"),Left),13,RecipeMuted);
-		Place(Face,Amount,5,76,62,19);
+		RecipePlace(Face,B,0,7,72,72);
+		auto* Amount = RecipeLabel(WidgetTree,Left >= MAX_int32 ? TEXT("不限") : FString::Printf(TEXT("×%lld"),Left),13,RecipeMuted);
+		RecipePlace(Face,Amount,5,76,62,19);
 		if (Count)
 		{
 			auto* Minus = Choice(FSimpleDelegate::CreateUObject(this,&URecipeBookWidget::RemoveIngredient,Last),Dark,12);
-			Minus->SetContent(Label(WidgetTree,FString::Printf(TEXT("− %d"),Count),11,RecipeCream));
-			Place(Face,Minus,35,0,38,23);
+			Minus->SetContent(RecipeLabel(WidgetTree,FString::Printf(TEXT("− %d"),Count),11,RecipeCream));
+			RecipePlace(Face,Minus,35,0,38,23);
 		}
 		Ingredients->AddChildToUniformGrid(Box,I/4,I%4);
 	}
-	if (IDs.IsEmpty()) Place(Layer,Label(WidgetTree,TEXT("这里还没有食材"),17,RecipeMuted),112,265,310,48);
+	if (IDs.IsEmpty()) RecipePlace(Layer,RecipeLabel(WidgetTree,TEXT("这里还没有食材"),17,RecipeMuted),112,265,310,48);
 
-	Place(Layer,Panel(WidgetTree,RecipePaper,35),476,142,291,325);
+	RecipePlace(Layer,RecipePanel(WidgetTree,RecipePaper,35),476,142,291,325);
 	const bool HasItem = FocusItem != INDEX_NONE;
 	const FString Name = HasItem ? FS->GetItemDisplayName(FocusItem) : FString(TEXT("待选食材"));
-	Place(Layer,Medallion(WidgetTree,HasItem ? FS->GetItemIcon(FocusItem) : nullptr,104,HasItem ? Name.Left(1) : FString(TEXT("?"))),569,119,104,104);
-	Place(Layer,Label(WidgetTree,Name,24),490,238,263,50);
-	Place(Layer,Panel(WidgetTree,Aqua,2),519,295,205,3);
+	RecipePlace(Layer,Medallion(WidgetTree,HasItem ? FS->GetItemIcon(FocusItem) : nullptr,104,HasItem ? Name.Left(1) : FString(TEXT("?"))),569,119,104,104);
+	RecipePlace(Layer,RecipeLabel(WidgetTree,Name,24),490,238,263,50);
+	RecipePlace(Layer,RecipePanel(WidgetTree,Aqua,2),519,295,205,3);
 	const auto* Info = HasItem ? FS->GetItemDetails(FocusItem) : nullptr;
-	auto* Hint = Label(WidgetTree,HasItem ? (Info && !Info->ItemDes.IsEmpty() ? Info->ItemDes : FString(TEXT("可用于试菜"))) : FString(TEXT("点选食材放入锅中")),16,RecipeMuted);
+	auto* Hint = RecipeLabel(WidgetTree,HasItem ? (Info && !Info->ItemDes.IsEmpty() ? Info->ItemDes : FString(TEXT("可用于试菜"))) : FString(TEXT("点选食材放入锅中")),16,RecipeMuted);
 	Hint->SetAutoWrapText(true);
-	Place(Layer,Hint,498,308,246,92);
-	if (HasItem) Place(Layer,Label(WidgetTree,Info && Info->bWildOnly ? TEXT("野外特产") : TEXT("食材"),14,Teal),503,414,235,28);
+	RecipePlace(Layer,Hint,498,308,246,92);
+	if (HasItem) RecipePlace(Layer,RecipeLabel(WidgetTree,Info && Info->bWildOnly ? TEXT("野外特产") : TEXT("食材"),14,Teal),503,414,235,28);
 
 	for (int32 I = 0; I < FMath::Max(2,LoadedTray.Num()+Tray.Num()); ++I)
 	{
@@ -828,33 +828,33 @@ void URecipeBookWidget::DrawExploration()
 			const int32 ID = LoadedTray[I];
 			auto* Fixed = Medallion(WidgetTree,FS->GetItemIcon(ID),76,FS->GetItemDisplayName(ID).Left(1));
 			Fixed->SetToolTipText(FText::FromString(TEXT("已在炉中")));
-			Place(Layer,Fixed,1323,Y,76,76);
+			RecipePlace(Layer,Fixed,1323,Y,76,76);
 			continue;
 		}
 		const int32 Pick = I-LoadedTray.Num();
-		if (!Tray.IsValidIndex(Pick)) { Place(Layer,Badge(TEXT("?"),Teal,RecipeCream,31,39),1323,Y,76,76); continue; }
+		if (!Tray.IsValidIndex(Pick)) { RecipePlace(Layer,Badge(TEXT("?"),Teal,RecipeCream,31,39),1323,Y,76,76); continue; }
 		const int32 ID = Tray[Pick].ID;
 		auto* Remove = Choice(FSimpleDelegate::CreateUObject(this,&URecipeBookWidget::RemoveIngredient,Pick),RecipeCream,39);
 		Remove->SetContent(Medallion(WidgetTree,FS->GetItemIcon(ID),66,FS->GetItemDisplayName(ID).Left(1)));
-		Place(Layer,Remove,1323,Y,76,76);
+		RecipePlace(Layer,Remove,1323,Y,76,76);
 		auto* Minus = Badge(TEXT("−"),RecipeAmber,RecipeCream,15,12);
 		Minus->SetVisibility(ESlateVisibility::HitTestInvisible);
-		Place(Layer,Minus,1381,Y-2,23,23);
+		RecipePlace(Layer,Minus,1381,Y-2,23,23);
 	}
 	auto* Back = WidgetTree->ConstructWidget<UButton>();
 	MenuNavigation::Back(WidgetTree, Back, FText::FromString(TEXT("返回菜谱册")));
 	Back->OnClicked.AddDynamic(this,&URecipeBookWidget::ShowRecipes);
-	Place(Layer,Back,1346,20,62,55);
+	RecipePlace(Layer,Back,1346,20,62,55);
 	auto* MethodButton = ButtonLabel(WidgetTree,Method == ETrialMethod::Boil ? TEXT("⇄   煮锅 · 煮") : Method == ETrialMethod::Fry ? TEXT("⇄   煎锅 · 煎") : TEXT("⇄   烧烤炉 · 烤"),Teal,RecipeCream,18);
 	MethodButton->OnClicked.AddDynamic(this,&URecipeBookWidget::SwitchMethod);
-	Place(Layer,MethodButton,849,722,210,58);
+	RecipePlace(Layer,MethodButton,849,722,210,58);
 	const bool bEmpty = Tray.IsEmpty() && LoadedTray.IsEmpty();
 	auto* Cook = ButtonLabel(WidgetTree,bEmpty ? TEXT("食材不足") : TEXT("开始烹饪"),Honey,RecipeInk,21);
 	Cook->SetIsEnabled(!bEmpty);
 	Cook->OnClicked.AddDynamic(this,&URecipeBookWidget::StartCooking);
-	Place(Layer,Cook,1150,722,250,58);
+	RecipePlace(Layer,Cook,1150,722,250,58);
 	const FString Message = !Feedback.IsEmpty() ? Feedback : !Station.IsValid() ? FString(TEXT("在研究所的菜谱册旁可以试菜。")) : FString();
-	if (!Message.IsEmpty()) Place(Layer,Badge(Message,Dark,RecipeCream,15,16),831,657,569,45);
+	if (!Message.IsEmpty()) RecipePlace(Layer,Badge(Message,Dark,RecipeCream,15,16),831,657,569,45);
 }
 
 FReply URecipeBookWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)

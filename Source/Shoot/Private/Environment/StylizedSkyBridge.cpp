@@ -3,8 +3,10 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
+#include "Components/LightComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/TimelineComponent.h"
+#include "Engine/PostProcessVolume.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -37,12 +39,53 @@ namespace
 		FNumericProperty* Property = FindFProperty<FNumericProperty>(Object->GetClass(), Name);
 		Property->SetFloatingPointPropertyValue(Property->ContainerPtrToValuePtr<void>(Object), Value);
 	}
+
+	void UpdateVillageNightLighting(UWorld* World, bool bNight)
+	{
+		static TMap<TWeakObjectPtr<UWorld>, bool> NightStates;
+		const TWeakObjectPtr<UWorld> WorldKey(World);
+		if (const bool* Previous = NightStates.Find(WorldKey); Previous && *Previous == bNight)
+		{
+			return;
+		}
+		for (auto It = NightStates.CreateIterator(); It; ++It)
+		{
+			if (!It.Key().IsValid())
+			{
+				It.RemoveCurrent();
+			}
+		}
+		for (TActorIterator<AActor> It(World); It; ++It)
+		{
+			if (!It->ActorHasTag(TEXT("VillageNightLighting")))
+			{
+				continue;
+			}
+			TInlineComponentArray<ULightComponent*> Lights(*It);
+			for (ULightComponent* Light : Lights)
+			{
+				if (Light->ComponentHasTag(TEXT("VillageNightLight")))
+				{
+					Light->SetVisibility(bNight);
+				}
+			}
+		}
+		for (TActorIterator<APostProcessVolume> It(World); It; ++It)
+		{
+			if (It->ActorHasTag(TEXT("VillageNightPostProcess")))
+			{
+				It->bEnabled = bNight;
+			}
+		}
+		NightStates.Add(WorldKey, bNight);
+	}
 }
 
 UStylizedSkyBridge::UStylizedSkyBridge()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
+	bTickInEditor = true;
 	static ConstructorHelpers::FObjectFinder<UMaterialParameterCollection> Parameters(
 		TEXT("/Game/SoStylized/Environment/MPC_GlobalEnvironment.MPC_GlobalEnvironment"));
 	EnvironmentParameters = Parameters.Object;
@@ -114,6 +157,8 @@ void UStylizedSkyBridge::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 				UpdateVisuals(*GI->businessSimulation->TimeSystem, DeltaTime);
 			}
 		}
+		UpdateVillageNightLighting(GetWorld(),
+			ReadNumber(GetOwner(), TEXT("Current Time of Day")) >= ReadNumber(GetOwner(), TEXT("Day Length")));
 	}
 }
 

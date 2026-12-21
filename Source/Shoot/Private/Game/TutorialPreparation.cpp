@@ -13,6 +13,9 @@
 #include "Machine/ResearchStove.h"
 #include "Machine/CookingMachine.h"
 #include "Machine/GateCounter.h"
+#include "Environment/PowerCable.h"
+#include "Environment/PowerConnectionPoint.h"
+#include "Environment/PowerRoutingComponent.h"
 #include "MySaveGame.h"
 #include "ShootCharacter.h"
 #include "EngineUtils.h"
@@ -115,6 +118,77 @@ int32 ATutorialTaskManager::CountAvailableSupply(int32 ItemID) const
 
 const FName ATutorialTaskManager::CollectedFirstDayEggTag(TEXT("CollectedFirstDayEgg"));
 
+namespace
+{
+	bool IsKitchenBuildingName(const FString& Name)
+	{
+		return Name.Contains(TEXT("Restaurant"), ESearchCase::IgnoreCase)
+			|| Name.Contains(TEXT("Kitchen"), ESearchCase::IgnoreCase);
+	}
+
+	bool IsKitchenPowerInlet(const APowerConnectionPoint* Point)
+	{
+		if (!IsValid(Point) || Point->bSource) return false;
+		if (Point->GetActorNameOrLabel().Contains(TEXT("Restaurant"), ESearchCase::IgnoreCase)
+			|| Point->GetActorNameOrLabel().Contains(TEXT("Kitchen"), ESearchCase::IgnoreCase)) return true;
+		return IsValid(Point->Building)
+			&& (IsKitchenBuildingName(Point->Building->GetActorNameOrLabel())
+				|| IsKitchenBuildingName(Point->Building->GetClass()->GetName()));
+	}
+}
+
+AActor* ATutorialTaskManager::FindKitchenPowerSource() const
+{
+	UWorld* World = GetWorld();
+	if (!World) return nullptr;
+	const FVector Ref = GetLocalPlayerReferenceLocation(World);
+	APowerConnectionPoint* Best = nullptr;
+	for (TActorIterator<APowerConnectionPoint> It(World); It; ++It)
+	{
+		if (!IsValid(*It) || !It->bSource) continue;
+		if (!Best || FVector::DistSquared(It->GetActorLocation(), Ref) < FVector::DistSquared(Best->GetActorLocation(), Ref))
+			Best = *It;
+	}
+	return Best;
+}
+
+AActor* ATutorialTaskManager::FindKitchenPowerInlet() const
+{
+	UWorld* World = GetWorld();
+	if (!World) return nullptr;
+	const FVector Ref = GetLocalPlayerReferenceLocation(World);
+	APowerConnectionPoint* Best = nullptr;
+	for (TActorIterator<APowerConnectionPoint> It(World); It; ++It)
+	{
+		if (!IsKitchenPowerInlet(*It)) continue;
+		if (!Best || FVector::DistSquared(It->GetActorLocation(), Ref) < FVector::DistSquared(Best->GetActorLocation(), Ref))
+			Best = *It;
+	}
+	return Best;
+}
+
+bool ATutorialTaskManager::HasKitchenPowerSetup() const
+{
+	return FindKitchenPowerSource() != nullptr && FindKitchenPowerInlet() != nullptr;
+}
+
+bool ATutorialTaskManager::IsKitchenPowerConnected() const
+{
+	const AActor* Source = FindKitchenPowerSource();
+	const APowerConnectionPoint* Inlet = Cast<APowerConnectionPoint>(FindKitchenPowerInlet());
+	const APowerCable* Cable = Inlet ? Inlet->ConnectedCable.Get() : nullptr;
+	return IsValid(Source) && IsValid(Cable) && Cable->bPowered && !Cable->IsActorBeingDestroyed()
+		&& Cable->StartActor.Get() == Source && Cable->EndActor.Get() == Inlet;
+}
+
+AActor* ATutorialTaskManager::FindKitchenPowerGuideTarget() const
+{
+	if (const AShootCharacter* Player = Cast<AShootCharacter>(UGameplayStatics::GetPlayerPawn(GetWorld(), 0)))
+		if (const UPowerRoutingComponent* Routing = Player->FindComponentByClass<UPowerRoutingComponent>())
+			if (Routing->ActiveCable && Routing->SourcePoint) return FindKitchenPowerInlet();
+	return FindKitchenPowerSource();
+}
+
 void ATutorialTaskManager::ReplenishFirstDayEggs() const
 {
 	constexpr int32 FriedEggFoodID = 1001;
@@ -174,12 +248,28 @@ bool ATutorialTaskManager::CanOpenForTutorial(FText& OutReason)
 	if (AppliedDay != GetCurrentDay() || AppliedSave.Get() != (Cast<UBaseGameInstance>(GetGameInstance())
 		? Cast<UBaseGameInstance>(GetGameInstance())->curSaveGameData.Get() : nullptr)) ApplyDay(GetCurrentDay());
 	if (AppliedDay == 1)
+	{
+		UpdateProgress();
+		const FText PowerReason = FText::FromString(TEXT("厨房还没有通电。先去发电厂出口按 E 拉出电线，再把电线接到厨房配电口，然后回来开门营业。"));
+		if (HasKitchenPowerSetup() && !IsKitchenPowerConnected())
+		{
+			OutReason = PowerReason;
+			return false;
+		}
 		for (const auto& Task : ActiveTasks)
+		{
+			if (Task.Row.TaskType == ETutorialTaskType::ConnectPower && !Task.bDone)
+			{
+				OutReason = PowerReason;
+				return false;
+			}
 			if (Task.Row.TaskType == ETutorialTaskType::ViewDailyMenu && !Task.bDone)
 			{
 				OutReason = FText::FromString(TEXT("开门前，先到门口按 E 打开「今日菜单」 看看今天卖什么。"));
 				return false;
 			}
+		}
+	}
 	if (AppliedDay != 2 || UsesDiscoveryLesson() || ActiveTasks.IsEmpty()) return true;
 	UpdateProgress();
 	const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());

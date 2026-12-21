@@ -40,6 +40,8 @@ enum class ETutorialTaskType : uint8
 	DiscoverDish UMETA(DisplayName = "发现新菜"),
 	ListDiscoveredDish UMETA(DisplayName = "上架自研菜"),
 	ServeDiscoveredDish UMETA(DisplayName = "端出自研菜"),
+	/** 首日开门前，先到发电厂拉线并接通厨房入口。 */
+	ConnectPower UMETA(DisplayName = "给厨房通电"),
 };
 
 /**

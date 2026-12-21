@@ -1,12 +1,15 @@
 #include "Item/ChoppableTree.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/DecalComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Game/BaseGameInstance.h"
 #include "Environment/KitchenGladeRegion.h"
 #include "Item/ItemActor.h"
 #include "Item/Weapon.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "NiagaraFunctionLibrary.h"
 #include "ShootCharacter.h"
 #include "TimerManager.h"
 
@@ -19,6 +22,10 @@ AChoppableTree::AChoppableTree()
 	TreeVisual = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TreeVisual"));
 	TreeVisual->SetupAttachment(RootComponent);
 	TreeVisual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ChopMark = CreateDefaultSubobject<UDecalComponent>(TEXT("ChopMark"));
+	ChopMark->SetupAttachment(TreeVisual);
+	ChopMark->SetVisibility(false);
+	ChopMark->SetFadeScreenSize(0.001f);
 	StumpVisual = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("StumpVisual"));
 	StumpVisual->SetupAttachment(RootComponent);
 	StumpVisual->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -50,11 +57,45 @@ FString AChoppableTree::GetTreeSaveKey() const
 	return AKitchenGladeRegion::BuildResourceSaveKey(*this, StandingMesh, GenerationSeed);
 }
 
+int32 AChoppableTree::GetRequiredHits() const
+{
+	const FTreeChoppingRow* Row = ChoppingConfig.DataTable ? ChoppingConfig.GetRow<FTreeChoppingRow>(TEXT("TreeChopping")) : nullptr;
+	return FMath::Max(1, Row ? Row->HitsRequired : 3);
+}
+
+void AChoppableTree::LoadSettings()
+{
+	const FTreeChoppingRow* Row = ChoppingConfig.DataTable ? ChoppingConfig.GetRow<FTreeChoppingRow>(TEXT("TreeChopping")) : nullptr;
+	Settings = Row ? *Row : FTreeChoppingRow();
+	Settings.HitsRequired = FMath::Max(1, Settings.HitsRequired);
+	Settings.ShakeDuration = FMath::Max(0.01f, Settings.ShakeDuration);
+	Settings.FallDuration = FMath::Max(0.01f, Settings.FallDuration);
+	Settings.FallenHoldDuration = FMath::Max(0.f, Settings.FallenHoldDuration);
+	Settings.FadeDuration = FMath::Max(0.01f, Settings.FadeDuration);
+}
+
 void AChoppableTree::ApplyTreeState()
 {
+	LoadSettings();
 	TreeVisual->SetStaticMesh(StandingMesh);
+	TreeVisual->EmptyOverrideMaterials();
+	FadeMaterials.Reset();
+	for (int32 Index = 0; Index < Settings.FadeMaterials.Num(); ++Index)
+	{
+		if (Settings.FadeMaterials[Index])
+		{
+			UMaterialInstanceDynamic* Material = TreeVisual->CreateDynamicMaterialInstance(Index, Settings.FadeMaterials[Index]);
+			Material->SetScalarParameterValue(TEXT("TreeFade"), 1.f);
+			FadeMaterials.Add(Material);
+		}
+	}
 	TreeVisual->SetRelativeRotation(FRotator::ZeroRotator);
 	TreeVisual->SetVisibility(!bFelled);
+	if (HitsReceived == 0)
+	{
+		ChopMark->SetVisibility(false);
+		ChopMarkInstance = nullptr;
+	}
 	StumpVisual->SetStaticMesh(StumpMesh);
 	StumpVisual->SetVisibility(bFelled);
 	const float Radius = bFelled ? 24.f : 30.f;
@@ -71,12 +112,31 @@ void AChoppableTree::RestoreTreeState()
 	if (const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
 	{
 		bFelled = GI->IsTreeFelled(GetTreeSaveKey());
-		RemainingHealth = bFelled ? 0.f : MaxHealth;
+		HitsReceived = bFelled ? GetRequiredHits() : 0;
 		ApplyTreeState();
 	}
 }
 
-void AChoppableTree::TakeAxeHit(AWeapon* Weapon)
+void AChoppableTree::UpdateChopMark(const FHitResult& Hit, const AShootCharacter* Character)
+{
+	if (!Settings.ChopMarkMaterial) return;
+	if (!ChopMarkInstance)
+	{
+		ChopMark->SetDecalMaterial(Settings.ChopMarkMaterial);
+		ChopMarkInstance = ChopMark->CreateDynamicMaterialInstance();
+		const FVector Outward = (Character->GetActorLocation() - GetActorLocation()).GetSafeNormal2D(UE_SMALL_NUMBER, FVector::ForwardVector);
+		const FVector Position = Hit.bBlockingHit ? FVector(Hit.ImpactPoint) : GetActorLocation() + Outward * 30.f + FVector(0.f, 0.f, 76.f);
+		const FVector Normal = Hit.bBlockingHit ? Hit.ImpactNormal.GetSafeNormal(UE_SMALL_NUMBER, Outward) : Outward;
+		ChopMark->DecalSize = Settings.ChopMarkSize;
+		ChopMark->SetWorldLocationAndRotation(Position, FRotationMatrix::MakeFromXZ(-Normal, FVector::UpVector).Rotator());
+	}
+	ChopMarkInstance->SetScalarParameterValue(TEXT("MarkProgress"), FMath::Clamp(static_cast<float>(HitsReceived) / Settings.HitsRequired, 0.f, 1.f));
+	ChopMarkInstance->SetScalarParameterValue(TEXT("MarkDepthStrength"), Settings.ChopMarkDepthStrength);
+	ChopMarkInstance->SetScalarParameterValue(TEXT("MarkOpacity"), 1.f);
+	ChopMark->SetVisibility(true);
+}
+
+void AChoppableTree::TakeAxeHit(AWeapon* Weapon, const FHitResult& Hit)
 {
 	if (bFelled || !IsValid(Weapon) || !Weapon->CanChopTrees()) return;
 	const AShootCharacter* Character = Cast<AShootCharacter>(Weapon->GetOwner());
@@ -89,8 +149,20 @@ void AChoppableTree::TakeAxeHit(AWeapon* Weapon)
 		RestoreTreeState();
 		return;
 	}
-	RemainingHealth = FMath::Max(0.f, RemainingHealth - FMath::Max(0.f, Weapon->GetDamage()));
-	if (RemainingHealth > 0.f) return;
+	LoadSettings();
+	++HitsReceived;
+	UpdateChopMark(Hit, Character);
+	const FVector LeafLocation = TreeVisual->Bounds.Origin + FVector(0.f, 0.f, TreeVisual->Bounds.BoxExtent.Z * 0.35f);
+	if (Settings.HitLeafEffect)
+	{
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Settings.HitLeafEffect, LeafLocation);
+	}
+	if (HitsReceived < Settings.HitsRequired)
+	{
+		ShakeElapsed = 0.f;
+		SetActorTickEnabled(true);
+		return;
+	}
 
 	bFelled = true;
 	const bool bFirstFelling = GI->RegisterFelledTree(GetTreeSaveKey());
@@ -104,7 +176,11 @@ void AChoppableTree::TakeAxeHit(AWeapon* Weapon)
 	FallElapsed = 0.f;
 	TreeVisual->SetVisibility(true);
 	SetActorTickEnabled(true);
-	DropWood(Away);
+	if (Settings.FellingEffect)
+	{
+		UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Settings.FellingEffect, LeafLocation);
+	}
+	DropItems(Away);
 	if (AKitchenGladeRegion* Region = Cast<AKitchenGladeRegion>(GetAttachParentActor())) Region->RefreshDevelopmentProgress();
 	GI->SaveGameData();
 }
@@ -112,31 +188,53 @@ void AChoppableTree::TakeAxeHit(AWeapon* Weapon)
 void AChoppableTree::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	FallElapsed = FMath::Min(1.f, FallElapsed + DeltaSeconds);
-	const float Alpha = FallElapsed * FallElapsed;
-	TreeVisual->SetRelativeRotation(FQuat(FallAxis, Alpha * HALF_PI));
-	if (FallElapsed >= 1.f)
+	if (!bFelled)
+	{
+		ShakeElapsed += DeltaSeconds;
+		const float Envelope = FMath::Max(0.f, 1.f - ShakeElapsed / Settings.ShakeDuration);
+		const float Angle = FMath::Sin(ShakeElapsed * 42.f) * Settings.ShakeAngle * Envelope;
+		TreeVisual->SetRelativeRotation(FRotator(Angle, 0.f, -Angle * 0.6f));
+		if (ShakeElapsed >= Settings.ShakeDuration)
+		{
+			TreeVisual->SetRelativeRotation(FRotator::ZeroRotator);
+			SetActorTickEnabled(false);
+		}
+		return;
+	}
+
+	FallElapsed += DeltaSeconds;
+	const float Alpha = FMath::Clamp(FallElapsed / Settings.FallDuration, 0.f, 1.f);
+	TreeVisual->SetRelativeRotation(FQuat(FallAxis, Alpha * Alpha * HALF_PI));
+	const float FadeStart = Settings.FallDuration + Settings.FallenHoldDuration;
+	const float Fade = 1.f - FMath::Clamp((FallElapsed - FadeStart) / Settings.FadeDuration, 0.f, 1.f);
+	for (UMaterialInstanceDynamic* Material : FadeMaterials) Material->SetScalarParameterValue(TEXT("TreeFade"), Fade);
+	if (ChopMarkInstance) ChopMarkInstance->SetScalarParameterValue(TEXT("MarkOpacity"), Fade);
+	if (FallElapsed >= FadeStart + Settings.FadeDuration)
 	{
 		TreeVisual->SetVisibility(false);
+		ChopMark->SetVisibility(false);
 		SetActorTickEnabled(false);
 	}
 }
 
-void AChoppableTree::DropWood(const FVector& AwayDirection)
+void AChoppableTree::DropItems(const FVector& AwayDirection)
 {
-	if (!WoodDropClass) return;
 	FRandomStream Random(GenerationSeed);
-	for (int32 Index = 0; Index < WoodDropCount; ++Index)
+	for (const FTreeChoppingDrop& Drop : Settings.Drops)
 	{
-		const float Angle = 2.f * PI * Index / WoodDropCount;
-		const FVector Spread(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
-		const FVector Location = GetActorLocation() + Spread * 70.f + FVector(0.f, 0.f, 65.f);
-		FActorSpawnParameters Params;
-		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		if (AItemActor* Wood = GetWorld()->SpawnActor<AItemActor>(WoodDropClass, Location, FRotator(0.f, Random.FRandRange(-180.f, 180.f), 0.f), Params))
+		if (!Drop.ItemClass) continue;
+		for (int32 Index = 0; Index < Drop.Count; ++Index)
 		{
-			Wood->EnablePhysicsDrop();
-			Wood->ItemMesh->AddImpulse((Spread + AwayDirection) * 80.f + FVector(0.f, 0.f, 110.f), NAME_None, true);
+			const float Angle = 2.f * PI * Index / Drop.Count;
+			const FVector Spread(FMath::Cos(Angle), FMath::Sin(Angle), 0.f);
+			const FVector Location = GetActorLocation() + Spread * 70.f + FVector(0.f, 0.f, 65.f);
+			FActorSpawnParameters Params;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			if (AItemActor* Item = GetWorld()->SpawnActor<AItemActor>(Drop.ItemClass, Location, FRotator(0.f, Random.FRandRange(-180.f, 180.f), 0.f), Params))
+			{
+				Item->EnablePhysicsDrop();
+				Item->ItemMesh->AddImpulse((Spread + AwayDirection) * 80.f + FVector(0.f, 0.f, 110.f), NAME_None, true);
+			}
 		}
 	}
 }

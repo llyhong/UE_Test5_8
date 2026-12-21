@@ -33,7 +33,8 @@ public:
 	bool CanChopTrees() const { return bCanChopTrees; }
 	bool CanMineRocks() const { return bCanMineRocks; }
 	bool IsResourceTool() const { return bCanChopTrees || bCanMineRocks; }
-	void StartResourceAttack(float Duration);
+	void StartResourceAttack(float Duration, UAnimMontage* Montage = nullptr);
+	void CancelResourceAttack();
 	
 protected:
 	virtual void BeginPlay() override;
@@ -51,6 +52,8 @@ private:
 	void FinishResourceAttack();
 	FTimerHandle ResourceStrikeTimer;
 	FTimerHandle ResourceFinishTimer;
+	TWeakObjectPtr<UAnimMontage> ResourceAttackMontage;
+	bool bResourceAttackActive = false;
 	
 	UPROPERTY(VisibleAnywhere, Category = "Shoot|Weapon Properties")
 	UBoxComponent* WeaponBox;

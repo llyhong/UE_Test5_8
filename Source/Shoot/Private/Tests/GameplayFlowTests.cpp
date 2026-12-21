@@ -7,6 +7,8 @@
 #include "Game/SeasonSystem.h"
 #include "MySaveGame.h"
 #include "Game/BaseGameInstance.h"
+#include "Environment/PowerCable.h"
+#include "Environment/PowerConnectionPoint.h"
 #include "Kismet/GameplayStatics.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPrepDeadlineTest, "Shoot.Gameplay.PrepDeadlineNeverShrinks",
@@ -446,6 +448,17 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 }
 
 #if WITH_EDITOR
+#include "Editor.h"
+#include "Environment/StylizedSkyBridge.h"
+#include "Components/LightComponent.h"
+#include "Components/TimelineComponent.h"
+#include "Engine/PostProcessVolume.h"
+#include "EngineUtils.h"
+#include "Kismet/KismetMaterialLibrary.h"
+#include "Materials/MaterialParameterCollection.h"
+#include "UObject/Script.h"
+#include "UObject/StructOnScope.h"
+#include "UObject/UnrealType.h"
 #include "UI/PlateSupplyWidget.h"
 #include "Components/UniformGridSlot.h"
 #include "UI/CookingProgressWidget.h"
@@ -1378,12 +1391,37 @@ bool FDiscoveryLessonTest::RunTest(const FString&)
 	auto* Guide = Fixture.World->SpawnActor<ATutorialTaskManager>();
 	Guide->TaskTable = LoadObject<UDataTable>(nullptr,TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialTasks"));
 	FText Reason;
-	TestFalse(TEXT("First opening waits for menu review"), Guide->CanOpenForTutorial(Reason));
+	TestFalse(TEXT("First opening waits for the menu review and kitchen power"), Guide->CanOpenForTutorial(Reason));
 	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::ViewDailyMenu, -1);
-	TestTrue(TEXT("Viewing the entrance menu suffices"), Guide->CanOpenForTutorial(Reason));
+	TestTrue(TEXT("Old maps without power points still open after menu review"), Guide->CanOpenForTutorial(Reason));
+	Guide->Destroy();
+	GI->curSaveGameData->FirstDayTutorialCompletedSteps.Reset();
+	auto* PowerSource = Fixture.World->SpawnActor<APowerConnectionPoint>();
+	PowerSource->bSource = true;
+	PowerSource->SetActorLabel(TEXT("PowerOutlet_Plant"));
+	auto* KitchenInlet = Fixture.World->SpawnActor<APowerConnectionPoint>();
+	KitchenInlet->SetActorLabel(TEXT("PowerInlet_Restaurant"));
+	Guide = Fixture.World->SpawnActor<ATutorialTaskManager>();
+	Guide->TaskTable = LoadObject<UDataTable>(nullptr,TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialTasks"));
+	TestFalse(TEXT("Kitchen power blocks opening before the wire is connected"), Guide->CanOpenForTutorial(Reason));
+	TestTrue(TEXT("The blocked reason explains how to power the kitchen"), Reason.ToString().Contains(TEXT("通电")));
+	Guide->Tick(.6f);
+	TestEqual(TEXT("Kitchen power starts as an unfinished checklist entry"), Guide->GetVisibleChecklistEntries()[0].bCompleted, false);
+	auto* KitchenCable = Fixture.World->SpawnActor<APowerCable>();
+	KitchenCable->StartActor = PowerSource;
+	KitchenCable->EndActor = KitchenInlet;
+	KitchenInlet->ConnectedCable = KitchenCable;
+	KitchenCable->SetPowered(false);
+	TestFalse(TEXT("An unpowered cable still blocks opening"), Guide->CanOpenForTutorial(Reason));
+	KitchenCable->SetPowered(true);
+	TestFalse(TEXT("The kitchen still waits for the menu after power is connected"), Guide->CanOpenForTutorial(Reason));
+	Guide->Tick(.6f);
+	TestTrue(TEXT("The connected kitchen completes its checklist entry"), Guide->GetChecklistEntries()[0].bCompleted);
+	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::ViewDailyMenu, -1);
+	TestTrue(TEXT("A powered cable from the outlet permits opening after menu review"), Guide->CanOpenForTutorial(Reason));
 	Time->Day = 2;
 	TestTrue(TEXT("No ingredients or discovery needed to open on day two"), Guide->CanOpenForTutorial(Reason));
-	auto CountDone = [&] {
+	const auto CountDone = [&] {
 		Guide->Tick(.6f);
 		int32 Count = 0;
 		for (const auto& Step : Guide->GetVisibleChecklistEntries()) Count += Step.bCompleted;
@@ -2401,6 +2439,112 @@ bool FGladeUiRenderTest::RunTest(const FString&)
 	TestTrue(TEXT("Region membership ignores projected landscape height"), RegionA->ContainsLocation(FVector(0.f, 0.f, 9000.f)));
 	return true;
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVillageNightLightingTest, "Shoot.Environment.VillageNightLighting",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FVillageNightLightingTest::RunTest(const FString&)
+{
+	UWorld* World = GEditor->GetEditorWorldContext().World();
+	UStylizedSkyBridge* Bridge = nullptr;
+	APostProcessVolume* NightVolume = nullptr;
+	TArray<ULightComponent*> NightLights;
+	TMap<ULightComponent*, float> Intensities;
+	for (TActorIterator<AActor> It(World); It; ++It)
+	{
+		if (UStylizedSkyBridge* Component = It->FindComponentByClass<UStylizedSkyBridge>())
+		{
+			Bridge = Component;
+		}
+		if (It->ActorHasTag(TEXT("VillageNightPostProcess")))
+		{
+			NightVolume = Cast<APostProcessVolume>(*It);
+		}
+		if (It->ActorHasTag(TEXT("VillageNightLighting")))
+		{
+			TInlineComponentArray<ULightComponent*> Lights(*It);
+			for (ULightComponent* Light : Lights)
+			{
+				if (Light->ComponentHasTag(TEXT("VillageNightLight")))
+				{
+					NightLights.Add(Light);
+					Intensities.Add(Light, Light->Intensity);
+				}
+			}
+		}
+	}
+	if (!TestNotNull(TEXT("Sky bridge is placed"), Bridge)
+		|| !TestNotNull(TEXT("Night postprocess is placed"), NightVolume)
+		|| !TestEqual(TEXT("All 26 accent lights are bound"), NightLights.Num(), 26))
+	{
+		return false;
+	}
+	AActor* Sky = Bridge->GetOwner();
+	UFunction* SetTime = Sky->FindFunction(TEXT("Set Time"));
+	UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr,
+		TEXT("/Game/SoStylized/Environment/MPC_GlobalEnvironment.MPC_GlobalEnvironment"));
+	if (!TestNotNull(TEXT("Sky sampling function exists"), SetTime)
+		|| !TestNotNull(TEXT("Sky material parameters exist"), Collection))
+	{
+		return false;
+	}
+	const FNumericProperty* CurrentTime = FindFProperty<FNumericProperty>(Sky->GetClass(), TEXT("Current Time of Day"));
+	const double OriginalTime = CurrentTime->GetFloatingPointPropertyValue(CurrentTime->ContainerPtrToValuePtr<void>(Sky));
+	const FNumericProperty* DayLengthProperty = FindFProperty<FNumericProperty>(Sky->GetClass(), TEXT("Day Length"));
+	const double DayLength = DayLengthProperty->GetFloatingPointPropertyValue(DayLengthProperty->ContainerPtrToValuePtr<void>(Sky));
+	const auto Sample = [&](double Time)
+	{
+		FEditorScriptExecutionGuard ScriptGuard;
+		FStructOnScope Parameters(SetTime);
+		FNumericProperty* TimeParameter = FindFProperty<FNumericProperty>(SetTime, TEXT("New Time"));
+		TimeParameter->SetFloatingPointPropertyValue(TimeParameter->ContainerPtrToValuePtr<void>(Parameters.GetStructMemory()), Time);
+		Sky->ProcessEvent(SetTime, Parameters.GetStructMemory());
+		for (UTimelineComponent* Timeline : TInlineComponentArray<UTimelineComponent*>(Sky))
+		{
+			Timeline->Stop();
+		}
+		Bridge->bTickInEditor = true;
+		Bridge->TickComponent(0.f, LEVELTICK_All, nullptr);
+	};
+	for (double Time : {DayLength * 0.5, DayLength, DayLength + 240.0, 0.0, DayLength - 0.01, DayLength})
+	{
+		Sample(Time);
+		const bool bNight = Time >= DayLength;
+		const FString Phase = FString::Printf(TEXT("Sky time %.2f"), Time);
+		TestEqual(Phase + TEXT(" is sampled"),
+			CurrentTime->GetFloatingPointPropertyValue(CurrentTime->ContainerPtrToValuePtr<void>(Sky)), Time);
+		for (ULightComponent* Light : NightLights)
+		{
+			TestEqual(Phase + TEXT(" switches ") + Light->GetPathName(), Light->IsVisible(), bNight);
+			TestEqual(TEXT("Switching preserves the original intensity"), Light->Intensity, Intensities[Light]);
+		}
+		TestEqual(TEXT("Night postprocess follows the same phase"), bool(NightVolume->bEnabled), bNight);
+		const float MaterialTime = UKismetMaterialLibrary::GetScalarParameterValue(World, Collection, TEXT("Current Time"));
+		const float MaterialDayLength = UKismetMaterialLibrary::GetScalarParameterValue(World, Collection, TEXT("Day Length"));
+		TestEqual(TEXT("Emissive materials follow the same sky phase"), MaterialTime >= MaterialDayLength, bNight);
+	}
+	Sample(OriginalTime);
+	return true;
+}
+
+static FAutoConsoleCommand ValidateVillageNightLightingCommand(
+	TEXT("Shoot.ValidateVillageNightLighting"), TEXT("Validate village lights against the current editor sky."),
+	FConsoleCommandDelegate::CreateLambda([]()
+	{
+		FAutomationTestFramework& Framework = FAutomationTestFramework::Get();
+		if (Framework.GetCurrentTest())
+		{
+			UE_LOG(LogTemp, Warning, TEXT("[VillageNightValidation] Another automation test is running."));
+			return;
+		}
+		Framework.StartTestByName(TEXT("FVillageNightLightingTest"), 0, TEXT("Shoot.Environment.VillageNightLighting"));
+		FAutomationTestExecutionInfo Info;
+		const bool bSuccess = Framework.StopTest(Info);
+		for (const FAutomationExecutionEntry& Entry : Info.GetEntries())
+		{
+			UE_LOG(LogTemp, Display, TEXT("[VillageNightValidation] %s"), *Entry.ToString());
+		}
+		UE_LOG(LogTemp, Display, TEXT("[VillageNightValidation] Success=%d Errors=%d"), bSuccess, Info.GetErrorTotal());
+	}));
 
 static FAutoConsoleCommand ValidatePlateUiCommand(
 	TEXT("Shoot.ValidatePlateUI"), TEXT("Render the isolated plate supply card test without starting gameplay."),

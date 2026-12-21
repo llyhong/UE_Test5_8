@@ -13,6 +13,8 @@
 #include "Item/ClearableRock.h"
 #include "TimerManager.h"
 #include "Engine/World.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
 
 AWeapon::AWeapon()
 {
@@ -107,9 +109,11 @@ void AWeapon::DealDamageToAnimal(AAnimalCharacter* Animal, const FVector& Impact
 	Animal->TakeWeaponDamage(Damage);
 }
 
-void AWeapon::StartResourceAttack(float Duration)
+void AWeapon::StartResourceAttack(float Duration, UAnimMontage* Montage)
 {
 	if (!IsResourceTool()) return;
+	bResourceAttackActive = true;
+	ResourceAttackMontage = Montage;
 	IgnoreActors.Empty();
 	WeaponBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	GetWorldTimerManager().SetTimer(ResourceStrikeTimer, this, &AWeapon::StrikeResource, Duration * 0.45f, false);
@@ -121,6 +125,15 @@ void AWeapon::StrikeResource()
 	const AShootCharacter* Character = Cast<AShootCharacter>(GetOwner());
 	if (!Character || Character->GetEqiuppedWeapon() != this ||
 		Character->GetActionState() != ECharacterActionState::EAS_Attacking) return;
+	if (ResourceAttackMontage.IsValid())
+	{
+		UAnimInstance* AnimInstance = Character->GetMesh()->GetAnimInstance();
+		if (!AnimInstance || !AnimInstance->Montage_IsPlaying(ResourceAttackMontage.Get()))
+		{
+			CancelResourceAttack();
+			return;
+		}
+	}
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(ResourceStrike), false, Character);
 	Params.AddIgnoredActor(this);
 	if (CanMineRocks())
@@ -146,18 +159,32 @@ void AWeapon::StrikeResource()
 	FHitResult Hit;
 	if (GetWorld()->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, ECC_Visibility, FCollisionShape::MakeSphere(25.f), Params))
 	{
-		if (AChoppableTree* Tree = Cast<AChoppableTree>(Hit.GetActor())) Tree->TakeAxeHit(this);
+		if (AChoppableTree* Tree = Cast<AChoppableTree>(Hit.GetActor())) Tree->TakeAxeHit(this, Hit);
 	}
 }
 
 void AWeapon::FinishResourceAttack()
 {
+	CancelResourceAttack();
+}
+
+void AWeapon::CancelResourceAttack()
+{
+	if (!bResourceAttackActive) return;
+	bResourceAttackActive = false;
+	GetWorldTimerManager().ClearTimer(ResourceStrikeTimer);
+	GetWorldTimerManager().ClearTimer(ResourceFinishTimer);
 	WeaponBox->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	if (AShootCharacter* Character = Cast<AShootCharacter>(GetOwner()))
+	if (AShootCharacter* Character = Cast<AShootCharacter>(GetOwner()); Character && Character->GetEqiuppedWeapon() == this)
 	{
-		if (Character->GetEqiuppedWeapon() == this && Character->GetActionState() == ECharacterActionState::EAS_Attacking)
+		if (UAnimInstance* AnimInstance = Character->GetMesh()->GetAnimInstance(); AnimInstance && ResourceAttackMontage.IsValid())
+		{
+			AnimInstance->Montage_Stop(0.15f, ResourceAttackMontage.Get());
+		}
+		if (Character->GetActionState() == ECharacterActionState::EAS_Attacking)
 			Character->CharacterActionState = ECharacterActionState::EAS_Unoccupied;
 	}
+	ResourceAttackMontage.Reset();
 }
 
 void AWeapon::BoxTrace(FHitResult& BoxHit)

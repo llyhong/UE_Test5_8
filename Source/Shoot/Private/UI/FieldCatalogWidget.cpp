@@ -22,7 +22,7 @@
 
 namespace
 {
-	const FLinearColor CatalogInk(FColor(65,59,44)), Muted(FColor(110,107,85)), CatalogCream(FColor(255,249,220)), Sea(FColor(80,133,131));
+	const FLinearColor CatalogInk(FColor(65,59,44)), CatalogMuted(FColor(110,107,85)), CatalogCream(FColor(255,249,220)), Sea(FColor(80,133,131));
 	void Place(UCanvasPanel* Canvas, UWidget* Widget, float X, float Y, float W, float H)
 	{
 		auto* Slot = Canvas->AddChildToCanvas(Widget);
@@ -56,7 +56,7 @@ namespace
 	{
 		if (!Entry.Icon)
 		{
-			auto* Fallback = Label(Tree,Entry.bKnown ? Entry.Name.Left(1) : TEXT("?"),Size*.42f,Muted);
+			auto* Fallback = Label(Tree,Entry.bKnown ? Entry.Name.Left(1) : TEXT("?"),Size*.42f,CatalogMuted);
 			Fallback->SetJustification(ETextJustify::Center);
 			return Fallback;
 		}
@@ -180,7 +180,7 @@ void UFieldCatalogWidget::Draw()
 	GridScroll = nullptr;
 	auto* Tree = WidgetTree.Get();
 	Place(Canvas,Label(Tree,Title,22,Sea),14,3,950,43);
-	if (Entries.IsEmpty()) { Place(Canvas,Label(Tree,TEXT("暂无条目"),20,Muted),18,95,450,50); return; }
+	if (Entries.IsEmpty()) { Place(Canvas,Label(Tree,TEXT("暂无条目"),20,CatalogMuted),18,95,450,50); return; }
 	GridScroll = Tree->ConstructWidget<UScrollBox>();
 	const float TileWidth = Columns == 6 ? 122.f : 201.f;
 	Place(Canvas,GridScroll,0,52,884,422);
@@ -215,7 +215,7 @@ void UFieldCatalogWidget::Draw()
 			const float BadgeWidth = FMath::Max(55.f, 12.f + 16.f * E.TileBadge.Len());
 			Place(Face,Badge,TileWidth-BadgeWidth,4,BadgeWidth,24);
 		}
-		auto* Name = Label(Tree,E.bKnown ? E.Name : TEXT("???"),17,E.bKnown ? CatalogInk : Muted);
+		auto* Name = Label(Tree,E.bKnown ? E.Name : TEXT("???"),17,E.bKnown ? CatalogInk : CatalogMuted);
 		Name->SetJustification(ETextJustify::Center);
 		Place(Face,Name,3,105,TileWidth-6,36);
 		Grid->AddChildToUniformGrid(Tile,Index/Columns,Index%Columns)->SetHorizontalAlignment(HAlign_Left);
@@ -237,7 +237,7 @@ void UFieldCatalogWidget::Draw()
 		};
 		CenterLabel(Dish.bKnown ? Dish.Name : TEXT("???"),28,CatalogInk,251,48);
 		CenterLabel(Dish.bKnown ? Dish.Section : TEXT("尚未发现"),18,Sea,305,34);
-		CenterLabel(Dish.bKnown ? Dish.Description : FString(),16,Muted,342,Dish.Action.IsEmpty() ? 126 : 68);
+		CenterLabel(Dish.bKnown ? Dish.Description : FString(),16,CatalogMuted,342,Dish.Action.IsEmpty() ? 126 : 68);
 		if (Dish.Action.IsEmpty()) return;
 		auto* Action = Button(Tree,FSimpleDelegate::CreateUObject(this,&UFieldCatalogWidget::Purchase),Sea,Dish.Action);
 		Action->SetIsEnabled(Dish.bCanBuy);

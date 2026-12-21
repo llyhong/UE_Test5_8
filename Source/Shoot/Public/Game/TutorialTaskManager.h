@@ -190,8 +190,15 @@ private:
 	AActor* FindIngredientSource(int32 ItemID, bool bHarvestOnly) const;
 
 	UTimeSystem* GetTimeSystem() const;
+	static FVector GetLocalPlayerReferenceLocation(const UWorld* World);
 	/** 首日开门前、第二天完成备料后，引导到入口营业。 */
 	bool NeedsOpeningGuidance() const;
+	/** 首日厨房供电设施是否存在、是否已接通。旧地图没有这套设施时不额外阻塞开门。 */
+	bool HasKitchenPowerSetup() const;
+	bool IsKitchenPowerConnected() const;
+	AActor* FindKitchenPowerSource() const;
+	AActor* FindKitchenPowerInlet() const;
+	AActor* FindKitchenPowerGuideTarget() const;
 	ADiningHygieneManager* FindHygieneManager() const;
 	int32 GetCurrentDay() const;
 

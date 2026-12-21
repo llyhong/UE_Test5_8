@@ -26,6 +26,9 @@
 #include "Machine/CookingMachine.h"
 #include "Machine/GateCounter.h"
 #include "Machine/Dishwasher.h"
+#include "Environment/PowerCable.h"
+#include "Environment/PowerConnectionPoint.h"
+#include "Environment/PowerRoutingComponent.h"
 #include "MySaveGame.h"
 #include "NPC/GuestCharacter.h"
 #include "NPC/ChairSeat.h"
@@ -64,21 +67,22 @@ namespace
 		return -1;
 	}
 
-	FVector GetLocalPlayerReferenceLocation(const UWorld* World)
+}
+
+FVector ATutorialTaskManager::GetLocalPlayerReferenceLocation(const UWorld* World)
+{
+	if (World)
 	{
-		if (World)
+		for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 		{
-			for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+			APlayerController* PC = It->Get();
+			if (PC && PC->IsLocalController() && PC->GetPawn())
 			{
-				APlayerController* PC = It->Get();
-				if (PC && PC->IsLocalController() && PC->GetPawn())
-				{
-					return PC->GetPawn()->GetActorLocation();
-				}
+				return PC->GetPawn()->GetActorLocation();
 			}
 		}
-		return FVector::ZeroVector;
 	}
+	return FVector::ZeroVector;
 }
 
 ATutorialTaskManager::ATutorialTaskManager()
@@ -375,7 +379,8 @@ bool ATutorialTaskManager::NeedsOpeningGuidance() const
 	if (AppliedDay == 1)
 	{
 		for (const auto& Task : ActiveTasks)
-			if (Task.Row.TaskType == ETutorialTaskType::ViewDailyMenu && !Task.bDone) return false;
+			if ((Task.Row.TaskType == ETutorialTaskType::ConnectPower
+				|| Task.Row.TaskType == ETutorialTaskType::ViewDailyMenu) && !Task.bDone) return false;
 		return IsFirstServiceTutorialActive();
 	}
 	if (AppliedDay == 2)
@@ -441,7 +446,8 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 	TaskTable->GetAllRows<FTutorialTaskRow>(TEXT("TutorialTaskManager"), Rows);
 	for (FTutorialTaskRow* Row : Rows)
 	{
-		if (Row && Row->Day == Day && !(Day == 2 && ShopGrowth::IsKitchen(this)))
+		// 第 2 天在 Kitchen 也加载 D2_* 常驻清单（与来客排程“先完成三单教学”对齐），不再整批排除
+		if (Row && Row->Day == Day)
 		{
 			if (Row->TaskType == ETutorialTaskType::CleanTrash
 				&& (Day < ADiningHygieneManager::FirstHygieneDay || NoMessesDays.Contains(Day) || !FindHygieneManager()))
@@ -490,7 +496,15 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 		Row.Description = FText::FromString(Title);
 	};
 	if (Day == 1 && ShopGrowth::IsKitchen(this) && UGameplayStatics::GetActorOfClass(this, AGateCounter::StaticClass()))
+	{
+		if (HasKitchenPowerSetup())
+		{
+			AddStep(-20, ETutorialTaskType::ConnectPower, TEXT("给厨房通电"));
+			FActiveTask& Power = ActiveTasks.Last();
+			Power.Row.HintText = FText::FromString(TEXT("到发电厂出口旁按 E 拉出电线，再把电线接到厨房配电口。"));
+		}
 		AddStep(-10, ETutorialTaskType::ViewDailyMenu, TEXT("查看今日菜单"));
+	}
 	if (Day == 2 && ShopGrowth::IsKitchen(this) && GI && GI->curSaveGameData)
 		GI->curSaveGameData->bDiscoveryLessonStarted = true;
 	if (UsesDiscoveryLesson())
@@ -577,6 +591,12 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 		const FActiveTask* FirstServe = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
 			{ return Task.Row.TaskType == ETutorialTaskType::ServeGuests; });
 		for (auto& Task : ActiveTasks)
+			if (Task.Row.TaskType == ETutorialTaskType::ConnectPower && IsKitchenPowerConnected())
+			{
+				Task.bDone = true;
+				Task.Progress = 1;
+			}
+		for (auto& Task : ActiveTasks)
 			if (Task.Row.TaskType == ETutorialTaskType::ViewDailyMenu && Completed
 				&& (Completed->Contains(-10) || GI->curSaveGameData->FirstDayOrdersServed > 0))
 			{
@@ -587,6 +607,7 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 			for (FActiveTask& Task : ActiveTasks)
 			{
 				if (Task.bDone) continue;
+				if (Task.Row.TaskType == ETutorialTaskType::ConnectPower) continue;
 				if (!Completed->Contains(GetFirstDaySaveKey(Task.Row))) break;
 				Task.bDone = true;
 				Task.Progress = Task.Row.TargetCount;
@@ -821,6 +842,9 @@ void ATutorialTaskManager::UpdateProgress()
 
 		switch (Task.Row.TaskType)
 		{
+		case ETutorialTaskType::ConnectPower:
+			if (IsKitchenPowerConnected()) Task.Progress = Task.Row.TargetCount;
+			break;
 		case ETutorialTaskType::EquipBasket:
 			for (TActorIterator<AShootCharacter> It(GetWorld()); It; ++It)
 				if (It->GetEquippedBasket()) Task.Progress = Task.Row.TargetCount;
@@ -960,7 +984,7 @@ void ATutorialTaskManager::SaveCompletedTask(const FActiveTask& Task)
 	if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
 		if (GI->curSaveGameData)
 		{
-			if (AppliedDay == 1 && Task.bDone)
+			if (AppliedDay == 1 && Task.bDone && Task.Row.TaskType != ETutorialTaskType::ConnectPower)
 				GI->curSaveGameData->FirstDayTutorialCompletedSteps.AddUnique(GetFirstDaySaveKey(Task.Row));
 			if (AppliedDay >= 2 && AppliedDay <= 3)
 				GI->curSaveGameData->TutorialDays.FindOrAdd(AppliedDay).Steps.Add(Task.Row.StepOrder, Task.Progress);
@@ -996,6 +1020,9 @@ AActor* ATutorialTaskManager::FindTargetActor(const FActiveTask& Task) const
 	AActor* Best = nullptr;
 	switch (Task.Row.TaskType)
 	{
+	case ETutorialTaskType::ConnectPower:
+		Best = FindKitchenPowerGuideTarget();
+		break;
 	case ETutorialTaskType::ReturnPlate:
 		if (HasDirtyPlateInHand())
 		{
@@ -1230,7 +1257,26 @@ void ATutorialTaskManager::UpdateFocusTarget()
 	FocusHint = FText::GetEmpty();
 	const auto* Current = ActiveTasks.FindByPredicate([](const FActiveTask& T){ return !T.bDone; });
 	FocusStepOrder = Current ? Current->Row.StepOrder : INDEX_NONE;
-	if ((AppliedDay == 2 && UsesDiscoveryLesson()) || (Current && Current->Row.TaskType >= ETutorialTaskType::ViewDailyMenu))
+	if (Current && Current->Row.TaskType == ETutorialTaskType::ConnectPower)
+	{
+		const AShootCharacter* Player = Cast<AShootCharacter>(UGameplayStatics::GetPlayerPawn(GetWorld(), 0));
+		const UPowerRoutingComponent* Routing = Player ? Player->FindComponentByClass<UPowerRoutingComponent>() : nullptr;
+		const bool bPulling = Routing && Routing->ActiveCable && Routing->SourcePoint;
+		if (bPulling)
+		{
+			FocusHint = FText::FromString(TEXT("沿电线走到厨房配电口，按 E 接通电源。"));
+			PointAt(FindKitchenPowerInlet());
+		}
+		else
+		{
+			Say(TEXT("小青"), TEXT("厨房还没通电。先去发电厂把电线拉过来，咱们才能开门营业。"));
+			FocusHint = FText::FromString(TEXT("到发电厂出口旁按 E 拉出电线。"));
+			PointAt(FindKitchenPowerSource());
+		}
+		return;
+	}
+	if ((AppliedDay == 2 && UsesDiscoveryLesson())
+		|| (Current && Current->Row.TaskType >= ETutorialTaskType::ViewDailyMenu))
 	{
 		UpdateDiscoveryGuidance();
 		return;

@@ -19,6 +19,11 @@
 #include "NPC/GuestCharacter.h"   // IsValid(Seat->Occupant) 需要完整类型
 #include "Dialogue/DialogueComponent.h"
 #include "Item/Plant.h"
+#include "Item/ChoppableTree.h"
+#include "Environment/KitchenGladeRegion.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/OverlapResult.h"
 #include "Item/ItemActor.h"
 #include "Item/Weapon.h"
 #include "Item/FoodSpawner.h"
@@ -58,6 +63,8 @@
 #include "Event/PestActor.h"
 #include "Dining/DiningMessActor.h"
 #include "Environment/FireflyAreaVolume.h"
+#include "Environment/PowerConnectionPoint.h"
+#include "Environment/PowerRoutingComponent.h"
 #include "UI/HUDWidget.h"
 #include "UI/InteractionPromptWidget.h"
 #include "UI/DiscoveryToastWidget.h"
@@ -366,6 +373,7 @@ bool AShootCharacter::NeedRepairMachine()
 
  AShootCharacter::AShootCharacter()
 {
+	CreateDefaultSubobject<UPowerRoutingComponent>(TEXT("PowerRouting"));
 	// Set size for collision capsule
 	GetCapsuleComponent()->InitCapsuleSize(42.f, 96.0f);
 		
@@ -458,7 +466,15 @@ bool AShootCharacter::NeedRepairMachine()
  	RetargetMesh = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("RetargetMesh"));
  	RetargetMesh->SetupAttachment(GetMesh());
 
- 
+	ChoppingAxeClass = TSoftClassPtr<AWeapon>(FSoftObjectPath(TEXT("/Game/_Demo/PCG/Chopping/BP_ChoppingAxe.BP_ChoppingAxe_C")));
+	static ConstructorHelpers::FObjectFinder<USkeletalMesh> HelmetMesh(TEXT("/Game/CropCharacters/Meshes/Hats/SKM_Woodcutter.SKM_Woodcutter"));
+	ChoppingHelmetMesh = HelmetMesh.Object;
+	ChoppingHelmet = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("ChoppingHelmet"));
+	ChoppingHelmet->SetupAttachment(RetargetMesh, ChoppingHelmetSocket);
+	ChoppingHelmet->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ChoppingHelmet->SetGenerateOverlapEvents(false);
+	ChoppingHelmet->SetCanEverAffectNavigation(false);
+	ChoppingHelmet->SetVisibility(false);
 }
 
 // ======================= 植被名牌（靠近植被时显示名称 + 引线） =======================
@@ -859,6 +875,102 @@ void AShootCharacter::ApplyRoleAppearance(int32 RoleID)
 	{
 		RetargetMesh->SetAnimInstanceClass(Info.AnimClass);
 	}
+}
+
+void AShootCharacter::UpdateChoppingMode()
+{
+	AKitchenGladeRegion* Region = nullptr;
+	if (CharacterState != ECharacterState::ECS_Dead)
+	{
+		if (ChoppingRegion.IsValid() && ChoppingRegion->ContainsLocation(GetActorLocation(), 40.f))
+			Region = ChoppingRegion.Get();
+		else
+		{
+			for (TActorIterator<AKitchenGladeRegion> It(GetWorld()); It; ++It)
+			{
+				if (It->ContainsLocation(GetActorLocation()) && (!Region || It->GetRegionSaveKey() < Region->GetRegionSaveKey()))
+					Region = *It;
+			}
+		}
+	}
+	if (!Region)
+	{
+		LeaveChoppingMode();
+		return;
+	}
+	if (bChoppingMode)
+	{
+		ChoppingRegion = Region;
+		return;
+	}
+	if (!CanAttack() || IsPicking || IsInteractionAnimPlaying() || GetPickingItem()) return;
+
+	AWeapon* Axe = GetEqiuppedWeapon();
+	if (!IsValid(Axe) || !Axe->CanChopTrees())
+	{
+		if (!IsValid(ChoppingAxe) || ChoppingAxe->GetOwner() != this)
+		{
+			UClass* AxeClass = ChoppingAxeClass.LoadSynchronous();
+			if (!AxeClass) return;
+			FActorSpawnParameters Params;
+			Params.Owner = this;
+			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+			ChoppingAxe = GetWorld()->SpawnActor<AWeapon>(AxeClass, GetActorTransform(), Params);
+		}
+		if (!IsValid(ChoppingAxe)) return;
+		WeaponBeforeChopping = Axe;
+		if (IsValid(Axe))
+		{
+			bPreviousWeaponHidden = Axe->IsHidden();
+			bPreviousWeaponCollision = Axe->GetActorEnableCollision();
+			Axe->AttachMeshToSocket(RetargetMesh, TEXT("spine_02Socket"));
+			Axe->SetActorHiddenInGame(true);
+			Axe->SetActorEnableCollision(false);
+		}
+		Axe = ChoppingAxe;
+		Axe->SetActorHiddenInGame(false);
+		Axe->SetActorEnableCollision(true);
+		SetEqiuppedWeapon(Axe);
+	}
+	Axe->AttachMeshToSocket(RetargetMesh, TEXT("hand_rSocket"));
+	ChoppingHelmet->SetSkeletalMesh(ChoppingHelmetMesh);
+	ChoppingHelmet->AttachToComponent(RetargetMesh, FAttachmentTransformRules::SnapToTargetIncludingScale, ChoppingHelmetSocket);
+	ChoppingHelmet->SetRelativeTransform(ChoppingHelmetTransform);
+	ChoppingHelmet->SetVisibility(true);
+	ChoppingRegion = Region;
+	bChoppingMode = true;
+}
+
+void AShootCharacter::LeaveChoppingMode()
+{
+	if (!bChoppingMode) return;
+	bChoppingMode = false;
+	ChoppingRegion.Reset();
+	ChoppingHelmet->SetVisibility(false);
+	if (IsValid(ChoppingAxe) && ChoppingAxe->GetOwner() == this)
+	{
+		ChoppingAxe->CancelResourceAttack();
+		if (GetEqiuppedWeapon() == ChoppingAxe)
+			SetEqiuppedWeapon(IsValid(WeaponBeforeChopping) ? WeaponBeforeChopping.Get() : nullptr);
+		ChoppingAxe->SetActorHiddenInGame(true);
+		ChoppingAxe->SetActorEnableCollision(false);
+		ChoppingAxe->AttachMeshToSocket(RetargetMesh, TEXT("spine_02Socket"));
+	}
+	if (IsValid(WeaponBeforeChopping))
+	{
+		WeaponBeforeChopping->SetActorHiddenInGame(bPreviousWeaponHidden);
+		WeaponBeforeChopping->SetActorEnableCollision(bPreviousWeaponCollision);
+		if (GetEqiuppedWeapon() == WeaponBeforeChopping)
+			WeaponBeforeChopping->AttachMeshToSocket(RetargetMesh, TEXT("hand_rSocket"));
+		else
+		{
+			WeaponBeforeChopping->DeAttachMeshToSocket();
+			WeaponBeforeChopping->SetOwner(nullptr);
+			WeaponBeforeChopping->SetItemState(EItemState::EIS_Idle);
+			WeaponBeforeChopping->SetActorLocation(GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 25.f));
+		}
+	}
+	WeaponBeforeChopping = nullptr;
 }
 
 void AShootCharacter::SetOverlappingItem(AItemActor* Item)
@@ -1828,6 +1940,7 @@ void AShootCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComp
 		EnhancedInputComponent->BindAction(LookAction, ETriggerEvent::Triggered, this, &AShootCharacter::Look);
 
 		// Attack
+		EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Started, this, &AShootCharacter::ResourceAttack);
 		EnhancedInputComponent->BindAction(AttackAction, ETriggerEvent::Triggered, this, &AShootCharacter::Attack);
 
 		// Pick：拾取；靠近植物时 Pick 内部会转为浇水/驱虫/收获（见 AShootCharacter::Pick）
@@ -1882,8 +1995,14 @@ void AShootCharacter::Look(const FInputActionValue& Value)
 	DoLook(LookAxisVector.X, LookAxisVector.Y);
 }
 
+void AShootCharacter::ResourceAttack(const FInputActionValue& Value)
+{
+	if (AWeapon* Weapon = GetEqiuppedWeapon(); Weapon && Weapon->IsResourceTool()) DoAttack();
+}
+
 void AShootCharacter::Attack(const FInputActionValue& Value)
 {
+	if (AWeapon* Weapon = GetEqiuppedWeapon(); Weapon && Weapon->IsResourceTool()) return;
 	if (CanAttack())
 	{
 		DoAttack();
@@ -1944,6 +2063,7 @@ void AShootCharacter::RushEnd(const FInputActionValue& Value)
 void AShootCharacter::Pick(const FInputActionValue& Value)
 {
 	if (FridgeWidget) return;
+	if (const auto* Routing = FindComponentByClass<UPowerRoutingComponent>(); Routing && Routing->bPlayingConnectionShot) return;
 	// 记录"E 正被按住"：长按由 TickRangePick 转为范围拾取（短按仍然只做一次普通交互）。
 	// 缓冲补执行的那次不算按住，否则松手事件已经过去，会永远停留在"按住"状态。
 	if (!bConsumingBufferedPick)
@@ -2082,6 +2202,7 @@ float AShootCharacter::GetFacingWeightedDistance(const AActor* Target) const
 
 void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAllocator<12>>& OutOptions, AGuestCharacter** WaitingCustomer)
 {
+	if (const auto* Routing = FindComponentByClass<UPowerRoutingComponent>(); Routing && Routing->bPlayingConnectionShot) return;
 	constexpr int32 TierForce = 0;
 	constexpr int32 TierHandover = 1;
 	constexpr int32 TierWorld = 2;
@@ -2278,6 +2399,62 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	}
 
 	// ---------------- Tier 2：环境交互（同层按距离决胜） ----------------
+	if (!PickingItem && IsPlayerControlled())
+	{
+		for (TActorIterator<APowerConnectionPoint> It(GetWorld()); It; ++It)
+		{
+			APowerConnectionPoint* Point = *It;
+			if (!Point->CanInteract(this) || !HasInteractionLineOfSight(Point)) continue;
+			const FString Action = Point->GetInteractionLabel(this);
+			const float Distance = FVector::Dist2D(GetActorLocation(), Point->GetActorLocation());
+			AddOption(TierWorld, Distance, *Action, Point, [this, Point]() { return Point->Interact(this); });
+			const FVector Direction = (Point->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+			const float OffFront = FMath::Clamp((1.f - FVector::DotProduct(Direction, GetInteractionFacing())) * 0.5f, 0.f, 1.f);
+			OutOptions.Last().Score = Distance * (1.f + InteractionFacing::GetPenaltyScale() * OffFront);
+		}
+	}
+	if (!PickingItem)
+	{
+		TArray<FOverlapResult> NearbyTrunks;
+		FCollisionObjectQueryParams Objects;
+		Objects.AddObjectTypesToQuery(ECC_WorldDynamic);
+		FCollisionQueryParams Query(SCENE_QUERY_STAT(TreeInteraction), false, this);
+		if (EquippedWeapon) Query.AddIgnoredActor(EquippedWeapon);
+		const FVector StrikeStart = GetActorLocation() - FVector(0.f, 0.f, 20.f);
+		GetWorld()->OverlapMultiByObjectType(NearbyTrunks, StrikeStart, FQuat::Identity, Objects, FCollisionShape::MakeSphere(200.f), Query);
+		TSet<AChoppableTree*> SeenTrees;
+		for (const FOverlapResult& Overlap : NearbyTrunks)
+		{
+			AChoppableTree* Tree = Cast<AChoppableTree>(Overlap.GetActor());
+			if (!IsValid(Tree) || Tree->bFelled || SeenTrees.Contains(Tree)) continue;
+			SeenTrees.Add(Tree);
+			const FVector Offset = Tree->GetActorLocation() - GetActorLocation();
+			const float Distance = Offset.Size2D();
+			if (Distance > 190.f || FMath::Abs(Offset.Z) > 200.f) continue;
+			FCollisionQueryParams SightQuery = Query;
+			SightQuery.AddIgnoredActor(Tree);
+			FHitResult Obstacle;
+			const FVector StrikeEnd(Tree->GetActorLocation().X, Tree->GetActorLocation().Y, StrikeStart.Z);
+			if (GetWorld()->LineTraceSingleByChannel(Obstacle, StrikeStart, StrikeEnd, ECC_Visibility, SightQuery)) continue;
+			const bool bHasAxe = EquippedWeapon && EquippedWeapon->CanChopTrees();
+			const bool bAttacking = CharacterActionState == ECharacterActionState::EAS_Attacking;
+			const FString Label = !bHasAxe ? TEXT("需要装备斧头") : bAttacking ? TEXT("砍伐中")
+				: FString::Printf(TEXT("砍伐（%d/%d）"), Tree->HitsReceived, Tree->GetRequiredHits());
+			AddOption(TierWorld, Distance, *Label, Tree, [this, Tree]()
+			{
+				if (IsValid(Tree) && !Tree->bFelled && EquippedWeapon && EquippedWeapon->CanChopTrees() && CanAttack())
+				{
+					const FVector Direction = Tree->GetActorLocation() - GetActorLocation();
+					SetActorRotation(FRotator(0.f, Direction.Rotation().Yaw, 0.f));
+					DoAttack();
+				}
+				return true;
+			});
+			const float OffFront = FMath::Clamp((1.f - FVector::DotProduct(Offset.GetSafeNormal2D(), GetInteractionFacing())) * 0.5f, 0.f, 1.f);
+			OutOptions.Last().Score = Distance * (1.f + InteractionFacing::GetPenaltyScale() * OffFront);
+			if (!bHasAxe || bAttacking) OutOptions.Last().HintKey = FInteractOption::EHintKey::None;
+		}
+	}
 	if (!PickingItem && CookingMachine && CookingMachine->IsAttentionAvailable())
 	{
 		ACookingMachine* Pan = CookingMachine;
@@ -2637,6 +2814,8 @@ void AShootCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	HighlightedInteractionItem.Reset();
 	if (CheckoutHint) CheckoutHint->RemoveFromParent();
 	if (CharacterActionHint) CharacterActionHint->RemoveFromParent();
+	LeaveChoppingMode();
+	if (IsValid(ChoppingAxe) && ChoppingAxe->GetOwner() == this) ChoppingAxe->Destroy();
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -3246,7 +3425,7 @@ void AShootCharacter::DoJumpEnd()
 
 void AShootCharacter::DoAttack()
 {
-	//GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("DoAttack"));
+	if (!CanAttack()) return;
  	AWeapon* Weapon = GetEqiuppedWeapon();
  	if (Weapon != nullptr)
  	{
@@ -3257,7 +3436,18 @@ void AShootCharacter::DoAttack()
 		? Weapon->ToolAttackMontage.Get() : AttackMontage;
 	CharacterActionState = ECharacterActionState::EAS_Attacking;
 	const float Duration = AnimInstance && Montage ? AnimInstance->Montage_Play(Montage) : 0.f;
-	if (Weapon && Weapon->IsResourceTool()) Weapon->StartResourceAttack(Duration > 0.f ? Duration : 1.2f);
+	if (Weapon && Weapon->IsResourceTool())
+	{
+		if (Duration > 0.f)
+		{
+			for (int32 Section = 0; Section < Montage->GetNumSections(); ++Section)
+			{
+				AnimInstance->Montage_SetNextSection(Montage->GetSectionName(Section),
+					Section + 1 < Montage->GetNumSections() ? Montage->GetSectionName(Section + 1) : NAME_None, Montage);
+			}
+		}
+		Weapon->StartResourceAttack(Duration > 0.f ? Duration : 1.2f, Duration > 0.f ? Montage : nullptr);
+	}
 
 }
 
@@ -4122,6 +4312,11 @@ void AShootCharacter::DoRepairEnd()
  void AShootCharacter::TriggerDeadFunc(int32 RebirthTime)
  {
  	CharacterState = ECharacterState::ECS_Dead;
+	if (auto* Routing = FindComponentByClass<UPowerRoutingComponent>())
+	{
+		Routing->CancelRouting();
+		Routing->FinishConnectionShot();
+	}
  	CountdownTime  = RebirthTime;
  	if (FreezeInput)
  	{
@@ -4168,6 +4363,12 @@ void AShootCharacter::DoRepairEnd()
 	UpdateJumpAssist();
 	UpdateCameraView();
 	UpdateHarvestEffects();
+	ChoppingRegionCheckTime -= DeltaTime;
+	if (HasAuthority() && IsPlayerControlled() && ChoppingRegionCheckTime <= 0.f)
+	{
+		ChoppingRegionCheckTime = 0.25f;
+		UpdateChoppingMode();
+	}
 
 	if (CharacterState == ECharacterState::ECS_Dead)
 	{

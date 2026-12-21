@@ -13,6 +13,7 @@
 #include "ShootCharacter.generated.h"
 
 class USpringArmComponent;
+class USkeletalMesh;
 class UCameraComponent;
 class UInputAction;
 class UAnimMontage;
@@ -667,6 +668,42 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Character")
 	FORCEINLINE AWeapon* GetEqiuppedWeapon() const { return EquippedWeapon; }
 
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Chopping")
+	void UpdateChoppingMode();
+
+	UPROPERTY(BlueprintReadOnly, Transient, Category = "Shoot|Chopping")
+	bool bChoppingMode = false;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Shoot|Chopping")
+	TSoftClassPtr<AWeapon> ChoppingAxeClass;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Shoot|Chopping")
+	TObjectPtr<USkeletalMesh> ChoppingHelmetMesh;
+
+	UPROPERTY(EditDefaultsOnly, Category = "Shoot|Chopping")
+	FName ChoppingHelmetSocket = TEXT("headSocket");
+
+	UPROPERTY(EditDefaultsOnly, Category = "Shoot|Chopping")
+	FTransform ChoppingHelmetTransform;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Chopping")
+	TObjectPtr<USkeletalMeshComponent> ChoppingHelmet;
+
+private:
+	UPROPERTY(Transient)
+	TObjectPtr<AWeapon> ChoppingAxe;
+
+	UPROPERTY(Transient)
+	TObjectPtr<AWeapon> WeaponBeforeChopping;
+
+	TWeakObjectPtr<class AKitchenGladeRegion> ChoppingRegion;
+	bool bPreviousWeaponHidden = false;
+	bool bPreviousWeaponCollision = false;
+	float ChoppingRegionCheckTime = 0.f;
+	void LeaveChoppingMode();
+
+public:
+
 	// ============ 背包系统 API ============
 	// 将手中/世界中的物品记录进背包，并销毁该物体(节省世界实例)；成功广播 OnInventoryChanged。
 	// 注意：这里记录的是"类型"，取出时按 ItemClass 重新生成。
@@ -776,6 +813,7 @@ protected:
 	void Look(const FInputActionValue& Value);
 
 	void Attack(const FInputActionValue& Value);
+	void ResourceAttack(const FInputActionValue& Value);
 
 	void Pick(const FInputActionValue& Value);
 
