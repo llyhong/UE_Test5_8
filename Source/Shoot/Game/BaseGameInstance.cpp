@@ -353,6 +353,9 @@ void UBaseGameInstance::ShowCharacterSelect()
 
 	Widget->SetInitialRole(SelectedRoleID);
 	Widget->AddToViewport(200);
+	// 进入 CommonUI 激活/输入路由链（与 UI_Finsh / UI_Layer_Menu 的显示方式一致）：
+	// 否则真实手柄的按键会被 CommonUI 输入路由当作无主输入丢弃，界面看起来“手柄进不去”。
+	Widget->ActivateWidget();
 	CharacterSelectWidget = Widget;
 
 	FInputModeUIOnly InputMode;

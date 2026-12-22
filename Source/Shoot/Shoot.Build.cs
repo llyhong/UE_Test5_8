@@ -19,6 +19,7 @@ public class Shoot : ModuleRules
 			"StateTreeModule",
 			"GameplayStateTreeModule",
 			"UMG",
+			"CommonUI",
 			"Slate",
 			"GeometryCollectionEngine",
 			"Niagara",

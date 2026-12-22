@@ -2,6 +2,8 @@
 
 
 #include "Machine/CookingMachine.h"
+#include "Machine/SharedCookingBar.h"
+#include "EngineUtils.h"
 #include "ShootCharacter.h"
 #include "Game/TutorialTaskManager.h"
 #include "Game/BusinessSimulation.h"
@@ -148,6 +150,7 @@ void ACookingMachine::ResetFoodData()
 	// 新的一锅：复位"没碟子"提示，允许再次提示
 	bNoPlateNotified = false;
 	bWaitingForPlate = false;
+	bWaitingForOutputSpace = false;
 	bAttentionPerformed = false;
 	AttentionPlayer.Reset();
 	bAttentionCuePlayed = false;
@@ -164,9 +167,10 @@ void ACookingMachine::UpdateProgressWidget()
 	{
 		ProgressWidgetComp->SetWorldLocation(GetTossMouth() + FVector(0, 0, CookingTimerHeight));
 	}
-	const bool bShow = !IsHidden() && IsCooking && !IsFinish && !OnFire && GetRequiredCookTime() > KINDA_SMALL_NUMBER;
+	const bool bShow = !IsHidden() && (bWaitingForOutputSpace || bWaitingForPlate
+		|| (IsCooking && !IsFinish && !OnFire && GetRequiredCookTime() > KINDA_SMALL_NUMBER));
 	const bool bIdle = !IsHidden() && !IsCooking && !IsFinish && !OnFire && !Repairing
-		&& !bWaitingForPlate && FoodMaterial.IsEmpty() && IsShopUnlocked();
+		&& !bWaitingForPlate && !bWaitingForOutputSpace && FoodMaterial.IsEmpty() && IsShopUnlocked();
 	auto WantsSlots = [this, bShow, bIdle](const APlayerController* PC)
 	{
 		if (bShow) return true;
@@ -469,7 +473,7 @@ bool ACookingMachine::CanAddFoodMateral(int32 FoodMaterialID)
 
 int ACookingMachine::GetMenuFood()
 {
-	if (IsFinish && !bWaitingForPlate)
+	if (IsFinish && !bWaitingForPlate && !bWaitingForOutputSpace)
 	{
 		int foodID = TargetMenuData.FoodID;
 		OnGetFood();
@@ -585,15 +589,38 @@ static float GetActorHeight(AActor* InActor)
 	return Extent.Z * 2.0f;
 }
 
+ASharedCookingBar* ACookingMachine::FindSharedOutputBar() const
+{
+	if (!bUseSharedOutputBar) return nullptr;
+	if (IsValid(SharedOutputBar) && SharedOutputBar->GetWorld() == GetWorld() && SharedOutputBar->bEnabled) return SharedOutputBar;
+	ASharedCookingBar* Selected = nullptr;
+	for (TActorIterator<ASharedCookingBar> It(GetWorld()); It; ++It)
+	{
+		if (It->bEnabled && (!Selected || It->GetPathName() < Selected->GetPathName())) Selected = *It;
+	}
+	return Selected;
+}
+
 void ACookingMachine::SpawnCookedActor()
 {
-	// 开关未开启则不生成（走原始逻辑：保持完成状态等待玩家取餐，久了会煮糊）
-	if (!bSpawnOnCookingFinish) return;
+	// A shared bar enables automatic output for every participating machine.
+	ASharedCookingBar* OutputBar = FindSharedOutputBar();
+	if (!bSpawnOnCookingFinish && !OutputBar)
+	{
+		bWaitingForOutputSpace = false;
+		return;
+	}
+	if (OutputBar && !OutputBar->HasSpace())
+	{
+		if (!bWaitingForOutputSpace) OnOutputBarFull();
+		bWaitingForOutputSpace = true;
+		return;
+	}
+	bWaitingForOutputSpace = false;
+	bWaitingForPlate = false;
 
-	// —— 洗碗机闭环：只有存在"空闲碟子"时才自动生成成品 ——
-	// 没有空闲碟子 → 本次不出成品，直接 return 走回原始逻辑：
-	// 机器保持"完成/加热"状态并继续累计煮过头时间，最终煮糊/着火（OnFire）；
-	// 玩家把脏碟交还洗碗机后，下一次烹饪才能正常出菜。
+
+	// Missing plates pause the completed batch without consuming ingredients.
 	const bool bUseServingPlate = bConsumePlateOnFinish
 		|| UGameplayStatics::GetCurrentLevelName(this) == TEXT("Kitchen_New");
 	APlateSystem* PlateSys = bUseServingPlate ? FindPlateSystem() : nullptr;
@@ -664,18 +691,25 @@ void ACookingMachine::SpawnCookedActor()
 
 	// 达到叠高上限：不再走自动生成成品逻辑，直接走原始逻辑
 	// （机器保持"完成"状态，等待玩家通过取餐 GetMenuFood 拿菜）
-	if (MaxStackCount > 0 && CookedActorStack.Num() >= MaxStackCount)
+	if (!OutputBar && MaxStackCount > 0 && CookedActorStack.Num() >= MaxStackCount)
 	{
 		UE_LOG(LogTemp, Log, TEXT("[CookingMachine] 成品已叠满 %d 层，本次不生成，等待玩家取餐"), CookedActorStack.Num());
 		return;
 	}
 
 	// 能走到这里说明确实有空闲碟子（前面已校验）：生成成品消耗 1 个
-	const FVector SpawnLocation = BaseLocation + FVector(0.f, 0.f, StackHeight + StackSpacing * CookedActorStack.Num());
+	const FVector SpawnLocation = OutputBar ? OutputBar->GetSlotLocation(OutputBar->WaitingDishes.Num())
+		: BaseLocation + FVector(0.f, 0.f, StackHeight + StackSpacing * CookedActorStack.Num());
 	AActor* CookedActor = GetWorld()->SpawnActor<AActor>(ClassToSpawn, SpawnLocation, SpawnRotation, SpawnParams);
 	if (!CookedActor) return; // 生成失败，走原始逻辑
 
-	CookedActorStack.Add(CookedActor); // 记入堆栈，下一个成品会叠在它上面
+	if (OutputBar && !OutputBar->TryPlaceDish(CookedActor))
+	{
+		CookedActor->Destroy();
+		bWaitingForOutputSpace = true;
+		return;
+	}
+	if (!OutputBar) CookedActorStack.Add(CookedActor); // 记入堆栈，下一个成品会叠在它上面
 	UE_LOG(LogTemp, Log, TEXT("[CookingMachine] 烹饪完成，已生成成品: %s，当前叠放层数: %d"), *CookedActor->GetName(), CookedActorStack.Num());
 
 	// 把成品对应的菜单菜品 ID 写到物品上，供上菜台校验“是否在菜单中”
@@ -826,14 +860,10 @@ void ACookingMachine::Tick(float DeltaTime)
 			C, false, 0.f, 0, 1.5f);
 	}
 
-	if (bWaitingForPlate)
+	if (bWaitingForPlate || bWaitingForOutputSpace)
 	{
-		const APlateSystem* Plates = FindPlateSystem();
-		if (Plates && Plates->GetAvailablePlates() > 0)
-		{
-			bWaitingForPlate = false;
-			SpawnCookedActor();
-		}
+		// Finished food waits safely; neither a full counter nor missing plates burns it.
+		SpawnCookedActor();
 	}
 	else if (OnFire && Repairing)//维修中
 	{

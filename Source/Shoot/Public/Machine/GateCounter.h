@@ -97,7 +97,7 @@ class SHOOT_API UDailyMenuPosters : public UUserWidget
 	GENERATED_BODY()
 public:
 	UDailyMenuPosters(const FObjectInitializer& Initializer);
-	void Draw(const TArray<int32>& Dishes, int32 Recommended);
+	void Draw(const TArray<int32>& Dishes, int32 Recommended, AOrderSystem* System = nullptr);
 protected:
 	UPROPERTY() TObjectPtr<UTexture2D> ChefThumb;
 	UPROPERTY() TObjectPtr<UTexture2D> PosterFrame;
@@ -123,6 +123,8 @@ private:
 	FTimerHandle BindTimer;
 	TArray<int32> Displayed;
 	int32 DisplayedRecommendation = INDEX_NONE;
+	int32 DisplayedSystemRecommendation = INDEX_NONE;
+	float DisplayedPriceMultiplier = 0.f;
 	bool bHasDrawn = false;
 };
 
@@ -149,6 +151,7 @@ private:
 	bool bShowingClose = false;
 	void Close();
 	TWeakObjectPtr<AOrderSystem> Orders;
+	FTimerHandle SupplyRefreshTimer;
 	UPROPERTY() TObjectPtr<UFieldCatalogWidget> Catalog;
 	TSharedPtr<struct FFridgeHudMask> HudMask;
 };

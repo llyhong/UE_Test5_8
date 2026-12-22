@@ -1,5 +1,6 @@
 #include "UI/PlayerMenuWidget.h"
 #include "UI/MenuNavigation.h"
+#include "UI/MenuNavigationLibrary.h"
 #include "Components/ButtonSlot.h"
 
 #include "Blueprint/WidgetTree.h"
@@ -578,6 +579,30 @@ FReply UPlayerMenuWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKe
 	{
 		CycleTab(-1);
 		return FReply::Handled();
+	}
+	// 手柄 A：焦点在菜单根（默认）时，把焦点交给当前页签按钮——SButton 获得焦点后
+	// 原生响应手柄 A 完成点击；其余控件（购买按钮等）用上下方向键导航即可到达。
+	// 若焦点已在其它控件上但没被消费，兜底广播焦点按钮的 OnClicked。
+	if (Key == EKeys::Gamepad_FaceButton_Bottom)
+	{
+		if (APlayerController* PC = OwnerController.Get())
+		{
+			if (HasKeyboardFocus())
+			{
+				const int32 Index = (TabButtons.IsValidIndex(CurrentTab) && TabButtons[CurrentTab])
+					? CurrentTab
+					: (TabButtons.Num() > 0 ? 0 : INDEX_NONE);
+				if (Index != INDEX_NONE)
+				{
+					TabButtons[Index]->SetUserFocus(PC);
+					return FReply::Handled();
+				}
+			}
+		}
+		if (UMenuNavigationLibrary::PressFocusedButton(this))
+		{
+			return FReply::Handled();
+		}
 	}
 	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
 }

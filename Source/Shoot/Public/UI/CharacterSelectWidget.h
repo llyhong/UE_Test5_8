@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "CommonActivatableWidget.h"
 #include "Components/Button.h"
 #include "CharacterSelectWidget.generated.h"
 
@@ -48,11 +48,14 @@ private:
  *  - 鼠标点击卡片 / ←→（或 A D）切换，点击「开始经营」或回车/空格确认；
  *  - 确认后由 UBaseGameInstance::ConfirmRoleSelection 写入存档、切换玩家外观并关闭界面。
  *
+ * 基类为 UCommonActivatableWidget：与 UI_Finsh 等界面一致地接入 CommonUI 激活/输入路由链，
+ * 由 UBaseGameInstance::ShowCharacterSelect 在 AddToViewport 后调用 ActivateWidget()。
+ *
  * 入口：UBaseGameInstance::OnWorldChanged 在进入 CharacterSelectMapName（默认 Kitchen_New）
  * 且本会话尚未选角时自动创建，因此登录（L_StartMenu）→ 选角 → 主关卡的链路无需改蓝图。
  */
 UCLASS()
-class SHOOT_API UCharacterSelectWidget : public UUserWidget
+class SHOOT_API UCharacterSelectWidget : public UCommonActivatableWidget
 {
 	GENERATED_BODY()
 
@@ -70,13 +73,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Shoot|Role")
 	int32 GetCurrentRoleID() const;
 
-	UWidget* GetDesiredFocusTarget();
 	void OnRoleClicked(int32 RoleID, bool bGamepadSimulatedClick);
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;
+	/** CommonUI 激活时请求的默认焦点（覆盖基类 Native 版本，供 GetDesiredFocusTarget 调用） */
+	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 	virtual FReply NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
 	virtual FReply NativeOnAnalogValueChanged(const FGeometry& InGeometry, const FAnalogInputEvent& InAnalogEvent) override;
 	virtual FReply NativeOnMouseButtonDown(const FGeometry& InGeometry, const FPointerEvent& InMouseEvent) override;

@@ -1,11 +1,15 @@
 #include "UI/MenuNavigation.h"
 #include "Blueprint/WidgetTree.h"
+#include "Blueprint/UserWidget.h"
 #include "Brushes/SlateNoResource.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Components/Button.h"
 #include "Components/ButtonSlot.h"
 #include "Components/Image.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/Texture2D.h"
+#include "Framework/Application/SlateApplication.h"
+
 
 namespace MenuNavigation
 {
@@ -83,4 +87,55 @@ void UMenuNavigationLibrary::ApplyBackIcon(UButton* Button, FText ActionLabel)
 	if (Button)
 		if (auto* Tree = Button->GetTypedOuter<UWidgetTree>())
 			MenuNavigation::Back(Tree, Button, ActionLabel);
+}
+
+namespace
+{
+	/** 在控件树（含嵌套 UserWidget）里找持有焦点的按钮并触发点击 */
+	bool PressFocusedInTree(UWidgetTree* Tree, const TSharedPtr<SWidget>& Focused)
+	{
+		if (!Tree)
+		{
+			return false;
+		}
+		bool bClicked = false;
+		Tree->ForEachWidget([&](UWidget* Widget)
+		{
+			if (bClicked)
+			{
+				return;
+			}
+			if (UButton* B = Cast<UButton>(Widget))
+			{
+				if (B->GetIsEnabled() && B->TakeWidget() == Focused)
+				{
+					B->OnClicked.Broadcast();
+					bClicked = true;
+				}
+			}
+			else if (UUserWidget* Nested = Cast<UUserWidget>(Widget))
+			{
+				if (PressFocusedInTree(Nested->WidgetTree, Focused))
+				{
+					bClicked = true;
+				}
+			}
+		});
+		return bClicked;
+	}
+}
+
+bool UMenuNavigationLibrary::PressFocusedButton(UUserWidget* Host)
+{
+	if (!Host || !Host->GetOwningLocalPlayer())
+	{
+		return false;
+	}
+	TSharedPtr<SWidget> Focused = FSlateApplication::Get().GetUserFocusedWidget(
+		Host->GetOwningLocalPlayer()->GetControllerId());
+	if (!Focused)
+	{
+		return false;
+	}
+	return PressFocusedInTree(Host->WidgetTree, Focused);
 }

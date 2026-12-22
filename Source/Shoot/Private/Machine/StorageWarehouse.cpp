@@ -353,7 +353,7 @@ void AStorageWarehouse::RestockSpawnersFor(TSubclassOf<AItemActor> ItemClass, in
 	}
 	for (TActorIterator<AFoodSpawner> It(GetWorld()); It; ++It)
 	{
-		if (It->SpawnItemActorClass == ItemClass)
+		if (It->GetStockItemClass() == ItemClass)
 		{
 			It->AddStock(Quantity);
 		}

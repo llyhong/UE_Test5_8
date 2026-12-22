@@ -78,15 +78,19 @@ void AChoppableTree::ApplyTreeState()
 {
 	LoadSettings();
 	TreeVisual->SetStaticMesh(StandingMesh);
-	TreeVisual->EmptyOverrideMaterials();
+	StumpVisual->SetStaticMesh(StumpMesh);
 	FadeMaterials.Reset();
-	for (int32 Index = 0; Index < Settings.FadeMaterials.Num(); ++Index)
+	for (UStaticMeshComponent* Visual : {TreeVisual.Get(), StumpVisual.Get()})
 	{
-		if (Settings.FadeMaterials[Index])
+		Visual->EmptyOverrideMaterials();
+		for (int32 Index = 0; Index < Settings.FadeMaterials.Num(); ++Index)
 		{
-			UMaterialInstanceDynamic* Material = TreeVisual->CreateDynamicMaterialInstance(Index, Settings.FadeMaterials[Index]);
-			Material->SetScalarParameterValue(TEXT("TreeFade"), 1.f);
-			FadeMaterials.Add(Material);
+			if (Settings.FadeMaterials[Index])
+			{
+				UMaterialInstanceDynamic* Material = Visual->CreateDynamicMaterialInstance(Index, Settings.FadeMaterials[Index]);
+				Material->SetScalarParameterValue(TEXT("TreeFade"), 1.f);
+				FadeMaterials.Add(Material);
+			}
 		}
 	}
 	TreeVisual->SetRelativeRotation(FRotator::ZeroRotator);
@@ -96,13 +100,28 @@ void AChoppableTree::ApplyTreeState()
 		ChopMark->SetVisibility(false);
 		ChopMarkInstance = nullptr;
 	}
-	StumpVisual->SetStaticMesh(StumpMesh);
 	StumpVisual->SetVisibility(bFelled);
 	const float Radius = bFelled ? 24.f : 30.f;
 	const float HalfHeight = bFelled ? 24.f : 110.f;
 	TrunkCollision->SetCollisionEnabled(bFelled ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
 	TrunkCollision->SetCapsuleSize(Radius, HalfHeight);
 	TrunkCollision->SetRelativeLocation(FVector(0.f, 0.f, HalfHeight));
+	SetActorTickEnabled(false);
+}
+
+void AChoppableTree::ClearTreeVisuals()
+{
+	// Keep the resource identity in region totals and allow new-game restoration.
+	for (UStaticMeshComponent* Visual : {TreeVisual.Get(), StumpVisual.Get()})
+	{
+		Visual->SetVisibility(false);
+		Visual->SetStaticMesh(nullptr);
+		Visual->EmptyOverrideMaterials();
+	}
+	ChopMark->SetVisibility(false);
+	ChopMark->SetDecalMaterial(nullptr);
+	ChopMarkInstance = nullptr;
+	FadeMaterials.Reset();
 	SetActorTickEnabled(false);
 }
 
@@ -114,6 +133,7 @@ void AChoppableTree::RestoreTreeState()
 		bFelled = GI->IsTreeFelled(GetTreeSaveKey());
 		HitsReceived = bFelled ? GetRequiredHits() : 0;
 		ApplyTreeState();
+		if (bFelled) ClearTreeVisuals();
 	}
 }
 
@@ -209,12 +229,7 @@ void AChoppableTree::Tick(float DeltaSeconds)
 	const float Fade = 1.f - FMath::Clamp((FallElapsed - FadeStart) / Settings.FadeDuration, 0.f, 1.f);
 	for (UMaterialInstanceDynamic* Material : FadeMaterials) Material->SetScalarParameterValue(TEXT("TreeFade"), Fade);
 	if (ChopMarkInstance) ChopMarkInstance->SetScalarParameterValue(TEXT("MarkOpacity"), Fade);
-	if (FallElapsed >= FadeStart + Settings.FadeDuration)
-	{
-		TreeVisual->SetVisibility(false);
-		ChopMark->SetVisibility(false);
-		SetActorTickEnabled(false);
-	}
+	if (Fade <= 0.f) ClearTreeVisuals();
 }
 
 void AChoppableTree::DropItems(const FVector& AwayDirection)

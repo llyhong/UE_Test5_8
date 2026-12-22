@@ -94,7 +94,9 @@ int32 UCookingProgressWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 	FSlateWindowElementList& Elements, int32 Layer, const FWidgetStyle& Style, bool bEnabled) const
 {
 	Layer = Super::NativePaint(Args, Geometry, Cull, Elements, Layer, Style, bEnabled);
-	if (!IsShowingIngredients()) return Layer;
+	const ACookingMachine* WaitingPot = Machine.Get();
+	const bool bWaiting = WaitingPot && (WaitingPot->IsWaitingForOutputSpace() || WaitingPot->IsWaitingForPlate());
+	if (!IsShowingIngredients() && !bWaiting) return Layer;
 	const ACookingMachine* Pot = Machine.Get();
 	const ULocalPlayer* Player = GetOwningLocalPlayer();
 	FSceneViewProjectionData View;
@@ -166,6 +168,15 @@ int32 UCookingProgressWidget::NativePaint(const FPaintArgs& Args, const FGeometr
 		if (bCenter) Position -= Bounds * 0.5;
 		FSlateDrawElement::MakeText(Elements, ++Layer, At(Position, Bounds), Label, Font, ESlateDrawEffect::None, Color * Tint);
 	};
+	if (bWaiting)
+	{
+		const FString Label = Pot->IsWaitingForOutputSpace() ? TEXT("出餐台已满 · 请先取餐") : TEXT("等待干净餐盘");
+		const FVector2D Bounds = Measure->Measure(Label, FCoreStyle::GetDefaultFontStyle("Regular", 13)) + FVector2D(20, 12);
+		static const FSlateRoundedBoxBrush WaitingPill(FLinearColor::White, 10.f);
+		FSlateDrawElement::MakeBox(Elements, ++Layer, At(-Bounds * 0.5, Bounds), &WaitingPill, ESlateDrawEffect::None, Ink * Tint);
+		Text(Label, FVector2D::ZeroVector, 13, Cream, true);
+		return Layer;
+	}
 	if (bTimer)
 	{
 		FSlateDrawElement::MakeBox(Elements, ++Layer, At(FVector2D(-24), FVector2D(48)), &Disk, ESlateDrawEffect::None, Ink * Tint);

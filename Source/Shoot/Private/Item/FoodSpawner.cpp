@@ -8,6 +8,9 @@
 #include "Data/ItemActorInfo.h"
 #include "UI/SpawnerRestockTipWidget.h"
 #include "Components/WidgetComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "ShootCharacter.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 
@@ -38,6 +41,12 @@ namespace
 
 AFoodSpawner::AFoodSpawner()
 {
+	IngredientDisplay = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("IngredientDisplay"));
+	IngredientDisplay->SetupAttachment(RootComponent);
+	IngredientDisplay->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	IngredientDisplay->SetGenerateOverlapEvents(false);
+	IngredientDisplay->SetCanEverAffectNavigation(false);
+
 	// 补货提示：屏幕空间控件挂在箱子上方，不参与碰撞；默认隐藏，由 Tick 按库存与距离决定显隐
 	RestockTipComp = CreateDefaultSubobject<UWidgetComponent>(TEXT("RestockTipComp"));
 	RestockTipComp->SetupAttachment(RootComponent);
@@ -130,6 +139,11 @@ void AFoodSpawner::UpdateDayLock()
 
 bool AFoodSpawner::CanSpawn() const
 {
+	if (bIngredientSelectionActive)
+	{
+		return !IsDayLocked() && bIngredientUnlocked && GetIngredientStock(SpawnItemActorClass, StockPlayer.Get()) != 0;
+	}
+
 	// 还没到开放天数：箱子处于隐藏状态，不出料
 	if (IsDayLocked())
 	{
@@ -180,6 +194,8 @@ void AFoodSpawner::Tick(float DeltaSeconds)
 
 int32 AFoodSpawner::GetEffectiveStock() const
 {
+	if (bIngredientSelectionActive) return GetIngredientStock(SpawnItemActorClass, StockPlayer.Get());
+
 	// 与 SupplyWarningWidget 同一口径：仓库联动时以仓库库存为准，否则看本箱剩余数量
 	if (const UWorld* World = GetWorld())
 	{
@@ -274,7 +290,14 @@ void AFoodSpawner::UpdateRestockTip()
 		return;
 	}
 
-	const bool bShow = !IsDayLocked() && IsLowStock() && IsLocalPlayerNearRestockTip();
+	bool bFocused = false;
+	for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+	{
+		const auto* PC = It->Get();
+		const auto* Player = PC && PC->IsLocalController() ? Cast<AShootCharacter>(PC->GetPawn()) : nullptr;
+		if (Player && Player->GetOverlapItem() == this && bAllowIngredientSelection) bFocused = true;
+	}
+	const bool bShow = !IsDayLocked() && bIngredientUnlocked && IsLocalPlayerNearRestockTip() && (IsLowStock() || bFocused);
 	if (bShow)
 	{
 		if (!RestockTipComp->GetUserWidgetObject())
@@ -284,12 +307,13 @@ void AFoodSpawner::UpdateRestockTip()
 
 		if (USpawnerRestockTipWidget* Tip = Cast<USpawnerRestockTipWidget>(RestockTipComp->GetUserWidgetObject()))
 		{
-			const FText Title = GetRestockTipTitle();
-			const int32 Signature = static_cast<int32>(HashCombine(GetTypeHash(Title.ToString()), GetEffectiveStock()));
+			const auto* Default = SpawnItemActorClass ? SpawnItemActorClass->GetDefaultObject<AItemActor>() : nullptr;
+			const FText Title = IsLowStock() ? GetRestockTipTitle() : FText::FromString(Default ? Default->GetItemDisplayName() : TEXT("食材箱"));
+			const int32 Signature = static_cast<int32>(HashCombine(GetTypeHash(Title.ToString()), HashCombine(GetEffectiveStock(), bFocused)));
 			if (Signature != LastRestockTipSignature)
 			{
 				LastRestockTipSignature = Signature;
-				Tip->SetTip(Title, FText::FromString(TEXT("需要到野外补货")));
+				Tip->SetTip(Title, FText::FromString(bFocused ? TEXT("F 更换食材") : TEXT("需要去野外补货")));
 			}
 		}
 	}
@@ -308,6 +332,7 @@ void AFoodSpawner::UpdateRestockTip()
 void AFoodSpawner::BeginPlay()
 {
 	Super::BeginPlay();
+	RestoreIngredientSelection();
 
 	if (RestockTipComp)
 	{
@@ -342,26 +367,8 @@ void AFoodSpawner::BeginPlay()
 
 void AFoodSpawner::ConsumeOne()
 {
-	// 仓库驱动模式：从仓库库存取料（取一件仓库减一件），不再动自身 RemainingCount
-	if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetWorld()->GetGameInstance()))
-	{
-		if (GI->bLinkSpawnerToWarehouse && SpawnItemActorClass)
-		{
-			GI->ConsumeWarehouseItem(SpawnItemActorClass);
-			return;
-		}
-	}
-
-	// 仅在有限模式下递减；无限(-1)保持不动
-	if (RemainingCount > 0)
-	{
-		--RemainingCount;
-		// 写回存档内存（落盘统一在关卡退出时由 BaseLevelBP::EndPlay 完成）
-		if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetWorld()->GetGameInstance()))
-		{
-			GI->SetSpawnerRemaining(GetSpawnerSaveGuid(), RemainingCount);
-		}
-	}
+	if (bIngredientSelectionActive) ConsumeIngredientStock(SpawnItemActorClass, StockPlayer.Get());
+	else ConsumeStoredIngredient();
 }
 
 void AFoodSpawner::AddStock(int32 Quantity)

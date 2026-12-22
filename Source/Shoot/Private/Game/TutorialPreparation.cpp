@@ -36,6 +36,7 @@ bool ATutorialTaskManager::IsDayTwoServiceLesson() const
 
 bool ATutorialTaskManager::CanAdmitDayTwoGuest(int32 UnservedGuests) const
 {
+	if (UsesDiscoveryLesson()) return UnservedGuests < 2;
 	const FActiveTask* Service = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
 	{
 		return Task.Row.TaskType == ETutorialTaskType::ServeGuests;
@@ -90,9 +91,9 @@ int32 ATutorialTaskManager::CountReadyStock(int32 ItemID) const
 	// cannot prove those boxes still contain the same ingredients.
 	int32 Total = 0;
 	for (TActorIterator<AFoodSpawner> It(GetWorld()); It; ++It)
-		if (It->SpawnItemActorClass && It->SpawnItemActorClass->GetDefaultObject<AItemActor>()->GetItemID() == ItemID)
+		if (It->GetStockItemClass() && It->GetStockItemClass()->GetDefaultObject<AItemActor>()->GetItemID() == ItemID)
 		{
-			const int32 Stock = It->GetEffectiveStock();
+			const int32 Stock = It->GetStoredIngredientStock();
 			if (Stock < 0) return MAX_int32 / 4;
 			Total += FMath::Max(0, Stock);
 		}
@@ -202,9 +203,9 @@ void ATutorialTaskManager::ReplenishFirstDayEggs() const
 	int32 Available = 0;
 	for (TActorIterator<AFoodSpawner> It(GetWorld()); It; ++It)
 	{
-		if (It->IsDayLocked() || !It->SpawnItemActorClass
-			|| It->SpawnItemActorClass->GetDefaultObject<AItemActor>()->GetItemID() != FirstDayEggItemID) continue;
-		const int32 Stock = It->GetEffectiveStock();
+		if (It->IsDayLocked() || !It->GetStockItemClass()
+			|| It->GetStockItemClass()->GetDefaultObject<AItemActor>()->GetItemID() != FirstDayEggItemID) continue;
+		const int32 Stock = It->GetStoredIngredientStock();
 		if (Stock < 0) return;
 		Available += Stock;
 		if (!EggBox) EggBox = *It;

@@ -252,7 +252,18 @@ private:
 bool CanAttack(); 
 	bool IsHolding();
 	bool CanPick(); //可以捡
-	bool IsSpawner();//是否是生产raw食物的箱子
+	bool IsSpawner();
+
+	bool TryOpenSpawnerSelection();
+	bool IsInKitchenInteractionArea() const;
+	void CloseSpawnerSelection();
+	friend class USpawnerIngredientWidget;
+	friend class FSpawnerSelectionFlowTest;
+	friend class FSpawnerSelectionStockTest;
+	friend class FSpawnerSelectionKitchenTest;
+	UPROPERTY(Transient)
+	TObjectPtr<class USpawnerIngredientWidget> SpawnerSelectionWidget;
+//是否是生产raw食物的箱子
 	bool IsSpawnOther();//是否从raw已经切好成菜，
 	bool NeedDropDown();//放下食物
 	bool CanThrowToMachine(); // 是否可以将菜扔进锅
@@ -713,6 +724,8 @@ public:
 	/** 同类采摘产物一次性入包：整批共享一个槽位，失败不销毁物品。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Inventory")
 	bool AddItemsToInventory(AItemActor* Item, int32 Quantity);
+
+	bool ConsumeInventoryIngredient(TSubclassOf<AItemActor> Ingredient);
 
 	/** 轻量提示卡片（仅本地控制玩家弹出）：浇水时机、照料连击等即时反馈 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|UI")

@@ -7,6 +7,8 @@
 #include "Engine/Texture2D.h"
 #include "ItemActorInfo.generated.h"
 
+class AItemActor;
+
 /**
  * 物品信息数据表行结构
  *
@@ -39,6 +41,10 @@ public:
 	 *  菜品 / 订单 UI 也按 FMenuData::MenuItems 的 key（食材 ItemID）到这里查同一张图 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Data")
 	TObjectPtr<UTexture2D> Icon = nullptr;
+
+	/** Source of both the spawned ingredient and its crate display mesh/materials. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Data", meta = (DisplayName = "Ingredient Actor Class"))
+	TSoftClassPtr<AItemActor> IngredientActorClass;
 
 	/** 野外专属食材：勾选后食材箱（AFoodSpawner）不再产出该物品，
 	 *  只能从野外采摘（APlant）、散布点（AItemScatterSpawner）或猎物掉落（AAnimalCharacter）获得。

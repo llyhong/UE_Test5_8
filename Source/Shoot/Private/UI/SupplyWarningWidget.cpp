@@ -121,7 +121,7 @@ void USupplyWarningWidget::Refresh()
 	for (TActorIterator<AFoodSpawner> It(World); It; ++It)
 	{
 		AFoodSpawner* Spawner = *It;
-		UClass* ItemClass = Spawner->SpawnItemActorClass.Get();
+		UClass* ItemClass = Spawner->GetStockItemClass().Get();
 		// 当天还没开放（已隐藏）的箱子玩家用不到，不该提醒补货（如第 1 天隐藏的番茄箱）
 		if (!ItemClass || Spawner->IsDayLocked())
 		{
@@ -136,7 +136,7 @@ void USupplyWarningWidget::Refresh()
 			{
 				continue;
 			}
-			Stock = GI->GetWarehouseStock(Spawner->SpawnItemActorClass);
+			Stock = GI->GetWarehouseStock(Spawner->GetStockItemClass());
 		}
 		else
 		{

@@ -33,7 +33,7 @@ TArray<FFridgeIngredient> FridgeStock::Read(AStorageWarehouse& Fridge)
 	TSet<TSubclassOf<AItemActor>> BoxClasses;
 	for (TActorIterator<AFoodSpawner> It(Fridge.GetWorld()); It; ++It)
 	{
-		const auto Type = It->SpawnItemActorClass;
+		const auto Type = It->GetStockItemClass();
 		if (!Type) continue;
 		// Even a locked box owns its stock. Never expose its mirror in StoredItems.
 		BoxClasses.Add(Type);
@@ -43,11 +43,11 @@ TArray<FFridgeIngredient> FridgeStock::Read(AStorageWarehouse& Fridge)
 		if (!It->bAllowWildOnlyItems && Info && Info->bWildOnly) continue;
 		auto& Entry = Entries.FindOrAdd(Type);
 		if (!Entry.ItemClass) Entry = MakeEntry(Type, Item->ItemInfoRow);
-		const int32 Stock = It->GetEffectiveStock();
+		const int32 Stock = It->GetStoredIngredientStock();
 		if (bSharedWarehouse) Entry.Quantity = Stock;
 		else if (Stock < 0 || Entry.Quantity < 0) Entry.Quantity = -1;
 		else Entry.Quantity += Stock;
-		if (!Entry.Source && It->CanSpawn()) Entry.Source = *It;
+		if (!Entry.Source && It->CanSpawnStoredIngredient()) Entry.Source = *It;
 	}
 
 	// An ingredient can be harvested before any menu uses it.

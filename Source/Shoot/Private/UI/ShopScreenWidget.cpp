@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 #include "UI/ShopScreenWidget.h"
 #include "UI/MenuNavigation.h"
+#include "UI/MenuNavigationLibrary.h"
 
 #include "UI/FieldCatalogWidget.h"
 
@@ -459,15 +460,22 @@ void UShopScreenWidget::NativeDestruct()
 
 FReply UShopScreenWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
 {
-	// 托管模式下 Tab / Esc 由统一菜单统一处理
+	// 托管模式下 Tab / Esc 由统一菜单统一处理（A 键兜底也在菜单侧，覆盖嵌套页面按钮）
 	if (bHosted)
 	{
 		return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
 	}
 	const FKey Key = InKeyEvent.GetKey();
-	if (Key == EKeys::P || Key == EKeys::Escape)
+	// 手柄 B 与 Esc 同义：关闭商城
+	if (Key == EKeys::P || Key == EKeys::Escape || Key == EKeys::Gamepad_FaceButton_Right)
 	{
 		CloseSelf();
+		return FReply::Handled();
+	}
+	// 手柄 A：若焦点按钮（SButton）未消费，兜底广播其 OnClicked
+	if (Key == EKeys::Gamepad_FaceButton_Bottom
+		&& UMenuNavigationLibrary::PressFocusedButton(this))
+	{
 		return FReply::Handled();
 	}
 	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);

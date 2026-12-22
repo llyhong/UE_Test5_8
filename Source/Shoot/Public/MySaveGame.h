@@ -81,6 +81,10 @@ class SHOOT_API UMySaveGame : public USaveGame
 	TArray<int32> DailyMenuFoodIDs;
 	UPROPERTY(SaveGame)
 	int32 DailyMenuChefPickID = INDEX_NONE;
+	UPROPERTY(SaveGame)
+	int32 DailyMenuSystemPickID = INDEX_NONE;
+	UPROPERTY(SaveGame)
+	int32 DailyMenuSystemPickDay = INDEX_NONE;
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Recipe")
 	TArray<int32> TastedFoodIDs;
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial")
@@ -107,6 +111,10 @@ class SHOOT_API UMySaveGame : public USaveGame
 	/** 食物箱剩余数量持久化：键 = 箱子 ActorGuid 字符串，值 = 剩余可生成数量。跨存档持久化。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Spawner")
 	TMap<FString, int32> SpawnerRemaining;
+
+	/** Reassigned dispenser ingredient; legacy saves use each crate's placed default. */
+	UPROPERTY(SaveGame)
+	TMap<FString, int32> SpawnerSelectedIngredients;
 
 	/** 野外植物冷却快照（秒）；0 表示可采，不计算游戏关闭期间的时间。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, SaveGame, Category = "Shoot|Plant")

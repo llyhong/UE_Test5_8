@@ -19,10 +19,10 @@ int32 MenuShopping::Stock(UWorld* World, int32 ItemID)
 	int32 Total = 0;
 	for (TActorIterator<AFoodSpawner> It(World); It; ++It)
 	{
-		const auto Type = It->SpawnItemActorClass;
+		const auto Type = It->GetStockItemClass();
 		if (!Type || Type->GetDefaultObject<AItemActor>()->GetItemID() != ItemID) continue;
 		const bool bAlreadyCounted = BoxTypes.Contains(Type.Get());
-		if (!It->CanSpawn() || !It->bIngredientUnlocked || It->IsHidden())
+		if (!It->CanSpawnStoredIngredient() || !It->bIngredientUnlocked || It->IsHidden())
 		{
 			// A box's warehouse mirror is not a second source.
 			if (!bShared) BoxTypes.Add(Type.Get());
@@ -30,7 +30,7 @@ int32 MenuShopping::Stock(UWorld* World, int32 ItemID)
 		}
 		BoxTypes.Add(Type.Get());
 		if (bShared && bAlreadyCounted) continue;
-		const int32 Quantity = It->GetEffectiveStock();
+		const int32 Quantity = It->GetStoredIngredientStock();
 		if (Quantity < 0) return MAX_int32;
 		Total += Quantity;
 	}
@@ -88,7 +88,7 @@ bool MenuShopping::BuyTomatoes(AOrderSystem& Orders, FString& Result)
 	FInventorySlot Slot;
 	for (TActorIterator<AFoodSpawner> It(Orders.GetWorld()); It; ++It)
 	{
-		const auto Type = It->SpawnItemActorClass;
+		const auto Type = It->GetStockItemClass();
 		if (!Type || It->IsDayLocked() || !It->bIngredientUnlocked || It->IsHidden()) continue;
 		const auto* Item = Type->GetDefaultObject<AItemActor>();
 		if (Item->GetItemID() != Tomato) continue;

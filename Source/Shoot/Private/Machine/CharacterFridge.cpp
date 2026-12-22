@@ -87,12 +87,12 @@ bool AShootCharacter::TakeFridgeIngredient(TSubclassOf<AItemActor> Ingredient)
 	Item->ItemInfoRow = Entry->Row;
 	if (Entry->Source)
 	{
-		if (!IsValid(Entry->Source) || !Entry->Source->CanSpawn())
+		if (!IsValid(Entry->Source) || !Entry->Source->CanSpawnStoredIngredient())
 		{
 			Item->Destroy();
 			return false;
 		}
-		Entry->Source->ConsumeOne();
+		Entry->Source->ConsumeStoredIngredient();
 	}
 	else if (!ActiveFridge->ConsumeOne(Ingredient))
 	{

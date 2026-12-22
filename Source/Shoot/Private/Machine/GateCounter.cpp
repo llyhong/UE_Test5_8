@@ -16,6 +16,7 @@
 #include "Game/FoodSystem.h"
 #include "Game/OrderSystem.h"
 #include "Game/ShopGrowth.h"
+#include "Game/MenuShopping.h"
 #include "Engine/Texture2D.h"
 #include "UObject/ConstructorHelpers.h"
 #include "GameFramework/PlayerController.h"
@@ -241,7 +242,7 @@ TSharedRef<SWidget> UDailyMenuPosters::RebuildWidget()
 	return Super::RebuildWidget();
 }
 
-void UDailyMenuPosters::Draw(const TArray<int32>& Dishes, int32 Recommended)
+void UDailyMenuPosters::Draw(const TArray<int32>& Dishes, int32 Recommended, AOrderSystem* System)
 {
 	auto* Canvas = Cast<UCanvasPanel>(WidgetTree->RootWidget);
 	if (!Canvas) return;
@@ -277,6 +278,11 @@ void UDailyMenuPosters::Draw(const TArray<int32>& Dishes, int32 Recommended)
 			GateMenuPlace(Sheet,Ribbon,Width-84,57,83,26);
 		}
 		GateMenuPlace(Sheet,GateMenuCaption(WidgetTree,Dish.FoodName,22,GateMenuInk),5,190,Width-10,36);
+		const bool bSystemPick = System && System->GetSystemRecommendation() == Dishes[I];
+		const int32 SellingPrice = System ? System->GetDishPrice(Dishes[I]) : Dish.Price;
+		const FString Price = bSystemPick ? FString::Printf(TEXT("系统推荐 · %d 金币"),SellingPrice)
+			: FString::Printf(TEXT("%d 金币"),SellingPrice);
+		GateMenuPlace(Sheet,GateMenuCaption(WidgetTree,Price,16,bSystemPick ? GateMenuTeal : GateMenuInk),5,230,Width-10,30);
 	}
 }
 
@@ -323,14 +329,19 @@ void ADailyMenuWall::RefreshPosters()
 	if (!Orders.IsValid()) return;
 	const auto Menu = Orders->GetDailyMenu();
 	const int32 Recommended = Orders->GetChefRecommendation();
-	if (bHasDrawn && Displayed == Menu && Recommended == DisplayedRecommendation) return;
+	const int32 SystemRecommended = Orders->GetSystemRecommendation();
+	const float PriceMultiplier = Orders->orderCfg->SystemRecommendationPriceMultiplier;
+	if (bHasDrawn && Displayed == Menu && Recommended == DisplayedRecommendation
+		&& SystemRecommended == DisplayedSystemRecommendation && PriceMultiplier == DisplayedPriceMultiplier) return;
 	Posters->InitWidget();
 	if (auto* Sheet = Cast<UDailyMenuPosters>(Posters->GetUserWidgetObject()))
 	{
 		Sheet->TakeWidget();
-		Sheet->Draw(Menu,Recommended);
+		Sheet->Draw(Menu,Recommended,Orders.Get());
 		Displayed = Menu;
 		DisplayedRecommendation = Recommended;
+		DisplayedSystemRecommendation = SystemRecommended;
+		DisplayedPriceMultiplier = PriceMultiplier;
 		bHasDrawn = true;
 		Posters->RequestRedraw();
 	}
@@ -411,6 +422,7 @@ bool UGateMenuWidget::Open(AGateCounter* Entrance, AOrderSystem* System)
 	ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::ViewDailyMenu, -1);
 	HudMask = ModalHud::Hide(*this);
 	System->OnDailyMenuRefreshed.AddUObject(this,&UGateMenuWidget::Refresh);
+	GetWorld()->GetTimerManager().SetTimer(SupplyRefreshTimer,this,&UGateMenuWidget::Refresh,.5f,true);
 	Refresh();
 	FInputModeUIOnly Input;
 	Input.SetWidgetToFocus(TakeWidget());
@@ -425,6 +437,8 @@ void UGateMenuWidget::Refresh()
 	if (!Catalog || !Orders.IsValid() || !GI || !GI->foodSystem) return;
 	const auto Listed = Orders->GetDailyMenu();
 	const int32 Recommended = Orders->GetChefRecommendation();
+	const int32 SystemRecommended = Orders->GetSystemRecommendation();
+	const auto Supply = Orders->GetUnpromisedSupply();
 	const auto Available = Orders->GetAvailableDailyDishes();
 	TArray<FFieldCatalogEntry> Rows;
 	for (int32 ID : GI->foodSystem->GetAllFoodIDs())
@@ -436,30 +450,48 @@ void UGateMenuWidget::Refresh()
 		Row.ID = ID;
 		Row.Icon = GI->foodSystem->GetFoodIcon(ID);
 		Row.Name = Dish.FoodName;
-		Row.Section = bListed ? TEXT("已上架") : TEXT("未上架");
-		if (bListed)
+		const bool bSystemPick = ID == SystemRecommended;
+		const bool bChefPick = bListed && ID == Recommended;
+		Row.Section = FString::Printf(TEXT("%s · 售价 %d 金币"), bListed ? TEXT("已上架") : TEXT("未上架"), Orders->GetDishPrice(ID));
+		if (bSystemPick) Row.TileBadge = TEXT("系统推荐");
+		if (bChefPick) Row.TileBadge += Row.TileBadge.IsEmpty() ? TEXT("主厨推荐") : TEXT(" · 主厨");
+		if (bListed && Row.TileBadge.IsEmpty()) Row.TileBadge = TEXT("已上架");
+		if (bListed && !bChefPick) Row.SecondaryAction = TEXT("设为主厨推荐");
+		const int32 Portions = Supply.RemainingServings(ID,Dish.MenuItems);
+		Row.SupplySummary = Portions == MAX_int32 ? TEXT("供应不限") : FString::Printf(TEXT("还能供应 %d 份"),Portions);
+		Row.TileInfo = FString::Printf(TEXT("%d 金币\n%s"),Orders->GetDishPrice(ID),*Row.SupplySummary);
+		TArray<FString> Details;
+		if (bSystemPick) Details.Add(FString::Printf(TEXT("系统推荐：原价 %d，今日加价 %.0f%%"),Dish.Price,
+			(Orders->orderCfg->SystemRecommendationPriceMultiplier - 1.f) * 100.f));
+		if (bChefPick) Details.Add(FString::Printf(TEXT("主厨推荐：点菜权重 ×%.1f"),Orders->orderCfg->ChefRecommendationWeightMultiplier));
+		TArray<int32> ItemIDs;
+		Dish.MenuItems.GetKeys(ItemIDs);
+		ItemIDs.Sort();
+		for (int32 Item : ItemIDs)
 		{
-			if (ID == Recommended)
-			{
-				Row.TileBadge = TEXT("主厨推荐");
-				Row.Section = TEXT("已上架 · 主厨推荐");
-			}
-			else
-			{
-				Row.TileBadge = Row.Section;
-				Row.SecondaryAction = TEXT("设为主厨推荐");
-			}
+			const int32 Unpromised = Supply.Ingredients.FindRef(Item);
+			const int32 Stock = MenuShopping::Stock(GetWorld(),Item);
+			const FString StockText = Stock == MAX_int32 ? TEXT("不限") : FString::FromInt(Stock);
+			const FString FreeText = Unpromised == MAX_int32 ? TEXT("不限") : FString::FromInt(FMath::Max(0,Unpromised));
+			Details.Add(FString::Printf(TEXT("%s：每份需 %d 个 / 库存 %s / 可用 %s"),
+				*GI->foodSystem->GetItemDisplayName(Item),Dish.MenuItems[Item],*StockText,*FreeText));
 		}
+		if (Supply.Prepared.FindRef(ID) > 0)
+			Details.Add(FString::Printf(TEXT("其中已备好 %d 份"),Supply.Prepared.FindRef(ID)));
+		Details.Add(TEXT("已扣除接单占用；共享食材份数不可相加"));
 		Row.Action = bListed ? TEXT("下架") : TEXT("上架");
-		if (!Orders->CanEditDish(ID)) Row.Description = TEXT("当前菜单已锁定");
-		else if (bListed && Listed.Num() <= 1) Row.Description = TEXT("至少保留一道菜");
+		FString DisabledReason;
+		if (!Orders->CanEditDish(ID)) DisabledReason = TEXT("当前菜单已锁定");
+		else if (bListed && Listed.Num() <= 1) DisabledReason = TEXT("至少保留一道菜");
 		else if (!bListed)
 		{
-			Row.Description = Orders->PreparationIssue(ID);
-			if (Row.Description.IsEmpty() && !Available.Contains(ID)) Row.Description = TEXT("今日无法供应");
-			if (Row.Description.IsEmpty() && Listed.Num() >= Orders->orderCfg->DailyMenuCapacity) Row.Description = TEXT("菜单已满，请先下架一道菜");
+			DisabledReason = Orders->PreparationIssue(ID);
+			if (DisabledReason.IsEmpty() && !Available.Contains(ID)) DisabledReason = TEXT("今日无法供应");
+			if (DisabledReason.IsEmpty() && Listed.Num() >= Orders->orderCfg->DailyMenuCapacity) DisabledReason = TEXT("菜单已满，请先下架一道菜");
 		}
-		Row.bCanBuy = Row.Description.IsEmpty();
+		Row.bCanBuy = DisabledReason.IsEmpty();
+		if (!DisabledReason.IsEmpty()) Details.Insert(DisabledReason,0);
+		Row.Description = FString::Join(Details,TEXT("\n"));
 	}
 	Rows.Sort([&Listed](const auto& A,const auto& B){
 		if (Listed.Contains(A.ID) != Listed.Contains(B.ID)) return Listed.Contains(A.ID);
@@ -524,6 +556,7 @@ FReply UGateMenuWidget::NativeOnKeyDown(const FGeometry& Geometry,const FKeyEven
 
 void UGateMenuWidget::NativeDestruct()
 {
+	if (GetWorld()) GetWorld()->GetTimerManager().ClearTimer(SupplyRefreshTimer);
 	if (Gate.IsValid())
 		if (auto* Clock = Gate->GetTimeSystem()) Clock->OnBusinessOpenChanged.RemoveDynamic(this,&UGateMenuWidget::OnBusinessChanged);
 	if (Orders.IsValid()) Orders->OnDailyMenuRefreshed.RemoveAll(this);

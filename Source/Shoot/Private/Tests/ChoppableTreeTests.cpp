@@ -25,6 +25,20 @@
 #include "TimerManager.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/PlayerState.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/SceneCaptureComponent2D.h"
+#include "Engine/DirectionalLight.h"
+#include "Engine/SceneCapture2D.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Kismet/KismetRenderingLibrary.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
+#if WITH_EDITOR
+#include "RenderingThread.h"
+#include "AssetCompilingManager.h"
+#endif
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTreeSaveTest, "Shoot.Gameplay.Chopping.SavePersistence",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -98,6 +112,7 @@ bool FTreeChoppingTest::RunTest(const FString&)
 	ConfigTable->RowStruct = FTreeChoppingRow::StaticStruct();
 	FTreeChoppingRow ConfigRow;
 	ConfigRow.ChopMarkMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/_Demo/PCG/Chopping/M_TreeChopMark.M_TreeChopMark"));
+	ConfigRow.FadeMaterials.Add(LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/_Demo/PCG/Chopping/MI_TreeDither1.MI_TreeDither1")));
 	FTreeChoppingDrop WoodDrop;
 	WoodDrop.ItemClass = WoodClass;
 	ConfigRow.Drops.Add(WoodDrop);
@@ -107,10 +122,46 @@ bool FTreeChoppingTest::RunTest(const FString&)
 	const bool bAssetsReady = TestNotNull(TEXT("Tree mesh exists"), Tree->StandingMesh.Get()) &&
 		TestNotNull(TEXT("Stump mesh exists"), Tree->StumpMesh.Get()) &&
 		TestNotNull(TEXT("Collectible wood blueprint installed"), WoodClass) &&
-		TestNotNull(TEXT("Chop mark material exists"), ConfigRow.ChopMarkMaterial.Get());
+		TestNotNull(TEXT("Chop mark material exists"), ConfigRow.ChopMarkMaterial.Get()) &&
+		TestNotNull(TEXT("Tree dither material exists"), ConfigRow.FadeMaterials[0].Get());
+	bool bDeferredCleanup = false;
 
 	if (bAssetsReady)
 	{
+		TestTrue(TEXT("Configured fade material renders masked pixels"), ConfigRow.FadeMaterials[0]->IsMasked());
+		USceneCaptureComponent2D* Capture = nullptr;
+		if (FParse::Param(FCommandLine::Get(), TEXT("TreeFadeScreenshots")))
+		{
+			ADirectionalLight* KeyLight = World->SpawnActor<ADirectionalLight>(FVector(0.f, 0.f, 400.f), FRotator(-35.f, 160.f, 0.f));
+			KeyLight->FindComponentByClass<UDirectionalLightComponent>()->SetIntensity(8.f);
+			ADirectionalLight* FillLight = World->SpawnActor<ADirectionalLight>(FVector(0.f, 0.f, 400.f), FRotator(-60.f, -80.f, 0.f));
+			FillLight->FindComponentByClass<UDirectionalLightComponent>()->SetIntensity(2.f);
+			ASceneCapture2D* Probe = World->SpawnActor<ASceneCapture2D>(FVector(500.f, -600.f, 380.f), FRotator::ZeroRotator);
+			Probe->SetActorRotation((FVector(110.f, 0.f, 50.f) - Probe->GetActorLocation()).Rotation());
+			Capture = Probe->GetCaptureComponent2D();
+			Capture->TextureTarget = UKismetRenderingLibrary::CreateRenderTarget2D(World, 1280, 720, RTF_RGBA8);
+			Capture->CaptureSource = SCS_FinalToneCurveHDR;
+			Capture->bCaptureEveryFrame = false;
+			Capture->bCaptureOnMovement = false;
+			Capture->bAlwaysPersistRenderingState = true;
+			Capture->ShowFlags.SetTemporalAA(true);
+			Capture->FOVAngle = 55.f;
+			Capture->PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_UseShowOnlyList;
+			Capture->ShowOnlyActorComponents(Tree);
+		}
+		auto CaptureFade = [World, Capture](const TCHAR* Name)
+		{
+#if WITH_EDITOR
+			FAssetCompilingManager::Get().FinishAllCompilation();
+#endif
+			Capture->CaptureScene();
+#if WITH_EDITOR
+			FlushRenderingCommands();
+#endif
+			const FString Directory = FPaths::ProjectSavedDir() / TEXT("Screenshots/WindowsEditor");
+			IFileManager::Get().MakeDirectory(*Directory, true);
+			UKismetRenderingLibrary::ExportRenderTarget(World, Capture->TextureTarget, Directory, Name);
+		};
 		Tree->RestoreTreeState();
 		const FString Key = Tree->GetTreeSaveKey();
 		Tree->TakeAxeHit(Axe);
@@ -188,7 +239,12 @@ bool FTreeChoppingTest::RunTest(const FString&)
 		Regenerated->GenerationSeed = Tree->GenerationSeed;
 		TestEqual(TEXT("Regenerated actor names do not affect identity"), Regenerated->GetTreeSaveKey(), Key);
 		Regenerated->RestoreTreeState();
-		TestTrue(TEXT("Regeneration restores a stump, not a tree"), Regenerated->bFelled);
+		TestTrue(TEXT("Regeneration retains the cleared tree state"), Regenerated->bFelled);
+		for (UStaticMeshComponent* Component : TInlineComponentArray<UStaticMeshComponent*>(Regenerated))
+		{
+			TestNull(TEXT("Regeneration does not restore trunk or stump meshes"), Component->GetStaticMesh());
+			TestFalse(TEXT("Regenerated cleared visuals remain hidden"), Component->IsVisible());
+		}
 		Regenerated->TakeAxeHit(Axe);
 		Regenerated->RestoreTreeState();
 		TestEqual(TEXT("Repeated regeneration never duplicates wood"), CountWood(), 3);
@@ -204,6 +260,7 @@ bool FTreeChoppingTest::RunTest(const FString&)
 		TestFalse(TEXT("New-game state restores the standing tree"), Tree->bFelled);
 		TestEqual(TEXT("New-game tree restores the hit count"), Tree->HitsReceived, 0);
 		TestFalse(TEXT("Resetting progress clears the old wound"), Mark->IsVisible());
+		TestTrue(TEXT("New game restores the standing mesh"), Tree->FindComponentByClass<UStaticMeshComponent>()->GetStaticMesh() == Tree->StandingMesh.Get());
 		ConfigRow.HitsRequired = 5;
 		ConfigRow.Drops[0].Count = 1;
 		ConfigTable->AddRow(TEXT("Tree"), ConfigRow);
@@ -217,9 +274,69 @@ bool FTreeChoppingTest::RunTest(const FString&)
 		Tree->Tick(ConfigRow.FallDuration);
 		TestTrue(TEXT("Fallen trunk remains visible before fade"), Visual->IsVisible());
 		TestTrue(TEXT("Fall reaches ninety degrees"), FMath::IsNearlyEqual(Visual->GetRelativeRotation().Quaternion().GetAngle(), HALF_PI, 0.01f));
-		Tree->Tick(ConfigRow.FallenHoldDuration + ConfigRow.FadeDuration + 0.1f);
-		TestFalse(TEXT("Trunk disappears only after the fade duration"), Visual->IsVisible());
+		Tree->Tick(ConfigRow.FallenHoldDuration + ConfigRow.FadeDuration * 0.5f);
+		for (UStaticMeshComponent* Component : TInlineComponentArray<UStaticMeshComponent*>(Tree))
+		{
+			TestTrue(TEXT("Trunk and stump remain visible halfway through fading"), Component->IsVisible());
+			UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(Component->GetMaterial(0));
+			if (TestNotNull(TEXT("Both visuals have dither material instances"), MID))
+				TestTrue(TEXT("Trunk and stump share half fade progress"), FMath::IsNearlyEqual(MID->K2_GetScalarParameterValue(TEXT("TreeFade")), 0.5f));
+		}
+		UMaterialInstanceDynamic* FadingMarkMID = Cast<UMaterialInstanceDynamic>(Mark->GetDecalMaterial());
+		if (TestNotNull(TEXT("Fading axe wound retains its material"), FadingMarkMID))
+			TestTrue(TEXT("Axe wound fades with the wood"), FMath::IsNearlyEqual(FadingMarkMID->K2_GetScalarParameterValue(TEXT("MarkOpacity")), 0.5f));
+		Tree->Tick(ConfigRow.FadeDuration * 0.5f + 0.1f);
+		for (UStaticMeshComponent* Component : TInlineComponentArray<UStaticMeshComponent*>(Tree))
+		{
+			TestFalse(TEXT("Trunk and stump disappear at zero fade"), Component->IsVisible());
+			TestNull(TEXT("Zero fade removes both rendered meshes"), Component->GetStaticMesh());
+			TestEqual(TEXT("Zero fade releases material overrides"), Component->OverrideMaterials.Num(), 0);
+		}
 		TestFalse(TEXT("Chop decal disappears together with the trunk"), Mark->IsVisible());
+		TestFalse(TEXT("Cleared tree no longer ticks"), Tree->IsActorTickEnabled());
+		TestTrue(TEXT("Visual removal preserves the tree save identity"), Tree->GetTreeSaveKey() == Key && GI->IsTreeFelled(Key));
+		GI->FelledTreeKeys.Reset();
+		Tree->RestoreTreeState();
+		TestTrue(TEXT("New game can rebuild a removed standing mesh"), Visual->GetStaticMesh() == Tree->StandingMesh.Get());
+		TestTrue(TEXT("New game restores the removed tree visual"), Visual->IsVisible());
+		if (Capture)
+		{
+			bDeferredCleanup = true;
+			ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand(
+				[World, GI, Tree, Character, Axe, ConfigRow, Capture, CaptureFade, Frame = 0, Phase = 0]() mutable
+				{
+					if (Phase == 0 && Frame == 0)
+					{
+						Character->SetEqiuppedWeapon(Axe);
+						Character->CharacterActionState = ECharacterActionState::EAS_Attacking;
+						for (int32 Hit = 0; Hit < ConfigRow.HitsRequired; ++Hit) Tree->TakeAxeHit(Axe);
+						Tree->Tick(ConfigRow.FallDuration);
+					}
+					Capture->CaptureScene();
+					if (++Frame < 12) return false;
+					if (Phase == 0)
+					{
+						CaptureFade(TEXT("TreeAndStump_Fade1.png"));
+						Tree->Tick(ConfigRow.FallenHoldDuration + ConfigRow.FadeDuration * 0.5f);
+					}
+					else if (Phase == 1)
+					{
+						CaptureFade(TEXT("TreeAndStump_FadeHalf.png"));
+						Tree->Tick(ConfigRow.FadeDuration * 0.5f + 0.1f);
+					}
+					else
+					{
+						CaptureFade(TEXT("TreeAndStump_Fade0.png"));
+						World->DestroyWorld(false);
+						GEngine->DestroyWorldContext(World);
+						GI->RemoveFromRoot();
+						return true;
+					}
+					++Phase;
+					Frame = 0;
+					return false;
+				}));
+		}
 	}
 
 	auto SpawnRegion = [&]()
@@ -261,6 +378,11 @@ bool FTreeChoppingTest::RunTest(const FString&)
 	Character->SetEqiuppedWeapon(Axe);
 	for (int32 Hit = 0; Hit < 3; ++Hit) RegionTree->TakeAxeHit(Axe);
 	TestTrue(TEXT("Felled tree plus cleared rock opens region"), RegionA->IsRegionOpen());
+	RegionTree->Tick(10.f);
+	RegionA->RefreshDevelopmentProgress();
+	TestTrue(TEXT("Removing tree visuals keeps the region open"), RegionA->IsRegionOpen());
+	TestEqual(TEXT("Removed visuals retain the total tree count"), RegionA->DevelopmentProgress.TotalTrees, 1);
+	TestEqual(TEXT("Removed visuals retain the felled tree count"), RegionA->DevelopmentProgress.FelledTrees, 1);
 	RegionB->RefreshDevelopmentProgress();
 	TestFalse(TEXT("Other region remains closed"), RegionB->IsRegionOpen());
 	TestEqual(TEXT("Other region has no cleared rocks"), RegionB->DevelopmentProgress.ClearedRocks, 0);
@@ -281,9 +403,78 @@ bool FTreeChoppingTest::RunTest(const FString&)
 	EmptyRegion->RefreshDevelopmentProgress();
 	TestTrue(TEXT("Completed empty region is available"), EmptyRegion->IsRegionOpen());
 
-	World->DestroyWorld(false);
-	GEngine->DestroyWorldContext(World);
-	GI->RemoveFromRoot();
+	const float CapsuleHeight = Character->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	Character->SetActorLocation(FVector(10000.f, 0.f, CapsuleHeight));
+	Character->SetActorRotation(FRotator::ZeroRotator);
+	Character->CharacterActionState = ECharacterActionState::EAS_Unoccupied;
+	auto* InteractionRock = World->SpawnActor<AClearableRock>(FVector(10140.f, 0.f, 0.f), FRotator::ZeroRotator);
+	InteractionRock->RockMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	InteractionRock->RestoreRockState();
+	UBoxComponent* RockBox = InteractionRock->FindComponentByClass<UBoxComponent>();
+	RockBox->SetBoxExtent(FVector(30.f, 30.f, 5.f));
+	RockBox->SetRelativeLocation(FVector(0.f, 0.f, 5.f));
+	auto RockOptions = [&]()
+	{
+		TArray<AShootCharacter::FInteractOption, TInlineAllocator<12>> Options;
+		Character->BuildInteractionOptions(Options);
+		Options.RemoveAll([&](const AShootCharacter::FInteractOption& Option) { return Option.Target != InteractionRock; });
+		return Options;
+	};
+	Character->SetEqiuppedWeapon(Axe);
+	auto Options = RockOptions();
+	TestEqual(TEXT("Ground-level stone has one interaction option"), Options.Num(), 1);
+	if (Options.Num() == 1)
+	{
+		TestEqual(TEXT("Axe users are told to equip a pickaxe"), Options[0].Name, FString(TEXT("需要装备镐头")));
+		TestTrue(TEXT("Wrong tool does not offer an E attack"), Options[0].HintKey == AShootCharacter::FInteractOption::EHintKey::None);
+		Options[0].Run();
+		TestEqual(TEXT("Wrong tool cannot start a mining attack"), Character->GetActionState(), ECharacterActionState::EAS_Unoccupied);
+	}
+	Character->SetEqiuppedWeapon(Pickaxe);
+	Options = RockOptions();
+	TestEqual(TEXT("Pickaxe finds the flat stone at foot height"), Options.Num(), 1);
+	if (Options.Num() == 1)
+		TestTrue(TEXT("Equipped pickaxe offers an E interaction"), Options[0].HintKey == AShootCharacter::FInteractOption::EHintKey::Interact);
+	auto* Wall = World->SpawnActor<AStaticMeshActor>(FVector(10055.f, 0.f, 50.f), FRotator::ZeroRotator);
+	Wall->GetStaticMeshComponent()->SetStaticMesh(InteractionRock->RockMesh);
+	Wall->SetActorScale3D(FVector(0.2f, 2.f, 2.f));
+	Wall->GetStaticMeshComponent()->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Wall->GetStaticMeshComponent()->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
+	TestTrue(TEXT("A wall blocks the stone interaction"), RockOptions().IsEmpty());
+	Wall->SetActorEnableCollision(false);
+	InteractionRock->SetActorLocation(FVector(10500.f, 0.f, 0.f));
+	RockBox->SetBoxExtent(FVector(360.f, 30.f, 5.f));
+	TestEqual(TEXT("Large rock is reachable at its surface even with a distant pivot"), RockOptions().Num(), 1);
+	InteractionRock->SetActorLocation(FVector(10300.f, 0.f, 0.f));
+	RockBox->SetBoxExtent(FVector(30.f, 30.f, 5.f));
+	TestTrue(TEXT("Out-of-range stones do not offer interaction"), RockOptions().IsEmpty());
+	InteractionRock->SetActorLocation(FVector(10140.f, 0.f, 0.f));
+	for (int32 Hit = 0; Hit < 3; ++Hit)
+	{
+		Options = RockOptions();
+		if (Options.Num() != 1) break;
+		TGuardValue<uint64> FrameGuard(GFrameCounter, GFrameCounter + Hit * 3 + 1);
+		World->GetTimerManager().Tick(0.f);
+		TestTrue(TEXT("Stone interaction starts one attack"), Options[0].Run());
+		TestEqual(TEXT("E mining enters attacking state"), Character->GetActionState(), ECharacterActionState::EAS_Attacking);
+		auto AttackingOptions = RockOptions();
+		if (AttackingOptions.Num() == 1)
+			TestTrue(TEXT("Active mining does not offer a repeated E attack"), AttackingOptions[0].HintKey == AShootCharacter::FInteractOption::EHintKey::None);
+		++GFrameCounter;
+		World->GetTimerManager().Tick(0.6f);
+		TestEqual(TEXT("Ground-level sweep damages the stone once"), InteractionRock->RemainingHealth, 60.f - 20.f * (Hit + 1));
+		Pickaxe->CancelResourceAttack();
+	}
+	TestTrue(TEXT("Three E mining strikes clear the stone"), InteractionRock->bCleared);
+	TestTrue(TEXT("Cleared stone has no interaction option"), RockOptions().IsEmpty());
+	TestTrue(TEXT("Stone interaction persists its cleared identity"), GI->IsRockCleared(InteractionRock->GetRockSaveKey()));
+
+	if (!bDeferredCleanup)
+	{
+		World->DestroyWorld(false);
+		GEngine->DestroyWorldContext(World);
+		GI->RemoveFromRoot();
+	}
 	return bAssetsReady;
 }
 

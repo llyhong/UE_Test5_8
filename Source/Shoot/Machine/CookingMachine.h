@@ -15,6 +15,7 @@ class USceneComponent;
 class APlateSystem;
 class UCookingProgressWidget;
 class USoundBase;
+class ASharedCookingBar;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FNoParmaEvent);
 
@@ -154,6 +155,8 @@ public:
 	bool CanReceiveToss(int32 IngredientID);
 	FString GetIngredientRejectionHint(int32 IngredientID);
 	bool IsWaitingForPlate() const { return bWaitingForPlate; }
+	UFUNCTION(BlueprintPure, Category = "Shoot|Spawn")
+	bool IsWaitingForOutputSpace() const { return bWaitingForOutputSpace; }
 	int32 GetIngredientSlotCapacity() const;
 
 
@@ -199,10 +202,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Spawn")
 	bool bSpawnOnCookingFinish = false;
 
-	/** 生成成品时是否消耗一个可用碟子。
-	 *  洗碗机闭环：只有存在"空闲碟子"时才自动生成成品；
-	 *  没有空闲碟子则本次不出成品，走回原始逻辑（保持完成状态继续加热 → 煮糊/着火），
-	 *  需玩家把桌上的脏碟收走并交还洗碗机清洗（+1）后，下一次烹饪才能正常出菜。 */
+	/** A shared bar automatically outputs finished food, including machines with legacy auto-spawn disabled. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Spawn")
+	bool bUseSharedOutputBar = true;
+
+	/** Optional explicit counter; otherwise finds an enabled shared counter automatically. */
+	UPROPERTY(EditInstanceOnly, BlueprintReadWrite, Category = "Shoot|Spawn")
+	TObjectPtr<ASharedCookingBar> SharedOutputBar;
+
+	UFUNCTION(BlueprintImplementableEvent, Category = "Shoot|Spawn")
+	void OnOutputBarFull();
+
+	/** Reserve a clean plate on output. Completed batches safely wait when none are available. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Spawn")
 	bool bConsumePlateOnFinish = true;
 
@@ -275,6 +286,8 @@ protected:
 
 private:
 	bool bWaitingForPlate = false;
+	bool bWaitingForOutputSpace = false;
+	ASharedCookingBar* FindSharedOutputBar() const;
 	bool bAttentionPerformed = false;
 	bool bAttentionCuePlayed = false;
 	UPROPERTY(Transient)

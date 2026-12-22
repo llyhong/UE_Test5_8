@@ -407,14 +407,14 @@ int32 UCharacterSelectWidget::GetCurrentRoleID() const
 	return CurrentRoleID;
 }
 
-UWidget* UCharacterSelectWidget::GetDesiredFocusTarget()
+UWidget* UCharacterSelectWidget::NativeGetDesiredFocusTarget() const
 {
 	const int32 Index = RoleIDs.IndexOfByKey(CurrentRoleID);
 	if (CardButtons.IsValidIndex(Index))
 	{
 		return CardButtons[Index].Get();
 	}
-	return this;
+	return const_cast<UCharacterSelectWidget*>(this);
 }
 
 void UCharacterSelectWidget::OnRoleClicked(int32 RoleID, bool bGamepadSimulatedClick)

@@ -120,6 +120,10 @@ public:
 	bool bEnableDailyMenu = false;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Data|Menu", meta = (ClampMin = "1", ClampMax = "6"))
 	int32 DailyMenuCapacity = 4;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Data|Menu", meta = (ClampMin = "1.0"))
+	float SystemRecommendationPriceMultiplier = 1.2f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Data|Menu", meta = (ClampMin = "1.0"))
+	float ChefRecommendationWeightMultiplier = 2.f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Data|Menu")
 	int32 FixedTutorialThroughDay = 1;
 

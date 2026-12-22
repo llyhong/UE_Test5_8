@@ -20,6 +20,7 @@
 #include "Dialogue/DialogueComponent.h"
 #include "Item/Plant.h"
 #include "Item/ChoppableTree.h"
+#include "Item/ClearableRock.h"
 #include "Environment/KitchenGladeRegion.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -60,6 +61,7 @@
 #include "Game/BusinessSimulation.h"
 #include "Game/BusinessTime.h"
 #include "UI/KitchenFridgeWidget.h"
+#include "UI/SpawnerIngredientWidget.h"
 #include "Event/PestActor.h"
 #include "Dining/DiningMessActor.h"
 #include "Environment/FireflyAreaVolume.h"
@@ -1000,7 +1002,7 @@ void AShootCharacter::SetOverlappingItem(AItemActor* Item)
 	{
 		if (AFoodSpawner* Spawner = Cast<AFoodSpawner>(Item))
 		{
-			const int32 Cnt = Spawner->RemainingCount;
+			const int32 Cnt = Spawner->GetEffectiveStock();
 			if (Spawner != LastSpawnerForHUD || Cnt != LastSpawnerCount)
 			{
 				HUD->SetSpawnerRemaining(Cnt);
@@ -1997,11 +1999,13 @@ void AShootCharacter::Look(const FInputActionValue& Value)
 
 void AShootCharacter::ResourceAttack(const FInputActionValue& Value)
 {
+	if (SpawnerSelectionWidget || TryOpenSpawnerSelection() || IsInKitchenInteractionArea()) return;
 	if (AWeapon* Weapon = GetEqiuppedWeapon(); Weapon && Weapon->IsResourceTool()) DoAttack();
 }
 
 void AShootCharacter::Attack(const FInputActionValue& Value)
 {
+	if (SpawnerSelectionWidget || IsInKitchenInteractionArea()) return;
 	if (AWeapon* Weapon = GetEqiuppedWeapon(); Weapon && Weapon->IsResourceTool()) return;
 	if (CanAttack())
 	{
@@ -2454,6 +2458,43 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 			OutOptions.Last().Score = Distance * (1.f + InteractionFacing::GetPenaltyScale() * OffFront);
 			if (!bHasAxe || bAttacking) OutOptions.Last().HintKey = FInteractOption::EHintKey::None;
 		}
+		TArray<FOverlapResult> NearbyRocks;
+		const FVector MiningStart = GetActorLocation() - FVector(0.f, 0.f, GetCapsuleComponent()->GetScaledCapsuleHalfHeight() - 35.f);
+		GetWorld()->OverlapMultiByObjectType(NearbyRocks, MiningStart, FQuat::Identity, Objects, FCollisionShape::MakeSphere(200.f), Query);
+		TSet<AClearableRock*> SeenRocks;
+		for (const FOverlapResult& Overlap : NearbyRocks)
+		{
+			AClearableRock* Rock = Cast<AClearableRock>(Overlap.GetActor());
+			if (!IsValid(Rock) || Rock->bCleared || SeenRocks.Contains(Rock)) continue;
+			SeenRocks.Add(Rock);
+			FVector SurfacePoint;
+			if (!Overlap.GetComponent() || Overlap.GetComponent()->GetClosestPointOnCollision(MiningStart, SurfacePoint) < 0.f) continue;
+			const FVector Offset = SurfacePoint - MiningStart;
+			const float Distance = Offset.Size2D();
+			if (Distance > 190.f) continue;
+			FCollisionQueryParams SightQuery = Query;
+			SightQuery.AddIgnoredActor(Rock);
+			FHitResult Obstacle;
+			const FVector MiningEnd(SurfacePoint.X, SurfacePoint.Y, MiningStart.Z);
+			if (GetWorld()->LineTraceSingleByChannel(Obstacle, MiningStart, MiningEnd, ECC_Visibility, SightQuery)) continue;
+			const bool bHasPickaxe = EquippedWeapon && EquippedWeapon->CanMineRocks();
+			const bool bAttacking = CharacterActionState == ECharacterActionState::EAS_Attacking;
+			const FString Label = !bHasPickaxe ? TEXT("需要装备镐头") : bAttacking ? TEXT("敲击中")
+				: FString::Printf(TEXT("敲石（剩余 %.0f）"), Rock->RemainingHealth);
+			AddOption(TierWorld, Distance, *Label, Rock, [this, Rock, MiningEnd]()
+			{
+				if (IsValid(Rock) && !Rock->bCleared && EquippedWeapon && EquippedWeapon->CanMineRocks() && CanAttack())
+				{
+					const FVector Direction = MiningEnd - GetActorLocation();
+					SetActorRotation(FRotator(0.f, Direction.Rotation().Yaw, 0.f));
+					DoAttack();
+				}
+				return true;
+			});
+			const float OffFront = FMath::Clamp((1.f - FVector::DotProduct(Offset.GetSafeNormal2D(), GetInteractionFacing())) * 0.5f, 0.f, 1.f);
+			OutOptions.Last().Score = Distance * (1.f + InteractionFacing::GetPenaltyScale() * OffFront);
+			if (!bHasPickaxe || bAttacking) OutOptions.Last().HintKey = FInteractOption::EHintKey::None;
+		}
 	}
 	if (!PickingItem && CookingMachine && CookingMachine->IsAttentionAvailable())
 	{
@@ -2806,6 +2847,7 @@ void AShootCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		PlantNameTag::GPlantNameTags.Remove(this);
 	}
 
+	CloseSpawnerSelection();
 	CloseFridge();
 	if (AItemActor* Item = HighlightedInteractionItem.Get())
 	{
@@ -3557,14 +3599,12 @@ void AShootCharacter::DoPick()
 			if (FoodSpawner->CanSpawn() && FoodSpawner->SpawnItemActorClass)
 			{
 				//原本在c++处理
-				UWorld* World = GetWorld();
-				AItemActor* Spawned = World->SpawnActor<AItemActor>(FoodSpawner->SpawnItemActorClass, GetActorLocation(), GetActorRotation());
+				AItemActor* Spawned = FoodSpawner->SpawnIngredientFor(*this);
 				if (!IsValid(Spawned)) return;
 				SetOverlappingItem(Spawned);
 				// 取料直接拿到手上，不再弹“打开背包”的采摘提示
 				SetPickingItemStatus();
 				FoodSpawner->OnSpawnActorEvent();//广播给蓝图（特效/音效等）
-				FoodSpawner->ConsumeOne();//消耗一个数量（空了就不会再生成）
 			}
 		}
  	}

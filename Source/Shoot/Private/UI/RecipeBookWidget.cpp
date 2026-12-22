@@ -2,6 +2,7 @@
 #include "UI/RecipeBookWidget.h"
 #include "UI/RecipeCards.h"
 #include "UI/MenuNavigation.h"
+#include "UI/MenuNavigationLibrary.h"
 
 #include "SDishSparkles.h"
 #include "Components/NativeWidgetHost.h"
@@ -45,6 +46,8 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Data/MenuData.h"
 #include "Game/BaseGameInstance.h"
+#include "Game/BusinessSimulation.h"
+#include "Game/BusinessTime.h"
 #include "Game/FoodSystem.h"
 #include "Game/MenuShopping.h"
 #include "GameFramework/PlayerController.h"
@@ -648,6 +651,22 @@ void URecipeBookWidget::DrawPresentation()
 	const float Width = Success ? 304.f : FMath::Clamp(66.f + Caption.Len() * 28.f, 420.f, 800.f);
 	CaptionPanel->SetContent(RecipeLabel(WidgetTree,Caption,Success ? 26 : 20));
 	RecipePlace(Layer,CaptionPanel,720.f - Width * .5f,670,Width,50);
+	if (Success)
+	{
+		const auto* Time = GI && GI->businessSimulation ? GI->businessSimulation->TimeSystem.Get() : nullptr;
+		const bool bNeedsStock = FS && MenuShopping::Portions(GetWorld(), FS->GetMenuData(ResultDish).MenuItems) == 0;
+		const TCHAR* Next = bNeedsStock
+			? TEXT("下一步：先补齐这道菜的食材，再到门口上架。")
+			: Time && Time->IsBusinessOpen()
+				? TEXT("下一步：打烊后到门口上架新菜，下次营业时按单上菜。")
+				: TEXT("下一步：到门口把新菜挂上今日菜单，再开门招待客人。");
+		auto* Details = WidgetTree->ConstructWidget<UVerticalBox>();
+		if (!Feedback.IsEmpty()) Details->AddChildToVerticalBox(RecipeLabel(WidgetTree,Feedback,17));
+		Details->AddChildToVerticalBox(RecipeLabel(WidgetTree,Next,16));
+		auto* Hint = RecipePanel(WidgetTree,RecipePaper,16);
+		Hint->SetContent(Details);
+		RecipePlace(Layer,Hint,300,728,840,62);
+	}
 	RecipePlace(Layer,Back,1345,724,55,55);
 }
 void URecipeBookWidget::ShowResultModel()
@@ -712,7 +731,7 @@ void URecipeBookWidget::OnTrialResult(int32 Dish,const FString& Detail)
 	if (Presentation != EPresentation::Cooking) return;
 	if (Station.IsValid()) Station->TrialResult.RemoveAll(this);
 	ResultDish=Dish;
-	Feedback = Dish == INDEX_NONE ? Detail : FString();
+	Feedback = Detail;
 	Presentation=EPresentation::Result;
 	if (PreviewCart) PreviewCart->Display(Method,{});
 	ShowResultModel();
@@ -849,7 +868,7 @@ void URecipeBookWidget::DrawExploration()
 	MethodButton->OnClicked.AddDynamic(this,&URecipeBookWidget::SwitchMethod);
 	RecipePlace(Layer,MethodButton,849,722,210,58);
 	const bool bEmpty = Tray.IsEmpty() && LoadedTray.IsEmpty();
-	auto* Cook = ButtonLabel(WidgetTree,bEmpty ? TEXT("食材不足") : TEXT("开始烹饪"),Honey,RecipeInk,21);
+	auto* Cook = ButtonLabel(WidgetTree,bEmpty ? TEXT("请选择食材") : TEXT("开始烹饪"),Honey,RecipeInk,21);
 	Cook->SetIsEnabled(!bEmpty);
 	Cook->OnClicked.AddDynamic(this,&URecipeBookWidget::StartCooking);
 	RecipePlace(Layer,Cook,1150,722,250,58);
@@ -861,8 +880,8 @@ FReply URecipeBookWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKe
 {
 	const FKey Key = InKeyEvent.GetKey();
 
-	// 打开状态下 E / Esc 关闭：图鉴是模态界面，关闭由自己处理，避免 E 又被世界交互拿走
-	if (Key == EKeys::E || Key == EKeys::Escape)
+	// 打开状态下 E / Esc / 手柄B 关闭：图鉴是模态界面，关闭由自己处理，避免 E 又被世界交互拿走
+	if (Key == EKeys::E || Key == EKeys::Escape || Key == EKeys::Gamepad_FaceButton_Right)
 	{
 		if (Presentation == EPresentation::Result) DismissResult();
 		else if (Presentation == EPresentation::Browse) { if (bExploring) ShowRecipes(); else CloseSelf(); }
@@ -871,6 +890,9 @@ FReply URecipeBookWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKe
 
 	if (!bExploring && ScrollBox)
 	{
+		// 键盘方向键保持原“滚动列表”行为；手柄十字键不在这里消费，
+		// 交给 Slate 原生焦点导航在食谱卡片间移动（ScrollBox 会自动跟随焦点滚动），
+		// 这样手柄 A 才有可以确认的目标。
 		float Delta = 0.f;
 		if (Key == EKeys::Up) Delta = -120.f;
 		else if (Key == EKeys::Down) Delta = 120.f;
@@ -882,6 +904,13 @@ FReply URecipeBookWidget::NativeOnKeyDown(const FGeometry& InGeometry, const FKe
 			ScrollBox->SetScrollOffset(FMath::Max(0.f, ScrollBox->GetScrollOffset() + Delta));
 			return FReply::Handled();
 		}
+	}
+
+	// 手柄 A：普通 SButton 不响应手柄确认键，这里手动触发当前焦点按钮
+	if (Key == EKeys::Gamepad_FaceButton_Bottom
+		&& UMenuNavigationLibrary::PressFocusedButton(this))
+	{
+		return FReply::Handled();
 	}
 
 	return Super::NativeOnKeyDown(InGeometry, InKeyEvent);

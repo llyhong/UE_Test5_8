@@ -442,12 +442,14 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 	}
 
 	TArray<FTutorialTaskRow*> Rows;
+	const bool bDiscoveryDay = Day == 2 && ShopGrowth::IsKitchen(this) && GI && GI->curSaveGameData;
 	const bool bAutoBasket = UGameplayStatics::GetActorOfClass(this, AHarvestBasketArea::StaticClass()) != nullptr;
 	TaskTable->GetAllRows<FTutorialTaskRow>(TEXT("TutorialTaskManager"), Rows);
 	for (FTutorialTaskRow* Row : Rows)
 	{
-		// 第 2 天在 Kitchen 也加载 D2_* 常驻清单（与来客排程“先完成三单教学”对齐），不再整批排除
-		if (Row && Row->Day == Day)
+		// The kitchen discovery loop replaces the old ingredient-by-ingredient lesson.
+		// Keep the legacy rows available to other maps without mixing both lessons.
+		if (Row && Row->Day == Day && !bDiscoveryDay)
 		{
 			if (Row->TaskType == ETutorialTaskType::CleanTrash
 				&& (Day < ADiningHygieneManager::FirstHygieneDay || NoMessesDays.Contains(Day) || !FindHygieneManager()))
@@ -461,6 +463,8 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 			}
 			FActiveTask Task;
 			Task.Row = *Row;
+			if (Task.Row.TaskType == ETutorialTaskType::ResearchRecipe && Task.Row.TargetItemID == 1003)
+				Task.Row.HintText = FText::FromString(TEXT("到研究所试菜台按 E，放入番茄和鸡蛋，选择「煎」开始试菜。"));
 			if (Task.Row.TaskType == ETutorialTaskType::AcceptOrder)
 			{
 				Task.Row.Description = FText::FromString(TEXT("迎客带位，再到桌边接单"));
@@ -505,11 +509,11 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 		}
 		AddStep(-10, ETutorialTaskType::ViewDailyMenu, TEXT("查看今日菜单"));
 	}
-	if (Day == 2 && ShopGrowth::IsKitchen(this) && GI && GI->curSaveGameData)
+	if (bDiscoveryDay)
 		GI->curSaveGameData->bDiscoveryLessonStarted = true;
 	if (UsesDiscoveryLesson())
 	{
-		AddStep(301, ETutorialTaskType::DiscoverDish, TEXT("在研究炉发现一道新菜"));
+		AddStep(301, ETutorialTaskType::DiscoverDish, TEXT("带回食材，在研究所发现一道新菜"));
 		AddStep(302, ETutorialTaskType::ListDiscoveredDish, TEXT("把自研菜挂到今日菜单上"));
 		AddStep(303, ETutorialTaskType::ServeDiscoveredDish, TEXT("给客人端上一份自研菜"));
 	}

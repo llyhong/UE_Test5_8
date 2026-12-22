@@ -142,6 +142,7 @@ private:
 	FVector FallAxis = FVector::RightVector;
 	void LoadSettings();
 	void ApplyTreeState();
+	void ClearTreeVisuals();
 	void UpdateChopMark(const FHitResult& Hit, const AShootCharacter* Character);
 	void DropItems(const FVector& AwayDirection);
 };

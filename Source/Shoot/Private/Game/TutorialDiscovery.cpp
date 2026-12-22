@@ -82,16 +82,19 @@ void ATutorialTaskManager::UpdateDiscoveryGuidance()
 			FocusHint = FText::FromString(TEXT("等待出锅"));
 			return;
 		}
-		if (!GI->IsItemDiscovered(TEXT("10")) && MenuShopping::Stock(GetWorld(), 10) == 0)
+		const int32 Apples = MenuShopping::Stock(GetWorld(), 10) + CountItemInResearch(10, NAME_None);
+		if (Apples == 0)
 		{
-			Say(TEXT("李爷爷"), TEXT("林边的苹果熟了。捡两颗回来，咱们试道新菜。"));
+			Say(TEXT("李爷爷"), TEXT("林边的苹果熟了。带两颗回来，一颗试菜，一颗留着招待客人。"));
 			FocusHint = FText::FromString(TEXT("去林边摇树，捡两颗苹果"));
 			Point(FindIngredientSource(10, true));
 		}
 		else
 		{
 			Say(TEXT("李爷爷"), TEXT("你外婆也爱试菜。挑手边有的食材，试试这台炉子。"));
-			FocusHint = FText::FromString(TEXT("到研究炉选择「探索菜肴」"));
+			FocusHint = FText::FromString(Apples == 1
+				? TEXT("到研究所选择「探索菜肴」。这一颗可以试菜，卖新菜前记得再补一颗。")
+				: TEXT("到研究所选择「探索菜肴」，试试一颗苹果和不同的烹饪方法。"));
 			Point(Journal);
 		}
 		return;
@@ -99,7 +102,7 @@ void ATutorialTaskManager::UpdateDiscoveryGuidance()
 	const FString Name = GI->foodSystem->GetMenuData(Known).FoodName;
 	const FString Issue = Orders->PreparationIssue(Known);
 	if (Orders->HasPendingDish(Known))
-		Say(TEXT("李爷爷"), TEXT("这份是我点的。端上来，我替你尝尝。"));
+		Say(TEXT("李爷爷"), TEXT("已经有客人点了新菜，照着订单做好，趁热端过去吧。"));
 	else if (!Issue.IsEmpty())
 		Say(TEXT("李爷爷"), TEXT("先看看还缺什么，备齐了我再来尝。"));
 	else if (Listed == INDEX_NONE)
@@ -109,7 +112,15 @@ void ATutorialTaskManager::UpdateDiscoveryGuidance()
 	if (bOpen && Listed == INDEX_NONE)
 		FocusHint = FText::FromString(FString::Printf(TEXT("打烊后，到门口上架%s"), *Name));
 	else if ((!Orders->HasPendingDish(Known)) && !Issue.IsEmpty())
-		FocusHint = FText::FromString(FString::Printf(TEXT("%s：%s。可以先卖菜单上的其他菜，补好后再继续。"), *Name, *Issue));
+	{
+		FocusHint = FText::FromString(FString::Printf(TEXT("%s：%s。补齐食材再卖新菜，也可以先卖其他菜。"), *Name, *Issue));
+		for (const auto& Item : GI->foodSystem->GetMenuData(Known).MenuItems)
+			if (MenuShopping::Stock(GetWorld(), Item.Key) < Item.Value)
+			{
+				Point(FindIngredientSource(Item.Key, true));
+				break;
+			}
+	}
 	else if (Listed == INDEX_NONE)
 	{
 		FocusHint = FText::FromString(FString::Printf(TEXT("门口按 E，上架%s"), *Name));

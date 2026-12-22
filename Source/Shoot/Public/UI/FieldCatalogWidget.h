@@ -16,6 +16,8 @@ struct FFieldCatalogEntry
 	FString Name;
 	FString Section;
 	FString Description;
+	FString SupplySummary;
+	FString TileInfo;
 	FString Action;
 	FString SecondaryAction;
 	FString TileBadge;

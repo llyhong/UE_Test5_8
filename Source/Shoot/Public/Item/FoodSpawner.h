@@ -7,6 +7,18 @@
 #include "FoodSpawner.generated.h"
 
 class UWidgetComponent;
+class AShootCharacter;
+class UInstancedStaticMeshComponent;
+
+USTRUCT(BlueprintType)
+struct FSpawnerIngredientOption
+{
+	GENERATED_BODY()
+	UPROPERTY(BlueprintReadOnly) int32 ItemID = INDEX_NONE;
+	UPROPERTY(BlueprintReadOnly) FString Name;
+	UPROPERTY(BlueprintReadOnly) int32 Quantity = 0;
+	UPROPERTY(BlueprintReadOnly) TObjectPtr<UTexture2D> Icon;
+};
 
 /**
  * 生成食物的箱子：从 AItemActor 中抽取出来的独立类（原 EIT_Spawn 类型）。
@@ -21,6 +33,36 @@ class SHOOT_API AFoodSpawner : public AItemActor
 
 public:
 	AFoodSpawner();
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Spawn|Selection")
+	bool bAllowIngredientSelection = true;
+
+	/** Uses the existing ingredient table; falls back to the output item's table. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Spawn|Selection", meta = (RowType = "ItemActorInfo"))
+	TObjectPtr<UDataTable> IngredientTable;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Spawn|Selection")
+	TObjectPtr<UInstancedStaticMeshComponent> IngredientDisplay;
+
+	UFUNCTION(BlueprintPure, Category = "Shoot|Spawn|Selection")
+	int32 GetSelectedIngredientID() const;
+
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Spawn|Selection")
+	TArray<FSpawnerIngredientOption> GetIngredientOptions(AShootCharacter* Player) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Spawn|Selection")
+	bool SelectIngredient(int32 ItemID, AShootCharacter* Player);
+
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Spawn|Selection")
+	void RefreshIngredientDisplay();
+
+	AItemActor* SpawnIngredientFor(AShootCharacter& Player);
+	FVector GetSelectionAnchor() const;
+	// The original finite stock remains tied to its ingredient when the dispenser is reassigned.
+	TSubclassOf<AItemActor> GetStockItemClass() const;
+	int32 GetStoredIngredientStock() const;
+	bool CanSpawnStoredIngredient() const;
+	void ConsumeStoredIngredient();
 
 	virtual void Tick(float DeltaSeconds) override;
 
@@ -116,6 +158,14 @@ public:
 	void OnSpawnActorEvent();
 
 private:
+	UPROPERTY(Transient) TSubclassOf<AItemActor> StockItemClass;
+	TWeakObjectPtr<AShootCharacter> StockPlayer;
+	bool bIngredientSelectionActive = false;
+	const UDataTable* GetIngredientTable() const;
+	int32 GetIngredientStock(TSubclassOf<AItemActor> Type, AShootCharacter* Player) const;
+	bool ConsumeIngredientStock(TSubclassOf<AItemActor> Type, AShootCharacter* Player);
+	bool ApplyIngredient(int32 ItemID);
+	void RestoreIngredientSelection();
 	/** 拼出存档 Key 文本：SpawnerKeyOverride 优先，否则「关卡名|Actor 名」 */
 	FString BuildSaveKeyText() const;
 

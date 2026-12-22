@@ -11,6 +11,14 @@
 class AGuestCharacter;
 class UTexture2D;
 
+struct FDailyMenuSupply
+{
+	TMap<int32, int32> Ingredients;
+	TMap<int32, int32> Prepared;
+	int32 RemainingServings(int32 FoodID, const TMap<int32, int32>& Recipe) const;
+	void ReserveDish(int32 FoodID, const TMap<int32, int32>& Recipe);
+};
+
  UCLASS(BlueprintType, Blueprintable)
 class UOrderHandle : public UObject
 {
@@ -95,6 +103,7 @@ public:
 	/** 强制重新汇总价格 / 等待时间 / 显示名 / 机器：换了订单内容或菜品表后调用 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Order")
 	void RefreshOrderStats();
+	void SetDailyRecommendationBonus(int32 Bonus) { DailyRecommendationBonus = Bonus; }
 
 	/** 联机等待时间缩放（1=不变）：由订单系统出单时按本地玩家数下发，InitializePatience 乘进等待时间 */
 	void SetCoopWaitTimeScale(float Scale) { CoopWaitTimeScale = FMath::Clamp(Scale, 0.5f, 1.f); }
@@ -109,6 +118,7 @@ private:
 	float PrepWindowGraceSeconds = 0.f;
 	/** 限时野味订单价格倍率（1=普通单） */
 	float WildPriceMultiplier = 1.f;
+	int32 DailyRecommendationBonus = 0;
 	/** 联机等待时间缩放（1=不变），出单前由订单系统下发 */
 	float CoopWaitTimeScale = 1.f;
 	bool bIsWildOrder = false;
@@ -199,6 +209,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
 	TArray<int32> GetDailyMenu() const { return DailyMenuIDs; }
 	int32 GetChefRecommendation() const;
+	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
+	int32 GetSystemRecommendation() const;
+	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
+	int32 GetDishPrice(int32 FoodID) const;
+	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
+	int32 GetRemainingServings(int32 FoodID) const;
+	FDailyMenuSupply GetUnpromisedSupply() const;
+	float GetEffectiveOrderWeight(int32 Index) const;
 	bool SetChefRecommendation(int32 FoodID);
 	FSimpleMulticastDelegate OnDailyMenuRefreshed;
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
@@ -352,6 +370,10 @@ private:
 	UPROPERTY(Transient)
 	TArray<int32> DailyMenuIDs;
 	int32 ChefPickID = INDEX_NONE;
+	int32 SystemPickID = INDEX_NONE;
+	int32 SystemPickDay = INDEX_NONE;
+	void RefreshSystemRecommendation();
+	void ApplyDailyRecommendation(UOrderHandle& Order) const;
 	TArray<int32> PendingTastingIDs;
 	TSet<int32> KnownAvailableDishes;
 	bool bDailyMenuInitialized = false;

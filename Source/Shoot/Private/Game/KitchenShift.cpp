@@ -71,7 +71,7 @@ FText FKitchenShiftProgress::Format(bool bSettlement, bool bBeforeOpening) const
 	case EKitchenShift::TwoStations:
 		Title = NSLOCTEXT("KitchenShift", "TwoStations", "双灶协作");
 		Change = DishIDs.Num() >= 2
-			? NSLOCTEXT("KitchenShift", "TwoStationsChange", "两道招牌菜交替来单")
+			? NSLOCTEXT("KitchenShift", "TwoStationsChange", "两道招牌菜共同供应")
 			: NSLOCTEXT("KitchenShift", "OneDishChange", "单菜营业，挑战连续准时");
 		break;
 	case EKitchenShift::PlateTurnover:
@@ -193,6 +193,8 @@ void AOrderSystem::UpdateKitchenShiftMenu()
 
 bool AOrderSystem::TryBuildKitchenShiftOrder(FOrderData& OutOrder)
 {
+	// Alternating specials would cancel the chef's weighted choice.
+	if (orderCfg && orderCfg->bEnableDailyMenu && GetCurrentBusinessDay() > orderCfg->FixedTutorialThroughDay) return false;
 	// Keep the early orders varied while respecting the menu. If a special
 	// runs out, the normal order pool can keep service moving.
 	if (KitchenShift.Type != EKitchenShift::TwoStations && KitchenShift.Type != EKitchenShift::Rush)
