@@ -5,6 +5,7 @@
 !/Source
 !/*.uproject
 !/.gitignore
+!/新手引导系统.md
 !/Plugins
 Plugins/*/Binaries/
 Plugins/*/Intermediate/
