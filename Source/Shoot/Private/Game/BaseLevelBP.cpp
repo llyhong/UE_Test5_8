@@ -72,20 +72,9 @@ void ABaseLevelBP::BeginPlay()
 {
     Cast<UBaseGameInstance>(GetGameInstance())->curLevelBP = this;
 	Super::BeginPlay();
-	// 调试：命令行带 -AutoUIShot 时自动开合统一界面并截图（不依赖角色，关卡蓝图一定存在）
-	if (FString(FCommandLine::Get()).Contains(TEXT("AutoUIShot")))
+	if (FParse::Param(FCommandLine::Get(), TEXT("AutoUIShot")))
 	{
-		// 选角界面挂在 ZOrder 200，会盖住统一界面，截图模式下直接关掉选角流程
-		if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance()))
-		{
-			GI->bEnableCharacterSelect = false;
-			UE_LOG(LogTemp, Log, TEXT("[AutoUIShot] 已关闭选角流程"));
-			ScheduleAutoUIShots();
-		}
-		else
-		{
-			ScheduleAutoUIShots();
-		}
+		ScheduleAutoUIShots();
 	}
 	if (ShopGrowth::IsKitchen(this))
 	{
@@ -119,12 +108,7 @@ void ABaseLevelBP::BeginPlay()
 						FPlatformMisc::RequestExit(false);
 						return false;
 					}
-					if (GI->CharacterSelectWidget)
-					{
-						const auto Roles = GI->GetSelectableRoleIDs();
-						if (Roles.Num()) GI->ConfirmRoleSelection(Roles[0]);
-					}
-					else if (!bStoryActive)
+					if (!bStoryActive)
 					{
 						if (Step == 9)
 							FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir() / TEXT("Screenshots/StoryDisabled.png"), true, false);
@@ -476,33 +460,14 @@ void ABaseLevelBP::ScheduleAutoUIShots()
 	TWeakObjectPtr<ABaseLevelBP> WeakThis(this);
 	TSharedPtr<float> Elapsed = MakeShared<float>(0.f);
 	TSharedPtr<int32> Step = MakeShared<int32>(0);
-	TSharedPtr<bool> bSelectSkipped = MakeShared<bool>(false);
 	FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
-		[WeakThis, Elapsed, Step, bSelectSkipped, Shot, OpenMenu, CloseMenu](float Delta) -> bool
+		[WeakThis, Elapsed, Step, Shot, OpenMenu, CloseMenu](float Delta) -> bool
 	{
 		if (!WeakThis.IsValid())
 		{
 			return false;
 		}
 		*Elapsed += Delta;
-
-		// 兜底：万一选角界面还是弹出来了，直接按第一个可选角色确认掉
-		if (!*bSelectSkipped && *Elapsed >= 2.f)
-		{
-			*bSelectSkipped = true;
-			if (ABaseLevelBP* Self = WeakThis.Get())
-			{
-				if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(Self->GetGameInstance()))
-				{
-					if (GI->CharacterSelectWidget)
-					{
-						const TArray<int32> IDs = GI->GetSelectableRoleIDs();
-						GI->ConfirmRoleSelection(IDs.Num() > 0 ? IDs[0] : GI->SelectedRoleID);
-						UE_LOG(LogTemp, Log, TEXT("[AutoUIShot] 兜底确认选角"));
-					}
-				}
-			}
-		}
 
 		if (FParse::Param(FCommandLine::Get(),TEXT("GateMenuShot")))
 		{
@@ -882,7 +847,7 @@ void ABaseLevelBP::RefreshClock()
 			if (ShopGrowth::IsKitchen(this))
 			{
 				const APlayerController* PC = HUDWidget->GetOwningPlayer();
-				const bool bPlaying = PC && !PC->bShowMouseCursor && (!GI->bEnableCharacterSelect || GI->bRoleSelectedThisSession);
+				const bool bPlaying = PC && !PC->bShowMouseCursor;
 				HUDWidget->RefreshKitchenTip(KitchenTipTable, *TS, bPlaying, bShowPlateSupply ? PlateSystem->GetAvailablePlates() : INDEX_NONE);
 			}
 		}
@@ -1709,6 +1674,25 @@ void ABaseLevelBP::HandleSeasonDailyGrade(ESeasonGrade Grade, int32 GradeScore, 
 			if (Save->PhotoStory.RecordClosing(Day, Served, bFirstLessonDone, bTasted)) GI->SaveGameData();
 		}
 		RefreshClock();
+		// 没有客人时先弹 CLOSED 翻牌；必须等翻牌动画彻底结束，才弹日结卡。
+		// 翻牌时长以 GuestManager 的牌面剩余时间为准，避免写死延时与蓝图配置脱节。
+		float SignWait = 0.f;
+		for (TActorIterator<AGuestManager> It(GetWorld()); It; ++It)
+		{
+			if (IsValid(*It) && It->IsShowingBusinessSign())
+			{
+				SignWait = FMath::Max(SignWait, It->GetBusinessSignRemainingSeconds());
+			}
+		}
+		if (SignWait > 0.f)
+		{
+			if (GetWorld() && !GetWorldTimerManager().IsTimerActive(DailyCardTimerHandle))
+			{
+				GetWorldTimerManager().SetTimer(DailyCardTimerHandle, this, &ABaseLevelBP::ShowDailyCardToLocalPlayers,
+					SignWait + 0.1f, false);
+			}
+			return;
+		}
 		if (EndOfDayCardDelay > 0.f && GetWorld()
 			&& !GetWorldTimerManager().IsTimerActive(DailyCardTimerHandle))
 		{
@@ -1735,7 +1719,7 @@ void ABaseLevelBP::CheckPhotoStory()
 {
 	auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
 	auto* PC = UGameplayStatics::GetPlayerController(this, 0);
-	if (!GI || !GI->curSaveGameData || !PC || GI->CharacterSelectWidget
+	if (!GI || !GI->curSaveGameData || !PC
 		|| UGameplayStatics::IsGamePaused(this) || (StoryWidget && StoryWidget->IsInViewport())) return;
 	const FPhotoStory& Story = GI->curSaveGameData->PhotoStory;
 	if (!Story.IsReady() && !bStoryBeforeCard && !PC->bShowMouseCursor

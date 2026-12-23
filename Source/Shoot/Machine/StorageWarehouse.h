@@ -37,6 +37,10 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Warehouse")
 	TObjectPtr<UStaticMeshComponent> WarehouseMesh;
 
+	/** Direction from the cabinet toward its door, in WarehouseMesh local space. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Shoot|Fridge")
+	FVector FridgeFrontDirection = FVector::YAxisVector;
+
 	/** 交互半径（玩家需进入此范围才能按 E 存物）。
 	 *  OnConstruction（编辑器视口）与 BeginPlay（运行时）都会强制应用到组件上 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Warehouse", meta = (ClampMin = "10.0"))
@@ -97,6 +101,10 @@ public:
 
 	/** 通用批量存入：同类堆叠，容量放不下的槽位留在 InOutSlots；返回实际存入件数 */
 	int32 DepositSlots(TArray<FInventorySlot>& InOutSlots);
+
+	/** 第三天备货引导：把货物箱（BP_ItemBox）内购买的食材批量存入冰箱；
+	 *  只清空已成功存入的部分，返回实际存入件数。 */
+	int32 DepositSupplyBox(class AItemActor* Box);
 
 	/** 生成箱补货：非仓库驱动模式下，把 Quantity 加进所有产出 ItemClass 的生成箱 */
 	void RestockSpawnersFor(TSubclassOf<AItemActor> ItemClass, int32 Quantity);

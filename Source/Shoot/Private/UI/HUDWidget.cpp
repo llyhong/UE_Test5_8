@@ -229,6 +229,41 @@ bool UHUDWidget::ShowDiningHygieneNotice(const FText& Text, float Duration, bool
 	return true;
 }
 
+bool UHUDWidget::ShowTutorialTip(const FText& Text, float Duration)
+{
+	static const FName TipName(TEXT("TutorialTipNotice"));
+	UCanvasPanel* Canvas = WidgetTree ? Cast<UCanvasPanel>(WidgetTree->RootWidget) : nullptr;
+	UWorld* World = GetWorld();
+	if (!Canvas || !World) return false;
+
+	UBorder* Panel = Cast<UBorder>(GetWidgetFromName(TipName));
+	if (!Panel)
+	{
+		Panel = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TipName);
+		Panel->SetPadding(FMargin(16.f, 12.f));
+		Panel->SetBrushColor(FLinearColor(0.10f, 0.075f, 0.045f, 0.95f));
+		UTextBlock* Label = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("TutorialTipNoticeText"));
+		Label->SetFont(FCoreStyle::GetDefaultFontStyle(TEXT("Regular"), 16));
+		Label->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.91f, 0.71f)));
+		Label->SetWrapTextAt(340.f);
+		Panel->SetContent(Label);
+		UCanvasPanelSlot* TipSlot = Canvas->AddChildToCanvas(Panel);
+		TipSlot->SetAnchors(FAnchors(1.f, 1.f));
+		TipSlot->SetAlignment(FVector2D(1.f, 1.f));
+		TipSlot->SetPosition(FVector2D(-22.f, -66.f));
+		TipSlot->SetAutoSize(true);
+		TipSlot->SetZOrder(30);
+	}
+	CastChecked<UTextBlock>(Panel->GetContent())->SetText(Text);
+	Panel->SetVisibility(ESlateVisibility::HitTestInvisible);
+	World->GetTimerManager().ClearTimer(TutorialTipTimer);
+	World->GetTimerManager().SetTimer(TutorialTipTimer, FTimerDelegate::CreateWeakLambda(Panel, [Panel]()
+	{
+		Panel->SetVisibility(ESlateVisibility::Collapsed);
+	}), Duration, false);
+	return true;
+}
+
 void UHUDWidget::SetKitchenShiftText(const FText& Text)
 {
 	static const FName Name(TEXT("KitchenShiftGoals"));

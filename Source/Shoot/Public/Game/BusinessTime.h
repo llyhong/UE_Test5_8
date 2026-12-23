@@ -302,7 +302,8 @@ private:
 	bool bWaitingForCheckout = false;
 	/** 提前结束当天的请求已受理，但要等收完钱才真正关店结算 */
 	bool bFinishDayPending = false;
-	/** 是否还有已接待但未处理完的客人：等餐 / 进食 / 等结账（这三类都存在才允许真正打烊） */
+	/** 是否还有已接待进入店内的客人（不等状态：入座/点单/等餐/进食/收银都算），
+	 *  只要店内还有客人，到点打烊就不弹结算界面，等全部离店后再真正打烊。 */
 	bool HasUnfinishedGuests() const;
 	void FinishDayAfterCheckout();
 	/** 到点/提前关门但还有客人没结账：保持营业状态，冻结时钟等收款 */

@@ -1,7 +1,6 @@
 #include "Item/HarvestBasketArea.h"
 
 #include "Components/BoxComponent.h"
-#include "Game/BaseGameInstance.h"
 #include "GameFramework/PlayerController.h"
 #include "Item/OutdoorBasket.h"
 #include "Machine/StorageWarehouse.h"
@@ -46,12 +45,6 @@ void AHarvestBasketArea::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	if (!IsValid(Basket))
-	{
-		return;
-	}
-
-	const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
-	if (GI && !GI->bRoleSelectedThisSession)
 	{
 		return;
 	}

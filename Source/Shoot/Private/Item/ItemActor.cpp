@@ -7,6 +7,8 @@
 #include "Item/OutdoorBasket.h"
 #include "Item/PlateCollectionTray.h"
 #include "Item/Dish.h"
+#include "Item/FoodSpawner.h"
+#include "Machine/SharedCookingBar.h"
 #include "Components/PointLightComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -85,6 +87,11 @@ void AItemActor::OnConstruction(const FTransform& Transform)
 	ApplyInteractionScale();
 }
 
+bool AItemActor::UsesSurfacePickup() const
+{
+	return IsA<AFoodSpawner>() || Cast<ASharedCookingBar>(GetAttachParentActor()) != nullptr;
+}
+
 void AItemActor::ApplyInteractionScale()
 {
 	// ============ 统一交互判定尺度 ============
@@ -100,8 +107,18 @@ void AItemActor::ApplyInteractionScale()
 		// huanglily: 相对位置只乘父级缩放（不是球自己的缩放），高度要按父级反算
 		const FVector ParentScale = Sphere->GetAttachParent() ? Sphere->GetAttachParent()->GetComponentScale() : FVector(1.f);
 		const float HeightScale = FMath::Max(FMath::Abs(ParentScale.Z), KINDA_SMALL_NUMBER);
-		Sphere->SetSphereRadius(InteractionRadius * InteractionScale::Get() / FMath::Max(MaxScale, KINDA_SMALL_NUMBER), false);
-		Sphere->SetRelativeLocation(FVector(0.f, 0.f, InteractionCenterHeight / HeightScale));
+		const bool bSurfacePickup = UsesSurfacePickup();
+		const float Radius = bSurfacePickup ? FMath::Max(InteractionRadius, InteractionDistance::Counter) : InteractionRadius;
+		const float ShapeScale = bSurfacePickup ? Sphere->GetShapeScale() : MaxScale;
+		Sphere->SetSphereRadius(Radius * InteractionScale::Get() / FMath::Max(ShapeScale, KINDA_SMALL_NUMBER), bSurfacePickup);
+		if (bSurfacePickup && ItemMesh->GetStaticMesh())
+		{
+			Sphere->SetWorldLocation(ItemMesh->Bounds.Origin);
+		}
+		else
+		{
+			Sphere->SetRelativeLocation(FVector(0.f, 0.f, InteractionCenterHeight / HeightScale));
+		}
 		Sphere->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 		Sphere->SetCollisionResponseToAllChannels(ECR_Overlap);
 		Sphere->SetGenerateOverlapEvents(true);
@@ -920,6 +937,7 @@ void AItemActor::RefreshInteractionHighlightRequests()
 
 void AItemActor::AttachMeshToSocket(USceneComponent* InParent, const FName& InSocketName)
 {
+	const bool bHadSurfacePickup = UsesSurfacePickup();
 	// 拿在手上/摆到灶台上时必须是"纯视觉"状态：关掉物理与碰撞。
 	// 否则被投掷过一次的物品（物理已开启）再被拾取，物理仍在跑，会挣脱挂点掉穿地板。
 	ItemMesh->SetSimulatePhysics(false);
@@ -948,6 +966,7 @@ void AItemActor::AttachMeshToSocket(USceneComponent* InParent, const FName& InSo
 			AttachWorldScaleBefore.Y / SafeScale(SocketScale.Y),
 			AttachWorldScaleBefore.Z / SafeScale(SocketScale.Z)));
 	}
+	if (bHadSurfacePickup != UsesSurfacePickup()) ApplyInteractionScale();
 }
 
 void AItemActor::EnablePhysicsDrop()
@@ -991,6 +1010,7 @@ void AItemActor::EnsurePhysicsIsSafe()
 
 void AItemActor::DeAttachMeshToSocket()
 {
+	const bool bHadSurfacePickup = UsesSurfacePickup();
 	//FAttachmentTransformRules TransformRules(EAttachmentRule::SnapToTarget, true);
 	ItemMesh->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
 
@@ -1000,6 +1020,7 @@ void AItemActor::DeAttachMeshToSocket()
 		ItemMesh->SetWorldScale3D(AttachWorldScaleBefore);
 		bAttachScaleCompensated = false;
 	}
+	if (bHadSurfacePickup != UsesSurfacePickup()) ApplyInteractionScale();
 }
 
 void AItemActor::OnCollectOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor,

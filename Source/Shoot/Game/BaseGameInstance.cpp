@@ -25,8 +25,18 @@
 #include "TimerManager.h"
 #include "NavigationSystem.h"
 #include "UI/RecipeBookWidget.h"
-#include "UI/CharacterSelectWidget.h"
+#include "UI/DiscoveryToastWidget.h"
 #include "ShootCharacter.h"
+
+namespace
+{
+	constexpr TCHAR ProgressSlot[] = TEXT("SaveSlot_01");
+
+	bool IsStartMenu(const FString& MapName)
+	{
+		return MapName == TEXT("LoginMap") || MapName == TEXT("L_StartMenu");
+	}
+}
 
 /** 控制台命令：切换空碟玩法开关，方便 A/B 对比两种玩法（运行时输入：Game.ToggleDirtyPlateFlow） */
 static FAutoConsoleCommand CmdToggleDirtyPlateFlow(
@@ -156,10 +166,27 @@ void UBaseGameInstance::Init()
 	businessSimulation->RefreshStars();
 
 	playerInfo = CreateDefaultPlayerInfo();
+	playerInfo.ModelID = SelectedRoleID;
 	Super::Init();
+	FWorldDelegates::OnWorldBeginTearDown.AddUObject(this, &UBaseGameInstance::SaveKitchenBeforeWorldTearDown);
 
 	UE_LOG(LogTemp, Warning, TEXT("GameInstance Initialized ok"));
 
+}
+
+void UBaseGameInstance::Shutdown()
+{
+	FWorldDelegates::OnWorldBeginTearDown.RemoveAll(this);
+	Super::Shutdown();
+}
+
+void UBaseGameInstance::SaveKitchenBeforeWorldTearDown(UWorld* World)
+{
+	if (World && World == GetWorld() && World->GetGameInstance() == this && World->HasBegunPlay()
+		&& !bUseTemporaryKitchenProgress && UWorld::RemovePIEPrefix(World->GetMapName()) == TEXT("Kitchen_New"))
+	{
+		SaveGameData();
+	}
 }
 
 FPlayerInfo UBaseGameInstance::CreateDefaultPlayerInfo()
@@ -196,70 +223,19 @@ void UBaseGameInstance::OnWorldChanged(UWorld* OldWorld, UWorld* NewWorld)
 
 	const FString MapName = UWorld::RemovePIEPrefix(NewWorld->GetMapName());
 
-	if (MapName == TEXT("L_StartMenu"))
+	if (IsStartMenu(MapName))
 	{
 		bEnteredFromStartMenu = true;
-		if (bUseTemporaryKitchenProgress)
-		{
-			// 离开直接测试会话后，让菜单按正常流程重新读取正式存档。
-			curSaveGameData = nullptr;
-			SelectedRoleID = 0;
-			playerInfo = CreateDefaultPlayerInfo();
-		}
+		curSaveGameData = nullptr;
 		bUseTemporaryKitchenProgress = false;
 	}
 	else if (MapName == TEXT("Kitchen_New") && !bEnteredFromStartMenu)
 	{
 		// 必须早于关卡 BeginPlay / 蓝图读档，避免旧订单数和教学状态进入新的一天。
 		bUseTemporaryKitchenProgress = true;
-		bRoleSelectedThisSession = false;
-		SelectedRoleID = 0;
-		playerInfo = CreateDefaultPlayerInfo();
 		NewGameData();
 		UE_LOG(LogTemp, Log, TEXT("[Progress] Direct Kitchen_New launch: fresh temporary day one; persistent save preserved"));
 	}
-
-	// 回到登录 / 菜单地图时重置本会话标记：下次进主关卡重新走选角
-	if (MapName == TEXT("L_StartMenu") || MapName == TEXT("LoginMap") || MapName == TEXT("BigMap"))
-	{
-		bRoleSelectedThisSession = false;
-		if (CharacterSelectWidget)
-		{
-			CharacterSelectWidget->RemoveFromParent();
-			CharacterSelectWidget = nullptr;
-		}
-		return;
-	}
-
-	// 进入主关卡时若本会话还没选过角色，弹出选角界面（等玩家控制器就绪）
-	if (bEnableCharacterSelect && !bRoleSelectedThisSession && CharacterSelectMapName.ToString() == MapName)
-	{
-		CharacterSelectAttempts = 0;
-		NewWorld->GetTimerManager().SetTimer(
-			CharacterSelectTimerHandle, this, &UBaseGameInstance::TryShowCharacterSelect, 0.25f, false);
-	}
-}
-
-void UBaseGameInstance::TryShowCharacterSelect()
-{
-	UWorld* World = GetWorld();
-	if (!World)
-	{
-		return;
-	}
-
-	// 关卡刚加载时玩家控制器可能还没就绪：每 0.25 秒重试，最多约 10 秒
-	if (!UGameplayStatics::GetPlayerController(World, 0))
-	{
-		if (++CharacterSelectAttempts < 40)
-		{
-			World->GetTimerManager().SetTimer(
-				CharacterSelectTimerHandle, this, &UBaseGameInstance::TryShowCharacterSelect, 0.25f, false);
-		}
-		return;
-	}
-
-	ShowCharacterSelect();
 }
 
 bool UBaseGameInstance::FindRoleInfo(int32 RoleID, FRoleInfo& OutInfo) const
@@ -313,107 +289,58 @@ int32 UBaseGameInstance::GetNextSelectableRoleID(int32 AfterRoleID) const
 	return IDs.IsValidIndex(Index) ? IDs[(Index + 1) % IDs.Num()] : IDs[0];
 }
 
-void UBaseGameInstance::ShowCharacterSelect()
-{
-	// 跨关卡切换后旧控件可能已不在视口（GameInstance 仍持有引用），此时允许重建
-	if (CharacterSelectWidget && !CharacterSelectWidget->IsInViewport())
-	{
-		CharacterSelectWidget->RemoveFromParent();
-		CharacterSelectWidget = nullptr;
-	}
-	if (CharacterSelectWidget || !bEnableCharacterSelect)
-	{
-		return;
-	}
-
-	UWorld* World = GetWorld();
-	if (!World)
-	{
-		return;
-	}
-
-	if (GetSelectableRoleIDs().Num() == 0)
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[Role] DT_CharacterRoles 中没有可配置角色（bSelectable=true），跳过选角"));
-		bRoleSelectedThisSession = true;
-		return;
-	}
-
-	APlayerController* PC = UGameplayStatics::GetPlayerController(World, 0);
-	if (!PC || !PC->IsLocalController())
-	{
-		return;
-	}
-
-	UCharacterSelectWidget* Widget = CreateWidget<UCharacterSelectWidget>(PC, UCharacterSelectWidget::StaticClass());
-	if (!Widget)
-	{
-		return;
-	}
-
-	Widget->SetInitialRole(SelectedRoleID);
-	Widget->AddToViewport(200);
-	// 进入 CommonUI 激活/输入路由链（与 UI_Finsh / UI_Layer_Menu 的显示方式一致）：
-	// 否则真实手柄的按键会被 CommonUI 输入路由当作无主输入丢弃，界面看起来“手柄进不去”。
-	Widget->ActivateWidget();
-	CharacterSelectWidget = Widget;
-
-	FInputModeUIOnly InputMode;
-	InputMode.SetWidgetToFocus(Widget->GetDesiredFocusTarget()->TakeWidget());
-	InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
-	PC->SetInputMode(InputMode);
-	Widget->GetDesiredFocusTarget()->SetUserFocus(PC);
-	PC->bShowMouseCursor = true;
-}
-
-void UBaseGameInstance::ConfirmRoleSelection(int32 RoleID)
+FText UBaseGameInstance::GetRoleLockedReason(int32 RoleID) const
 {
 	FRoleInfo Info;
-	if (!FindRoleInfo(RoleID, Info))
-	{
-		UE_LOG(LogTemp, Warning, TEXT("[Role] 找不到角色 ModelID=%d，忽略本次选择"), RoleID);
-		return;
-	}
+	if (!FindRoleInfo(RoleID, Info) || !Info.bSelectable)
+		return NSLOCTEXT("Roles", "Unavailable", "此角色暂不可用");
+	if (RoleID == StarterRoleID || (curSaveGameData && curSaveGameData->UnlockedRoleIDs.Contains(RoleID)))
+		return FText::GetEmpty();
 
-	if (!curSaveGameData)
+	switch (RoleID)
 	{
-		LoadGameData();
+	case 2:
+		return curSaveGameData && curSaveGameData->FirstDayOrdersServed > 0 ? FText::GetEmpty()
+			: NSLOCTEXT("Roles", "FirstGuest", "完成第一天的首次上菜后解锁");
+	case 3:
+		return curSaveGameData && (curSaveGameData->bServedDiscoveryDish || curSaveGameData->ShopGrowth.FirstResearchSale != INDEX_NONE)
+			? FText::GetEmpty() : NSLOCTEXT("Roles", "ResearchDish", "完成「给客人端上一份自研菜」后解锁");
+	case 4:
+		return curSaveGameData && !curSaveGameData->ShopGrowth.FourStarDays.IsEmpty() ? FText::GetEmpty()
+			: NSLOCTEXT("Roles", "FourStarDay", "正式营业后获得一次四星或更高评价");
+	default:
+		return NSLOCTEXT("Roles", "TaskUnlock", "完成对应任务后解锁");
 	}
-	if (!curSaveGameData)
+}
+
+bool UBaseGameInstance::UnlockRole(int32 RoleID)
+{
+	FRoleInfo Info;
+	if (!curSaveGameData || !FindRoleInfo(RoleID, Info) || !Info.bSelectable)
+		return false;
+
+	if (!curSaveGameData->UnlockedRoleIDs.Contains(RoleID))
 	{
-		curSaveGameData = Cast<UMySaveGame>(UGameplayStatics::CreateSaveGameObject(UMySaveGame::StaticClass()));
+		curSaveGameData->UnlockedRoleIDs.Add(RoleID);
+		SaveGameData();
 	}
+	return true;
+}
+
+bool UBaseGameInstance::TrySelectRole(int32 RoleID)
+{
+	if (!curSaveGameData || !GetRoleLockedReason(RoleID).IsEmpty())
+		return false;
 
 	SelectedRoleID = RoleID;
 	playerInfo.ModelID = RoleID;
-	bRoleSelectedThisSession = true;
-
-	if (curSaveGameData)
-	{
-		curSaveGameData->SelectedRoleID = RoleID;
-		SaveGameData();
-	}
-
+	curSaveGameData->SelectedRoleID = RoleID;
+	curSaveGameData->UnlockedRoleIDs.AddUnique(RoleID);
 	ApplyRoleToLocalPlayers();
-
-	if (CharacterSelectWidget)
-	{
-		CharacterSelectWidget->RemoveFromParent();
-		CharacterSelectWidget = nullptr;
-	}
-
-	if (UWorld* World = GetWorld())
-	{
-		if (APlayerController* PC = UGameplayStatics::GetPlayerController(World, 0))
-		{
-			PC->SetInputMode(FInputModeGameOnly());
-			PC->bShowMouseCursor = false;
-		}
-	}
-
-	UE_LOG(LogTemp, Log, TEXT("[Role] 已选择角色：%s（ModelID=%d）"),
-		*Info.DisplayName.ToString(), RoleID);
+	SaveGameData();
+	return true;
 }
+
 
 void UBaseGameInstance::ApplyRoleToLocalPlayers()
 {
@@ -438,44 +365,36 @@ void UBaseGameInstance::ApplyRoleToLocalPlayers()
 
 void UBaseGameInstance::NewGameData()
 {
-	// 创建或覆盖存档对象
-	UMySaveGame* SaveData = Cast<UMySaveGame>(UGameplayStatics::CreateSaveGameObject(UMySaveGame::StaticClass()));
-	SaveData->Money = 0;
-	SaveData->Reputation = 0;
-	SaveData->UnlockedIngredients.Empty();
-	SaveData->UnlockedRecipes.Empty();
-	SaveData->DiscoveredItemKeys.Empty();
-	SaveData->SelectedRoleID = SelectedRoleID;
-	SaveData->SeasonConfigProfile = SeasonConfigRowName;
-	curSaveGameData = SaveData;
-	UnlockedIngredientIDs.Reset();
-	UnlockedRecipeIDs.Reset();
-	DiscoveredItemKeys.Reset();
-	WildPlantRegrowRemaining.Reset();
-	ForestCapOffsets.Reset();
-	FelledTreeKeys.Reset();
-	ClearedRockKeys.Reset();
-	WildPlantSnapshotTimes.Reset();
-	RestoreCurrentWorldWildPlants();
-	RestoreCurrentWorldTrees();
-	SaveGameData();
-	if (economySystem)
 	{
-		economySystem->Load();
-	}
+		TGuardValue<bool> Initializing(bInitializingNewGame, true);
+		curSaveGameData = NewObject<UMySaveGame>(this);
+		SelectedRoleID = StarterRoleID;
+		playerInfo = CreateDefaultPlayerInfo();
+		playerInfo.ModelID = SelectedRoleID;
+		curSaveGameData->SelectedRoleID = SelectedRoleID;
+		curSaveGameData->SeasonConfigProfile = SeasonConfigRowName;
+		UnlockedIngredientIDs.Reset();
+		UnlockedRecipeIDs.Reset();
+		DiscoveredItemKeys.Reset();
+		WildPlantRegrowRemaining.Reset();
+		ForestCapOffsets.Reset();
+		FelledTreeKeys.Reset();
+		ClearedRockKeys.Reset();
+		WildPlantSnapshotTimes.Reset();
 
-	// 新游戏：将经营模拟（日期 / 员工）重置回初始（存档默认 BizYear=1、BizRoster 空）
-	if (businessSimulation)
-	{
-		businessSimulation->Load();
+		if (economySystem) economySystem->Load();
+		if (businessSimulation) businessSimulation->Load();
+		if (seasonSystem) seasonSystem->ResetForNewGame();
+		if (businessSimulation) businessSimulation->RefreshStars();
+		RestoreCurrentWorldWildPlants();
+		RestoreCurrentWorldTrees();
 	}
-	if (seasonSystem)
-	{
-		seasonSystem->ResetForNewGame();
-	}
+	SaveGameData();
 }
 void UBaseGameInstance::SaveGameData()
 {
+	if (bInitializingNewGame) return;
+
 	if (ActiveWildHarvestTransactions > 0)
 	{
 		bWildHarvestSavePending = true;
@@ -507,7 +426,10 @@ void UBaseGameInstance::SaveGameData()
 		// 保存到指定插槽（SlotName为文件名，UserIndex通常为0）
 		if (!bUseTemporaryKitchenProgress)
 		{
-			UGameplayStatics::SaveGameToSlot(curSaveGameData, TEXT("SaveSlot_01"), 0);
+			if (!UGameplayStatics::SaveGameToSlot(curSaveGameData, ProgressSlot, 0))
+			{
+				UE_LOG(LogTemp, Error, TEXT("[Progress] Failed to write %s"), ProgressSlot);
+			}
 		}
 	}
 }
@@ -520,8 +442,18 @@ bool UBaseGameInstance::LoadGameData() {
 		return curSaveGameData != nullptr;
 	}
 	// 从插槽加载存档
-	UMySaveGame* LoadedData = Cast<UMySaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("SaveSlot_01"), 0));
-	if (!LoadedData) return false;
+	UMySaveGame* LoadedData = Cast<UMySaveGame>(UGameplayStatics::LoadGameFromSlot(ProgressSlot, 0));
+	if (!LoadedData)
+	{
+		if (const UWorld* World = GetWorld(); World && IsStartMenu(UWorld::RemovePIEPrefix(World->GetMapName())))
+		{
+			UDiscoveryToastWidget::ShowMessage(GetFirstLocalPlayerController(),
+				NSLOCTEXT("Progress", "LoadFailed", "未能读档").ToString(),
+				NSLOCTEXT("Progress", "LoadFailedBody", "没有可读取的存档。").ToString(),
+				FLinearColor(0.82f, 0.48f, 0.13f));
+		}
+		return false;
+	}
 	curSaveGameData = LoadedData;
 	WildPlantRegrowRemaining = LoadedData->WildPlantRegrowRemaining;
 	ForestCapOffsets = LoadedData->ForestCapOffsets;
@@ -573,12 +505,18 @@ bool UBaseGameInstance::LoadGameData() {
 			DiscoveredItemKeys.AddUnique(Key);
 		}
 
-		// 同步上次选择的角色（0 表示还没选过，进关卡时会弹选角界面）
-		if (curSaveGameData->SelectedRoleID > 0)
+		FRoleInfo SavedRole;
+		if (FindRoleInfo(curSaveGameData->SelectedRoleID, SavedRole) && SavedRole.bSelectable)
 		{
-			SelectedRoleID = curSaveGameData->SelectedRoleID;
-			playerInfo.ModelID = SelectedRoleID;
+			// Preserve the chosen character when upgrading a save from the old selection screen.
+			SelectedRoleID = SavedRole.ModelID;
+			curSaveGameData->UnlockedRoleIDs.AddUnique(SelectedRoleID);
 		}
+		else
+		{
+			SelectedRoleID = StarterRoleID;
+		}
+		playerInfo.ModelID = SelectedRoleID;
 	}
 	RestoreCurrentWorldWildPlants();
 	RestoreCurrentWorldTrees();

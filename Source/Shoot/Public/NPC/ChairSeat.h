@@ -17,9 +17,13 @@ class AGuestCharacter;
 class AItemActor;
 class AShootCharacter;
 class UOrderHandle;
+class UMaterialInstanceDynamic;
 
 /** 座位被“空碟”回收而释放时广播（由客人管理器监听以安排下一位客人入座） */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnSeatFreedSignature);
+
+/** 桌面脏迹被玩家擦拭时广播（新手任务进度可直接轮询 bHasTableMess） */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnTableMessCleanedSignature, AChairSeat*, Seat);
 
 /** 座位菜单变化时广播：传出最新的菜品 ID 列表（清空时为长度为 0 的数组），供 UI 刷新菜单 ICON */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnChairMenuChangedSignature, const TArray<int32>&, FoodIDs);
@@ -301,6 +305,31 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Chair|Interact")
 	bool TryCollectPlateByPlayer(AShootCharacter* Player);
 
+	// ==================== 桌面脏迹（新手引导擦拭） ====================
+
+	/** 桌面初始是否有待擦拭的脏迹（关卡实例可预设；新手第一天由教程统一开启） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Chair|TableMess")
+	bool bHasTableMess = false;
+
+	/** 是否把本桌脏迹高亮显示（引导指向当前目标桌时打开） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Chair|TableMess")
+	bool bTableMessHighlighted = false;
+
+	/** 脏迹被玩家擦拭时广播 */
+	UPROPERTY(BlueprintAssignable, Category = "Shoot|Chair|TableMess")
+	FOnTableMessCleanedSignature OnTableMessCleaned;
+
+	/** 设置桌面脏迹与高亮状态并立即刷新外观 */
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Chair|TableMess")
+	void SetTableMess(bool bEnabled, bool bHighlighted = false);
+
+	/** 玩家空手按 E 擦拭桌面脏迹，成功返回 true */
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Chair|TableMess")
+	bool TryCleanTableMess(AShootCharacter* Player);
+
+	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Chair|TableMess")
+	bool HasTableMess() const { return bHasTableMess; }
+
 	// ==================== 事件 / 调试 ====================
 
 	/** 座位被“空碟回收”释放时广播（客人管理器监听以安排下一位客人入座） */
@@ -324,6 +353,22 @@ public:
 	bool bDrawDebugSeatLink = false;
 
 protected:
+	/** 桌面脏迹贴片（深褐色薄板，贴在桌面一角） */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Chair|TableMess")
+	TObjectPtr<UStaticMeshComponent> TableMessComp;
+
+	/** 脏迹高亮光圈（亮金色底圈，垫在脏迹下方，引导当前目标桌） */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Chair|TableMess")
+	TObjectPtr<UStaticMeshComponent> TableMessHighlightComp;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> TableMessMID;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> TableMessHighlightMID;
+
+	void RefreshTableMessVisuals();
+
 	/** 按 TipsMode 与当前桌况更新控件显隐（显示时顺带确保控件实例已创建） */
 	void UpdateTipsVisibility();
 

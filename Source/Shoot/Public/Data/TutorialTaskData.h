@@ -40,8 +40,25 @@ enum class ETutorialTaskType : uint8
 	DiscoverDish UMETA(DisplayName = "发现新菜"),
 	ListDiscoveredDish UMETA(DisplayName = "上架自研菜"),
 	ServeDiscoveredDish UMETA(DisplayName = "端出自研菜"),
-	/** 首日开门前，先到发电厂拉线并接通厨房入口。 */
-	ConnectPower UMETA(DisplayName = "给厨房通电"),
+	/** 保留旧任务表中的枚举值，运行时跳过此任务。 */
+	ConnectPower UMETA(Hidden),
+	/** 擦拭餐桌上的初始脏迹：进度 = 带 TargetActorTag 的餐桌中已擦干净的数量。
+	 *  追加在末尾，避免改变旧任务表已序列化的枚举数值。 */
+	CleanTable UMETA(DisplayName = "清理桌子"),
+	/** 把高亮的客人带到空椅并按 E 安排入座：由 OfferSeat 成功事件推进 */
+	SeatGuest UMETA(DisplayName = "安排顾客入座"),
+	/** 在收银台按 E 收取账单：由 CollectTableBill 成功事件推进 */
+	CollectBill UMETA(DisplayName = "收取账单"),
+	/** 到商人 NPC 打开商城页面：由 ANPC::OpenNPCPage 成功事件推进 */
+	OpenShop UMETA(DisplayName = "打开商城"),
+	/** 在商城购买食材：按 TargetItemID 累加购买数量 */
+	BuyIngredient UMETA(DisplayName = "购买食材"),
+	/** 拿起商人旁生成的货物箱 BP_ItemBox */
+	PickupSupplyBox UMETA(DisplayName = "拿起货物"),
+	/** 把货物箱搬到冰箱并按 E 存入箱内食材 */
+	StoreSupplyBox UMETA(DisplayName = "搬运货物箱入库"),
+	/** 将指定菜品（TargetItemID）加入今日菜单 */
+	AddDishToMenu UMETA(DisplayName = "加入菜单"),
 };
 
 /**
@@ -95,6 +112,18 @@ public:
 	/** 显示时扣除之前已完成的单数，例如累计 3 单显示剩下两单的 0/2。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial", meta = (ClampMin = "0"))
 	int32 DisplayProgressOffset = 0;
+
+	/** 任务清单里只显示文案，不追加 0/1 进度（如“清理高亮的桌子”） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial")
+	bool bHideProgressCount = false;
+
+	/** 进度用全角括号显示，如“采集6个番茄（0/6）” */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial")
+	bool bParenthesizedProgress = false;
+
+	/** 引导面板题目（如「今日菜单：」）；同一阶段只在该阶段首行配置，留空则不覆盖 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial")
+	FText DayTitle;
 
 	/** 任务列表文案，如“清理地板上的垃圾” */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial")

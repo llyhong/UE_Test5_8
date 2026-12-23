@@ -1,4 +1,5 @@
 #include "UI/PhotoStoryWidget.h"
+#include "UI/MenuNavigation.h"
 #include "Blueprint/GameViewportSubsystem.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Camera/CameraActor.h"
@@ -14,18 +15,12 @@
 #include "MySaveGame.h"
 #include "Rendering/DrawElements.h"
 #include "Styling/CoreStyle.h"
-#include "Widgets/Layout/SSpacer.h"
 
 namespace
 {
 	// Shared 1600 x 900 design coordinates for both the story and the in-world guide.
 	const FSlateRect SkipBounds(1376.f, 7.f, 1572.f, 53.f);
 	constexpr float CoveredAt = .45f;
-}
-
-TSharedRef<SWidget> UPhotoStoryWidget::RebuildWidget()
-{
-	return SNew(SSpacer);
 }
 
 void UPhotoStoryWidget::Play(EPhotoScene InScene, bool bAlbum)
@@ -53,6 +48,12 @@ void UPhotoStoryWidget::Play(EPhotoScene InScene, bool bAlbum)
 	SetIsFocusable(true);
 	SetVisibility(ESlateVisibility::Visible);
 	AddToViewport(2000);
+	if (!IsInViewport())
+	{
+		Stop();
+		return;
+	}
+	ActivateWidget();
 	FInputModeUIOnly Mode;
 	Mode.SetWidgetToFocus(TakeWidget());
 	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
@@ -75,8 +76,7 @@ void UPhotoStoryWidget::Stop()
 	HiddenHud.Reset();
 	if (auto* PC = GetOwningPlayer())
 	{
-		PC->SetInputMode(FInputModeGameOnly());
-		PC->bShowMouseCursor = bPreviousCursor;
+		MenuNavigation::RestoreGameInput(*this, bPreviousCursor);
 		UGameplayStatics::SetGamePaused(this, false);
 	}
 	RemoveFromParent();

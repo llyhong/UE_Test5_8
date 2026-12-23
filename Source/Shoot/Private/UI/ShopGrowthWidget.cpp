@@ -102,6 +102,11 @@ namespace
 	}
 }
 
+TOptional<FUIInputConfig> UShopGrowthWidget::GetDesiredInputConfig() const
+{
+	return FUIInputConfig(bHosted ? ECommonInputMode::Menu : ECommonInputMode::All, EMouseCaptureMode::NoCapture);
+}
+
 void UShopGrowthWidget::NativeConstruct()
 {
 	if (Backdrop) Backdrop->SetContent(FieldCatalog::Paper(WidgetTree));
@@ -203,14 +208,14 @@ bool UShopGrowthWidget::CanOpen(const UObject* Context)
 void UShopGrowthWidget::SetHostedVisible(bool bVisible)
 {
 	if (!Panel) return;
-	if (!bVisible)
+	if (!bVisible || !CanOpen(this))
 	{
 		bOpen = false;
+		DeactivateWidget();
 		Panel->SetVisibility(ESlateVisibility::Collapsed);
 		ApplyHostedChrome();
 		return;
 	}
-	if (!CanOpen(this)) return;
 	bOpen = true;
 	ShowRoute();
 	bLocateChapter = true;
@@ -218,6 +223,7 @@ void UShopGrowthWidget::SetHostedVisible(bool bVisible)
 	Panel->SetVisibility(ESlateVisibility::Visible);
 	ApplyHostedChrome();
 	Refresh();
+	ActivateWidget();
 }
 
 void UShopGrowthWidget::Stamp(UWorld* World, const FText& Title)
@@ -618,6 +624,7 @@ void UShopGrowthWidget::ToggleBook()
 		bLocateChapter = true;
 		bAnimateScroll = false;
 		bPreviousCursor = Player->bShowMouseCursor;
+		ActivateWidget();
 		Player->bShowMouseCursor = true;
 		FInputModeGameAndUI Mode;
 		Mode.SetWidgetToFocus(TakeWidget());
@@ -629,8 +636,7 @@ void UShopGrowthWidget::ToggleBook()
 	else
 	{
 		bDragging = false;
-		Player->bShowMouseCursor = bPreviousCursor;
-		Player->SetInputMode(FInputModeGameOnly());
+		MenuNavigation::RestoreGameInput(*this, bPreviousCursor);
 	}
 }
 

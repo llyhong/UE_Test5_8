@@ -38,6 +38,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Machine/CookingMachine.h"
 #include "Game/ShopGrowth.h"
+#include "Game/TutorialTaskManager.h"
 #include "Misc/PackageName.h"
 #include "ShootCharacter.h"
 #include "Sound/SoundBase.h"
@@ -272,8 +273,10 @@ void UShopScreenWidget::ToggleForPlayer(APlayerController* PC, AShootCharacter* 
 	}
 
 	Screen->AddToViewport(20);
+	if (!Screen->IsInViewport()) return;
 	Screen->HideToast();
 	Screen->Refresh();
+	Screen->ActivateWidget();
 	Screen->SetUIInputEnabled(true);
 }
 
@@ -397,7 +400,19 @@ TSharedRef<SWidget> UShopScreenWidget::RebuildWidget()
 
 	ApplyHostedChrome();
 
-	return Root->TakeWidget();
+	return Super::RebuildWidget();
+}
+
+void UShopScreenWidget::NativeOnActivated()
+{
+	Super::NativeOnActivated();
+	if (Catalog) Catalog->ActivateWidget();
+}
+
+void UShopScreenWidget::NativeOnDeactivated()
+{
+	if (Catalog) Catalog->DeactivateWidget();
+	Super::NativeOnDeactivated();
 }
 
 void UShopScreenWidget::ApplyHostedChrome()
@@ -549,6 +564,16 @@ void UShopScreenWidget::RebuildContent(bool bKeepSelection)
 	const bool bEarly = GI && ShopGrowth::IsKitchen(this) && ShopGrowth::CurrentDay(*GI) < 3;
 	auto SetPrice = [&](FFieldCatalogEntry& Row,int32 Price,const FString& Limit)
 	{
+		// 第三天备货引导：前 5 个鸡蛋 / 前 7 个番茄免费（不计金币、直接进货物箱）
+		const int32 FreeRemaining = !bEquipmentTab && ATutorialTaskManager::IsDay3KitchenTutorialActive(GetWorld())
+			? ATutorialTaskManager::GetDay3FreePurchaseRemaining(GetWorld(), Row.ID) : 0;
+		if (FreeRemaining > 0 && Limit.IsEmpty())
+		{
+			Row.Section = FString::Printf(TEXT("售价   0 金币 · 新手免费（剩余 %d）"), FreeRemaining);
+			Row.bCanBuy = true;
+			Row.Action = TEXT("免费购买");
+			return;
+		}
 		Row.Section = FString::Printf(TEXT("售价   %d 金币"),Price);
 		Row.bCanBuy = Economy && !bEarly && Limit.IsEmpty() && GetMoney() >= Price;
 		if (!Limit.IsEmpty()) Row.Action = Limit;
@@ -704,6 +729,24 @@ void UShopScreenWidget::BuyIngredient(int32 ItemID)
 	if (!bAvailable || Price <= 0)
 	{
 		ShowToast(TEXT("这件食材暂时没有上架"), false);
+		return;
+	}
+
+	// 第三天备货引导的免费配额：不扣钱、也不进背包，直接装进商人旁的货物箱
+	const int32 FreeRemaining = ATutorialTaskManager::IsDay3KitchenTutorialActive(GetWorld())
+		? ATutorialTaskManager::GetDay3FreePurchaseRemaining(GetWorld(), ItemID) : 0;
+	if (FreeRemaining > 0)
+	{
+		if (AItemActor* Box = ATutorialTaskManager::SpawnSupplyBox(GetWorld(), ItemID, 1))
+		{
+			ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::BuyIngredient, ItemID, Box);
+			ShowToast(FString::Printf(TEXT("已放进货物箱：%s ×1（免费）"), *GetItemDisplayNameSafe(ItemID)), true);
+		}
+		else
+		{
+			ShowToast(TEXT("货物箱生成失败，请稍后再试"), false);
+		}
+		Refresh();
 		return;
 	}
 
@@ -884,8 +927,7 @@ void UShopScreenWidget::SetUIInputEnabled(bool bEnabled)
 	}
 	else
 	{
-		PC->SetInputMode(FInputModeGameOnly());
-		PC->bShowMouseCursor = false;
+		MenuNavigation::RestoreGameInput(*this, false);
 	}
 }
 

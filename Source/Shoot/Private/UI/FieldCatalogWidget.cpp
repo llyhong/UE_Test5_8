@@ -76,6 +76,12 @@ UWidget* FieldCatalog::Paper(UWidgetTree* Tree)
 	return Host;
 }
 
+UFieldCatalogWidget::UFieldCatalogWidget(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer)
+{
+	bSupportsActivationFocus = false;
+}
+
 TSharedRef<SWidget> UFieldCatalogWidget::RebuildWidget()
 {
 	if (!Canvas)
@@ -115,6 +121,8 @@ void UFieldCatalogWidget::SetEntries(FString InTitle, TArray<FFieldCatalogEntry>
 
 void UFieldCatalogWidget::LoadGuide(bool bRecipes)
 {
+	UseShopGrid();
+	OnPurchase.Unbind();
 	TArray<FFieldCatalogEntry> Rows;
 	auto* GI = GetGameInstance<UBaseGameInstance>();
 	auto* Foods = GI ? GI->foodSystem.Get() : nullptr;
@@ -173,6 +181,42 @@ void UFieldCatalogWidget::LoadGuide(bool bRecipes)
 	for (const auto& Entry : Rows) if (Entry.bKnown) ++Known;
 	const FString Heading = FString::Printf(TEXT("%s    %d / %d"),bRecipes ? TEXT("已学食谱") : TEXT("已发现食材"),Known,Rows.Num());
 	SetEntries(Heading,MoveTemp(Rows));
+}
+
+void UFieldCatalogWidget::LoadRoles(bool bKeepSelection)
+{
+	Columns = 4;
+	OnPurchase.BindUObject(this, &UFieldCatalogWidget::EquipRole);
+	TArray<FFieldCatalogEntry> Rows;
+	int32 ActiveRoleIndex = INDEX_NONE;
+	if (const auto* GI = GetGameInstance<UBaseGameInstance>())
+	{
+		for (int32 RoleID : GI->GetSelectableRoleIDs())
+		{
+			FRoleInfo Role;
+			if (!GI->FindRoleInfo(RoleID, Role)) continue;
+			const FText LockedReason = GI->GetRoleLockedReason(RoleID);
+			const bool bEquipped = GI->SelectedRoleID == RoleID;
+			if (bEquipped) ActiveRoleIndex = Rows.Num();
+			auto& Row = Rows.AddDefaulted_GetRef();
+			Row.ID = RoleID;
+			Row.Name = Role.DisplayName.IsEmpty() ? Role.Title : Role.DisplayName.ToString();
+			Row.Icon = Role.UIIcon;
+			Row.Section = bEquipped ? TEXT("当前角色") : (LockedReason.IsEmpty() ? TEXT("已解锁") : TEXT("未解锁"));
+			Row.TileInfo = Row.Section;
+			Row.Description = LockedReason.IsEmpty() ? Role.Description.ToString() : LockedReason.ToString();
+			Row.Action = bEquipped ? TEXT("使用中") : (LockedReason.IsEmpty() ? TEXT("切换角色") : FString());
+			Row.bCanBuy = LockedReason.IsEmpty() && !bEquipped;
+		}
+	}
+	SetEntries(TEXT("角色"), MoveTemp(Rows), bKeepSelection);
+	if (!bKeepSelection && ActiveRoleIndex > 0) Select(ActiveRoleIndex);
+}
+
+void UFieldCatalogWidget::EquipRole(int32 RoleID)
+{
+	if (auto* GI = GetGameInstance<UBaseGameInstance>(); GI && GI->TrySelectRole(RoleID))
+		LoadRoles(true);
 }
 
 void UFieldCatalogWidget::Select(int32 Index)

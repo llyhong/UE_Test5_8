@@ -5,6 +5,7 @@
 #include "NPC/ChairSeat.h"
 #include "NPC/GuestAIController.h"
 #include "Machine/GateCounter.h"
+#include "Game/TutorialTaskManager.h"
 #include "ShootCharacter.h"
 #include "Game/BaseGameInstance.h"
 #include "Game/BaseLevelBP.h"
@@ -119,6 +120,7 @@ bool AGuestCharacter::OfferSeat(AShootCharacter* Player, AChairSeat* Seat)
 	}
 	else HideSeatSpeech();
 	StartWalkingToSeat();
+	ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::SeatGuest, -1, Seat);
 	return true;
 }
 

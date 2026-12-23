@@ -19,6 +19,9 @@ class USplineComponent;
 /** 打烊收尾完成广播：已点菜的客人都处理完（上完菜 / 等待超时离场）后才触发，表示"真正打烊、可以结束这一天" */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnClosingFinishedSignature);
 
+/** 营业 / 打烊翻牌动画播放完成广播（参数 bOpen=true 为 OPEN 牌，false 为 CLOSED 牌） */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBusinessSignFinishedSignature, bool, bOpen);
+
 /** 备料窗口变化：bOpen=true 表示波峰刚结束、进入可离场窗口；Seconds 为本次窗口时长（秒）。
  *  供 HUD 倒计时、野外事件与限时野味订单监听；窗口关闭时 bOpen=false、Seconds=0。 */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnPrepWindowChangedSignature, bool, bOpen, float, Seconds);
@@ -37,6 +40,8 @@ public:
 	AGuestManager();
 
 	bool IsShowingBusinessSign() const { return !BusinessSigns.IsEmpty(); }
+	/** 当前营业牌翻牌动画剩余秒数（没有正在播放的牌子时返回 0） */
+	float GetBusinessSignRemainingSeconds() const;
 
 	/** 要生成的客人蓝图类（需继承自 AGuestCharacter） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager")
@@ -418,6 +423,10 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "Shoot|GuestManager|Closing")
 	FOnClosingFinishedSignature OnClosingFinished;
 
+	/** 营业 / 打烊翻牌动画结束（供结算界面等动画播完再弹出） */
+	UPROPERTY(BlueprintAssignable, Category = "Shoot|GuestManager|BusinessSign")
+	FOnBusinessSignFinishedSignature OnBusinessSignFinished;
+
 	/** 排队等待超时：移出队列并扣除声誉（由客人调用） */
 	void HandleQueueTimeout(AGuestCharacter* Guest);
 
@@ -481,6 +490,7 @@ private:
 	void ShowRushBanner();
 	void HideRushBanner();
 	void ShowBusinessSign(bool bOpen);
+	void FinishBusinessSign();
 	void HideBusinessSign();
 
 	/** 备料窗口：横幅提示、来客节奏、订单宽限 */
@@ -494,6 +504,9 @@ private:
 	TArray<TObjectPtr<UUserWidget>> PrepBanners;
 
 	FTimerHandle BusinessSignTimerHandle;
+	float BusinessSignStartedAt = -1.f;
+	float BusinessSignDuration = 0.f;
+	bool bWaitingForOpeningSign = false;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UBusinessSignWidget>> BusinessSigns;

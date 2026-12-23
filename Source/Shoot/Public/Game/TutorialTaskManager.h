@@ -124,6 +124,13 @@ public:
 
 	/** 成功交互事件才推进对应步骤；投锅任务不再用拾取量代替。 */
 	static void NotifyAction(UWorld* World, ETutorialTaskType Type, int32 ItemID, AActor* Target = nullptr, int32 Quantity = 1);
+
+	/** 第三天厨房引导是否生效（用于商城免费配额与货物箱生成） */
+	static bool IsDay3KitchenTutorialActive(UWorld* World);
+	/** 第三天商城免费采购剩余数量：鸡蛋 5 个、番茄 7 个 */
+	static int32 GetDay3FreePurchaseRemaining(UWorld* World, int32 ItemID);
+	/** 购买后在商人旁生成/追加货物箱 BP_ItemBox，返回货物箱（失败返回 nullptr） */
+	static AItemActor* SpawnSupplyBox(UWorld* World, int32 ItemID, int32 Quantity);
 	bool IsFirstServiceTutorialActive() const;
 	bool IsFirstDayPlateLessonActive() const;
 	bool IsDayTwoServiceLesson() const;
@@ -159,6 +166,10 @@ private:
 	float PollAccum = 0.f;
 	float InitDelay = 0.4f;
 	bool bDebugJumpPending = false;
+	/** 第一天擦完 3 张桌子后自动开门营业，只触发一次（手动打烊后不重复自动开） */
+	bool bFirstDayAutoOpened = false;
+	/** 第四天「清理2处污迹」的两处散落物只在开门营业后刷一次 */
+	bool bDay4MessesSpawned = false;
 	TWeakObjectPtr<class UMySaveGame> AppliedSave;
 
 	/** 每个角色上一帧手持物品的 ItemID，用于统计“新采到手上”的次数 */
@@ -194,11 +205,6 @@ private:
 	/** 首日开门前、第二天完成备料后，引导到入口营业。 */
 	bool NeedsOpeningGuidance() const;
 	/** 首日厨房供电设施是否存在、是否已接通。旧地图没有这套设施时不额外阻塞开门。 */
-	bool HasKitchenPowerSetup() const;
-	bool IsKitchenPowerConnected() const;
-	AActor* FindKitchenPowerSource() const;
-	AActor* FindKitchenPowerInlet() const;
-	AActor* FindKitchenPowerGuideTarget() const;
 	ADiningHygieneManager* FindHygieneManager() const;
 	int32 GetCurrentDay() const;
 
@@ -214,6 +220,8 @@ private:
 	const class ABaseLevelBP* GetLevelBP() const;
 
 	bool UsesDiscoveryLesson() const;
+	/** 第二天厨房引导阶段：0=开始新的一天，1=开门营业，2=接待顾客 */
+	int32 GetDay2KitchenPhase() const;
 	void UpdateDiscoveryGuidance();
 	void ShowContextualKitchenTips();
 	void UpdateProgress();

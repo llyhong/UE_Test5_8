@@ -1,5 +1,5 @@
 #pragma once
-#include "Blueprint/UserWidget.h"
+#include "CommonActivatableWidget.h"
 #include "Components/Button.h"
 #include "SpawnerIngredientWidget.generated.h"
 
@@ -19,7 +19,7 @@ public:
 
 /** A small, clickable ingredient picker projected above its crate for the owning player. */
 UCLASS()
-class SHOOT_API USpawnerIngredientWidget : public UUserWidget
+class SHOOT_API USpawnerIngredientWidget : public UCommonActivatableWidget
 {
 	GENERATED_BODY()
 public:

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "CommonActivatableWidget.h"
 #include "Components/Button.h"
 #include "PlayerMenuWidget.generated.h"
 
@@ -21,6 +21,7 @@ enum class EPlayerMenuTab : uint8
 	Growth = 1 UMETA(DisplayName = "小店成长簿"),
 	Ingredients UMETA(DisplayName = "食材图鉴"),
 	Recipes UMETA(DisplayName = "食谱图鉴"),
+	Roles UMETA(DisplayName = "角色"),
 	Count UMETA(Hidden)
 };
 
@@ -56,7 +57,7 @@ private:
  * - 输入模式（UIOnly + 鼠标）由本控件统一管理，被托管的页面不再自己抢输入。
  */
 UCLASS()
-class SHOOT_API UPlayerMenuWidget : public UUserWidget
+class SHOOT_API UPlayerMenuWidget : public UCommonActivatableWidget
 {
 	GENERATED_BODY()
 

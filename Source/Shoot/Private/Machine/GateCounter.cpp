@@ -129,6 +129,10 @@ bool AGateCounter::OpenBusiness()
 	}
 	const bool bOk = TS ? TS->OpenBusiness() : false;
 	OnOpenResult(bOk);
+	if (bOk)
+	{
+		ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::OpenBusiness, INDEX_NONE, this);
+	}
 	return bOk;
 }
 
@@ -424,6 +428,8 @@ bool UGateMenuWidget::Open(AGateCounter* Entrance, AOrderSystem* System)
 	System->OnDailyMenuRefreshed.AddUObject(this,&UGateMenuWidget::Refresh);
 	GetWorld()->GetTimerManager().SetTimer(SupplyRefreshTimer,this,&UGateMenuWidget::Refresh,.5f,true);
 	Refresh();
+	ActivateWidget();
+	Catalog->ActivateWidget();
 	FInputModeUIOnly Input;
 	Input.SetWidgetToFocus(TakeWidget());
 	GetOwningPlayer()->SetInputMode(Input);
@@ -539,10 +545,22 @@ void UGateMenuWidget::RecommendDish(int32 ID)
 
 void UGateMenuWidget::ToggleDish(int32 ID)
 {
-	if (Orders.IsValid() && !Orders->ToggleDailyMenuDish(ID)) Refresh();
+	if (!Orders.IsValid()) return;
+	const bool bWasListed = Orders->GetDailyMenu().Contains(ID);
+	if (!Orders->ToggleDailyMenuDish(ID)) Refresh();
+	else if (!bWasListed)
+	{
+		ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::AddDishToMenu, ID,
+			Gate.IsValid() ? Gate.Get() : nullptr);
+	}
 }
 
-void UGateMenuWidget::Close() { RemoveFromParent(); }
+void UGateMenuWidget::Close()
+{
+	if (Catalog) Catalog->DeactivateWidget();
+	MenuNavigation::RestoreGameInput(*this, false);
+	RemoveFromParent();
+}
 
 FReply UGateMenuWidget::NativeOnKeyDown(const FGeometry& Geometry,const FKeyEvent& Key)
 {
@@ -561,10 +579,7 @@ void UGateMenuWidget::NativeDestruct()
 		if (auto* Clock = Gate->GetTimeSystem()) Clock->OnBusinessOpenChanged.RemoveDynamic(this,&UGateMenuWidget::OnBusinessChanged);
 	if (Orders.IsValid()) Orders->OnDailyMenuRefreshed.RemoveAll(this);
 	HudMask.Reset();
-	if (auto* PC = GetOwningPlayer())
-	{
-		PC->SetInputMode(FInputModeGameOnly());
-		PC->bShowMouseCursor = false;
-	}
+	if (Catalog) Catalog->DeactivateWidget();
+	if (IsActivated()) MenuNavigation::RestoreGameInput(*this, false);
 	Super::NativeDestruct();
 }

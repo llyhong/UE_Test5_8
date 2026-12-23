@@ -4,6 +4,7 @@
 #include "Interaction/InteractionConfig.h"
 #include "GameFramework/Actor.h"
 #include "Blueprint/UserWidget.h"
+#include "CommonActivatableWidget.h"
 #include "GateCounter.generated.h"
 
 class USphereComponent;
@@ -129,7 +130,7 @@ private:
 };
 
 UCLASS()
-class SHOOT_API UGateMenuWidget : public UUserWidget
+class SHOOT_API UGateMenuWidget : public UCommonActivatableWidget
 {
 	GENERATED_BODY()
 public:

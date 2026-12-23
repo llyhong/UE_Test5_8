@@ -2,6 +2,7 @@
 
 #include "UI/SeasonDailyCardWidget.h"
 
+#include "UI/MenuNavigation.h"
 #include "UI/StarSettlementData.h"
 #include "Blueprint/WidgetTree.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -655,6 +656,7 @@ void USeasonDailyCardWidget::SetUIInputEnabled(bool bEnabled)
 	}
 	if (bEnabled && NextDayButton)
 	{
+		ActivateWidget();
 		FInputModeUIOnly Mode;
 		Mode.SetWidgetToFocus(NextDayButton->TakeWidget());
 		Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
@@ -662,15 +664,19 @@ void USeasonDailyCardWidget::SetUIInputEnabled(bool bEnabled)
 		NextDayButton->SetUserFocus(PC);
 		PC->bShowMouseCursor = true;
 	}
-	else
+	else if (IsActivated())
 	{
-		PC->SetInputMode(FInputModeGameOnly());
-		PC->bShowMouseCursor = false;
+		MenuNavigation::RestoreGameInput(*this, false);
 		if (const ULocalPlayer* Player = PC->GetLocalPlayer())
 		{
 			FSlateApplication::Get().SetUserFocusToGameViewport(Player->GetControllerId());
 		}
 	}
+}
+
+UWidget* USeasonDailyCardWidget::NativeGetDesiredFocusTarget() const
+{
+	return NextDayButton ? NextDayButton : Super::NativeGetDesiredFocusTarget();
 }
 
 FReply USeasonDailyCardWidget::NativeOnPreviewKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)

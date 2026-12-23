@@ -119,6 +119,7 @@ private:
 
 	TObjectPtr<AItemActor> LastDroppedItem = nullptr;
 	float LastDropTime = -1000.f;
+	double LastBasketCapacityHintTime = -1000.0;
 
 	bool IsDropLockActive(AItemActor* Item) const;
 

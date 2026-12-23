@@ -4,6 +4,7 @@
 #include "Game/BusinessTime.h"
 #include "Game/OrderSystem.h"
 #include "Game/FoodSystem.h"
+#include "Game/ShopGrowth.h"
 #include "Item/ItemActor.h"
 #include "Item/FoodSpawner.h"
 #include "Item/OutdoorBasket.h"
@@ -13,9 +14,6 @@
 #include "Machine/ResearchStove.h"
 #include "Machine/CookingMachine.h"
 #include "Machine/GateCounter.h"
-#include "Environment/PowerCable.h"
-#include "Environment/PowerConnectionPoint.h"
-#include "Environment/PowerRoutingComponent.h"
 #include "MySaveGame.h"
 #include "ShootCharacter.h"
 #include "EngineUtils.h"
@@ -36,6 +34,7 @@ bool ATutorialTaskManager::IsDayTwoServiceLesson() const
 
 bool ATutorialTaskManager::CanAdmitDayTwoGuest(int32 UnservedGuests) const
 {
+	if (AppliedDay == 2 && ShopGrowth::IsKitchen(this)) return UnservedGuests < 2;
 	if (UsesDiscoveryLesson()) return UnservedGuests < 2;
 	const FActiveTask* Service = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
 	{
@@ -119,77 +118,6 @@ int32 ATutorialTaskManager::CountAvailableSupply(int32 ItemID) const
 
 const FName ATutorialTaskManager::CollectedFirstDayEggTag(TEXT("CollectedFirstDayEgg"));
 
-namespace
-{
-	bool IsKitchenBuildingName(const FString& Name)
-	{
-		return Name.Contains(TEXT("Restaurant"), ESearchCase::IgnoreCase)
-			|| Name.Contains(TEXT("Kitchen"), ESearchCase::IgnoreCase);
-	}
-
-	bool IsKitchenPowerInlet(const APowerConnectionPoint* Point)
-	{
-		if (!IsValid(Point) || Point->bSource) return false;
-		if (Point->GetActorNameOrLabel().Contains(TEXT("Restaurant"), ESearchCase::IgnoreCase)
-			|| Point->GetActorNameOrLabel().Contains(TEXT("Kitchen"), ESearchCase::IgnoreCase)) return true;
-		return IsValid(Point->Building)
-			&& (IsKitchenBuildingName(Point->Building->GetActorNameOrLabel())
-				|| IsKitchenBuildingName(Point->Building->GetClass()->GetName()));
-	}
-}
-
-AActor* ATutorialTaskManager::FindKitchenPowerSource() const
-{
-	UWorld* World = GetWorld();
-	if (!World) return nullptr;
-	const FVector Ref = GetLocalPlayerReferenceLocation(World);
-	APowerConnectionPoint* Best = nullptr;
-	for (TActorIterator<APowerConnectionPoint> It(World); It; ++It)
-	{
-		if (!IsValid(*It) || !It->bSource) continue;
-		if (!Best || FVector::DistSquared(It->GetActorLocation(), Ref) < FVector::DistSquared(Best->GetActorLocation(), Ref))
-			Best = *It;
-	}
-	return Best;
-}
-
-AActor* ATutorialTaskManager::FindKitchenPowerInlet() const
-{
-	UWorld* World = GetWorld();
-	if (!World) return nullptr;
-	const FVector Ref = GetLocalPlayerReferenceLocation(World);
-	APowerConnectionPoint* Best = nullptr;
-	for (TActorIterator<APowerConnectionPoint> It(World); It; ++It)
-	{
-		if (!IsKitchenPowerInlet(*It)) continue;
-		if (!Best || FVector::DistSquared(It->GetActorLocation(), Ref) < FVector::DistSquared(Best->GetActorLocation(), Ref))
-			Best = *It;
-	}
-	return Best;
-}
-
-bool ATutorialTaskManager::HasKitchenPowerSetup() const
-{
-	return FindKitchenPowerSource() != nullptr && FindKitchenPowerInlet() != nullptr;
-}
-
-bool ATutorialTaskManager::IsKitchenPowerConnected() const
-{
-	const AActor* Source = FindKitchenPowerSource();
-	const APowerConnectionPoint* Inlet = Cast<APowerConnectionPoint>(FindKitchenPowerInlet());
-	const APowerCable* Cable = Inlet ? Inlet->ConnectedCable.Get() : nullptr;
-	return IsValid(Source) && IsValid(Cable) && Cable->bPowered && !Cable->IsActorBeingDestroyed()
-		&& Cable->StartActor.Get() == Source && Cable->EndActor.Get() == Inlet;
-}
-
-AActor* ATutorialTaskManager::FindKitchenPowerGuideTarget() const
-{
-	if (const AShootCharacter* Player = Cast<AShootCharacter>(UGameplayStatics::GetPlayerPawn(GetWorld(), 0)))
-		if (const UPowerRoutingComponent* Routing = Player->FindComponentByClass<UPowerRoutingComponent>())
-			if (Routing->ActiveCable && Routing->SourcePoint) return FindKitchenPowerInlet();
-	return FindKitchenPowerSource();
-}
-
 void ATutorialTaskManager::ReplenishFirstDayEggs() const
 {
 	constexpr int32 FriedEggFoodID = 1001;
@@ -251,25 +179,56 @@ bool ATutorialTaskManager::CanOpenForTutorial(FText& OutReason)
 	if (AppliedDay == 1)
 	{
 		UpdateProgress();
-		const FText PowerReason = FText::FromString(TEXT("厨房还没有通电。先去发电厂出口按 E 拉出电线，再把电线接到厨房配电口，然后回来开门营业。"));
-		if (HasKitchenPowerSetup() && !IsKitchenPowerConnected())
-		{
-			OutReason = PowerReason;
-			return false;
-		}
 		for (const auto& Task : ActiveTasks)
 		{
-			if (Task.Row.TaskType == ETutorialTaskType::ConnectPower && !Task.bDone)
+			if (Task.Row.TaskType == ETutorialTaskType::CleanTable && !Task.bDone)
 			{
-				OutReason = PowerReason;
-				return false;
-			}
-			if (Task.Row.TaskType == ETutorialTaskType::ViewDailyMenu && !Task.bDone)
-			{
-				OutReason = FText::FromString(TEXT("开门前，先到门口按 E 打开「今日菜单」 看看今天卖什么。"));
+				OutReason = FText::FromString(TEXT("先擦完 3 张餐桌的脏迹，店门会自动开启营业。"));
 				return false;
 			}
 		}
+	}
+	if (AppliedDay == 2 && ShopGrowth::IsKitchen(this))
+	{
+		UpdateProgress();
+		for (const FActiveTask& Task : ActiveTasks)
+		{
+			if (Task.Row.StepOrder >= -29) break;
+			if (!Task.bDone)
+			{
+				OutReason = FText::Format(NSLOCTEXT("Tutorial", "Day2FinishPrep", "先完成：{0}。"), Task.Row.Description);
+				return false;
+			}
+		}
+		return true;
+	}
+	if (AppliedDay == 3 && ShopGrowth::IsKitchen(this))
+	{
+		UpdateProgress();
+		for (const FActiveTask& Task : ActiveTasks)
+		{
+			if (Task.Row.StepOrder >= -32) break;
+			if (!Task.bDone)
+			{
+				OutReason = FText::Format(NSLOCTEXT("Tutorial", "Day3FinishPrep", "先完成备货：{0}。"), Task.Row.Description);
+				return false;
+			}
+		}
+		return true;
+	}
+	if (AppliedDay == 4 && ShopGrowth::IsKitchen(this))
+	{
+		UpdateProgress();
+		for (const FActiveTask& Task : ActiveTasks)
+		{
+			if (Task.Row.StepOrder >= -42) break;
+			if (!Task.bDone)
+			{
+				OutReason = FText::Format(NSLOCTEXT("Tutorial", "Day4FinishPrep", "先完成今日菜单：{0}。"), Task.Row.Description);
+				return false;
+			}
+		}
+		return true;
 	}
 	if (AppliedDay != 2 || UsesDiscoveryLesson() || ActiveTasks.IsEmpty()) return true;
 	UpdateProgress();
@@ -417,11 +376,18 @@ FText ATutorialTaskManager::FormatObjectiveProgress(const FActiveTask& Task) con
 	const FText Description = Task.Row.Description.IsEmpty()
 		? (Task.Row.HintText.IsEmpty() ? NSLOCTEXT("Tutorial", "DefaultObjective", "任务") : Task.Row.HintText)
 		: Task.Row.Description;
+	if (Task.Row.bHideProgressCount)
+	{
+		return Description;
+	}
 	const bool bPendingStock = Task.Row.TaskType == ETutorialTaskType::StockSupplies && !Task.bDone;
 	const int32 InBaskets = bPendingStock ? CountItemInBaskets(Task.Row.TargetItemID) : 0;
 	const int32 Collected = FMath::Clamp(Task.Progress + InBaskets - Offset, 0, Target);
-	const FText Progress = FText::Format(NSLOCTEXT("Tutorial", "ObjectiveProgress", "{0}  {1}/{2}"),
-		Description, FText::AsNumber(Collected), FText::AsNumber(Target));
+	const FText Progress = Task.Row.bParenthesizedProgress
+		? FText::Format(NSLOCTEXT("Tutorial", "ObjectiveProgressParen", "{0}（{1}/{2}）"),
+			Description, FText::AsNumber(Collected), FText::AsNumber(Target))
+		: FText::Format(NSLOCTEXT("Tutorial", "ObjectiveProgress", "{0}  {1}/{2}"),
+			Description, FText::AsNumber(Collected), FText::AsNumber(Target));
 	if (InBaskets > 0 && Collected == Target)
 	{
 		return FText::Format(NSLOCTEXT("Tutorial", "SuppliesPendingStorage", "{0} · 待入库"), Progress);
@@ -432,6 +398,7 @@ FText ATutorialTaskManager::FormatObjectiveProgress(const FActiveTask& Task) con
 TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetVisibleChecklistEntries() const
 {
 	TArray<FTutorialChecklistEntry> Entries;
+	if ((AppliedDay == 2 || AppliedDay == 3 || AppliedDay == 4) && ShopGrowth::IsKitchen(this)) return GetChecklistEntries();
 	if (AppliedDay == 2 && UsesDiscoveryLesson())
 	{
 		for (const auto& Task : ActiveTasks)

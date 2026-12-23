@@ -129,6 +129,12 @@ void UInteractionDialogueComponent::StartDialogue(APawn* Interactor)
 
 	ActiveDialogueWidget->SetupDialogue(Data);
 	ActiveDialogueWidget->AddToViewport();
+	if (!ActiveDialogueWidget->IsInViewport())
+	{
+		ActiveDialogueWidget = nullptr;
+		return;
+	}
+	ActiveDialogueWidget->ActivateWidget();
 
 	// 切换到 UI 交互模式：显示鼠标并能点击对话框按钮。
 	// 使用 GameAndUI 而非纯 UIOnly，以保留键盘输入（玩家仍可按 E 关闭对话框）。
@@ -149,6 +155,7 @@ void UInteractionDialogueComponent::CloseDialogue()
 {
 	if (ActiveDialogueWidget)
 	{
+		ActiveDialogueWidget->DeactivateWidget();
 		ActiveDialogueWidget->RemoveFromParent();
 		ActiveDialogueWidget = nullptr;
 	}

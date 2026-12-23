@@ -51,7 +51,7 @@ public:
 
 	/** 容量（总件数）。收纳已满时采摘不生效，避免玩家白跑一趟 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Basket", meta = (ClampMin = "1"))
-	int32 BasketCapacity = 10;
+	int32 BasketCapacity = 100;
 
 	/** 当前收纳内容（与仓库/背包同一 FInventorySlot 结构，同类堆叠） */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Basket")

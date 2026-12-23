@@ -10,6 +10,8 @@
 #include "Components/TextRenderComponent.h"
 #include "Engine/Font.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/ConstructorHelpers.h"
 #include "GameFramework/Pawn.h"
 #include "UI/ChairTipsWidget.h"
 #include "NPC/GuestCharacter.h"
@@ -166,6 +168,33 @@ AChairSeat::AChairSeat()
 	{
 		TableNumberText->SetFont(SignFont.Object);
 	}
+
+	// ==================== 桌面脏迹 + 高亮光圈 ====================
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> MessMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> TintMaterial(
+		TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+
+	TableMessHighlightComp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TableMessHighlightComp"));
+	TableMessHighlightComp->SetupAttachment(RootComponent);
+	TableMessHighlightComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TableMessHighlightComp->SetGenerateOverlapEvents(false);
+	TableMessHighlightComp->SetCastShadow(false);
+	TableMessHighlightComp->SetRelativeLocation(FVector(-6.f, 8.f, 77.32f));
+	TableMessHighlightComp->SetRelativeScale3D(FVector(0.58f, 0.48f, 0.004f));
+	if (MessMesh.Succeeded()) TableMessHighlightComp->SetStaticMesh(MessMesh.Object);
+	if (TintMaterial.Succeeded()) TableMessHighlightComp->SetMaterial(0, TintMaterial.Object);
+	TableMessHighlightComp->SetVisibility(false);
+
+	TableMessComp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TableMessComp"));
+	TableMessComp->SetupAttachment(RootComponent);
+	TableMessComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TableMessComp->SetGenerateOverlapEvents(false);
+	TableMessComp->SetCastShadow(false);
+	TableMessComp->SetRelativeLocation(FVector(-6.f, 8.f, 77.45f));
+	TableMessComp->SetRelativeScale3D(FVector(0.42f, 0.34f, 0.005f));
+	if (MessMesh.Succeeded()) TableMessComp->SetStaticMesh(MessMesh.Object);
+	if (TintMaterial.Succeeded()) TableMessComp->SetMaterial(0, TintMaterial.Object);
+	TableMessComp->SetVisibility(false);
 }
 
 void AChairSeat::OnConstruction(const FTransform& Transform)
@@ -180,6 +209,7 @@ void AChairSeat::OnConstruction(const FTransform& Transform)
 
 	// 编辑器视口预览：改 InteractionRadius 立刻反映到组件上
 	ApplyInteractionScale();
+	RefreshTableMessVisuals();
 }
 
 void AChairSeat::ApplyInteractionScale()
@@ -202,6 +232,8 @@ void AChairSeat::BeginPlay()
 		int32 EarlierSeats = 0;
 		for (TActorIterator<AChairSeat> It(GetWorld()); It; ++It)
 		{
+			// 隐藏的餐桌不参与桌号分配，保留的桌子从 1 开始连续编号
+			if (It->IsHidden()) continue;
 			if (It->AssignedTableNumber > 0)
 			{
 				Reserved.Add(It->AssignedTableNumber);
@@ -234,14 +266,15 @@ void AChairSeat::BeginPlay()
 
 	// 桌号在 BeginPlay 才算出，桌面号码此时刷新
 	RefreshTableNumber();
+	RefreshTableMessVisuals();
 }
 
 // ==================== 座位 ====================
 
 bool AChairSeat::CanOccupy() const
 {
-	// 有客人坐着，或桌上有未回收的碟子（成品 / 空碟）时，下一位客人不能坐
-	return !bIsOccupied && !HasPlateOnSeat();
+	// 隐藏的桌子不参与排号；有客人坐着或桌上有未回收的碟子时也不能坐
+	return !IsHidden() && !bIsOccupied && !HasPlateOnSeat();
 }
 
 bool AChairSeat::Occupy(AGuestCharacter* Guest)
@@ -718,6 +751,11 @@ bool AChairSeat::TryInteractByPlayer(AShootCharacter* Player)
 	}
 
 	AItemActor* Held = Player->GetPickingItem();
+	// 空手且桌面有脏迹：按 E 先擦拭脏迹（新手引导第一步）
+	if (bHasTableMess && !Held)
+	{
+		return TryCleanTableMess(Player);
+	}
 	if (Cast<APlateCollectionTray>(Held))
 	{
 		return TryCollectPlateByPlayer(Player);
@@ -981,6 +1019,13 @@ void AChairSeat::Tick(float DeltaTime)
 	// 每帧按“距离玩家 + 当前桌况”刷新提示控件显隐：玩家走远后自动隐藏，走近后恢复
 	UpdateTipsVisibility();
 
+	// 高亮目标桌的脏迹光圈轻微脉动，提醒玩家过来擦拭
+	if (bHasTableMess && bTableMessHighlighted && TableMessHighlightComp && TableMessHighlightComp->IsVisible())
+	{
+		const float Pulse = 1.f + 0.07f * FMath::Sin(GetWorld()->GetTimeSeconds() * 4.f);
+		TableMessHighlightComp->SetRelativeScale3D(FVector(0.58f, 0.48f, 0.004f) * Pulse);
+	}
+
 	// 调试：座位 / 挂点 / 占用客人可视化，便于排查占座与碟子摆放问题
 	if (!bDrawDebugSeatLink)
 	{
@@ -1050,5 +1095,63 @@ void AChairSeat::RefreshTableNumber()
 		// 号码统一按世界朝向摆正（牌面上方指向世界 +X）：默认俯视镜头看桌面时数字是正的，
 		// 不受餐桌自身旋转影响
 		TableNumberText->SetWorldRotation(FRotator(90.f, 180.f, 0.f));
+	}
+}
+
+// ==================== 桌面脏迹 ====================
+
+void AChairSeat::SetTableMess(bool bEnabled, bool bHighlighted)
+{
+	bHasTableMess = bEnabled;
+	bTableMessHighlighted = bEnabled && bHighlighted;
+	RefreshTableMessVisuals();
+}
+
+bool AChairSeat::TryCleanTableMess(AShootCharacter* Player)
+{
+	if (!bHasTableMess)
+	{
+		return false;
+	}
+	SetTableMess(false, false);
+	OnTableMessCleaned.Broadcast(this);
+	if (Player)
+	{
+		Player->ShowSimpleToast(TEXT("已擦干净桌面"), TEXT("桌面脏迹已清理"), FLinearColor(0.4f, 0.9f, 0.5f));
+	}
+	else
+	{
+		SeatMessage(TEXT("[餐桌] 已擦干净桌面"), FColor::Green);
+	}
+	UE_LOG(LogTemp, Log, TEXT("[ChairSeat] %s 桌面脏迹已擦拭"), *GetName());
+	return true;
+}
+
+void AChairSeat::RefreshTableMessVisuals()
+{
+	if (TableMessComp)
+	{
+		TableMessComp->SetVisibility(bHasTableMess);
+		if (bHasTableMess)
+		{
+			if (UMaterialInstanceDynamic* MessMaterial = TableMessComp->CreateAndSetMaterialInstanceDynamic(0))
+			{
+				MessMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.24f, 0.16f, 0.09f));
+				MessMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.95f);
+			}
+		}
+	}
+	if (TableMessHighlightComp)
+	{
+		const bool bShowHighlight = bHasTableMess && bTableMessHighlighted;
+		TableMessHighlightComp->SetVisibility(bShowHighlight);
+		if (bShowHighlight)
+		{
+			if (UMaterialInstanceDynamic* HighlightMaterial = TableMessHighlightComp->CreateAndSetMaterialInstanceDynamic(0))
+			{
+				HighlightMaterial->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, 0.78f, 0.22f));
+				HighlightMaterial->SetScalarParameterValue(TEXT("Roughness"), 0.3f);
+			}
+		}
 	}
 }

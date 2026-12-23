@@ -1,4 +1,5 @@
 #include "UI/SpawnerIngredientWidget.h"
+#include "UI/MenuNavigation.h"
 #include "Item/FoodSpawner.h"
 #include "ShootCharacter.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
@@ -50,6 +51,7 @@ void USpawnerIngredientWidget::Open(AFoodSpawner& Target, AShootCharacter& Chara
 	{
 		bPreviousCursor = PC->bShowMouseCursor;
 		bInputCaptured = true;
+		ActivateWidget();
 		Character.GetCharacterMovement()->StopMovementImmediately();
 		FInputModeUIOnly Mode;
 		Mode.SetWidgetToFocus(TakeWidget());
@@ -190,11 +192,7 @@ void USpawnerIngredientWidget::RestoreInput()
 {
 	if (!bInputCaptured) return;
 	bInputCaptured = false;
-	if (auto* PC = GetOwningPlayer())
-	{
-		PC->SetInputMode(FInputModeGameOnly());
-		PC->bShowMouseCursor = bPreviousCursor;
-	}
+	MenuNavigation::RestoreGameInput(*this, bPreviousCursor);
 }
 
 void USpawnerIngredientWidget::Close()

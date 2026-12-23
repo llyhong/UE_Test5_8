@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Blueprint/UserWidget.h"
+#include "CommonActivatableWidget.h"
 #include "ShopGrowthWidget.generated.h"
 
 class UBorder;
@@ -14,7 +14,7 @@ class USizeBox;
 class UTexture2D;
 
 UCLASS()
-class UShopGrowthWidget : public UUserWidget
+class UShopGrowthWidget : public UCommonActivatableWidget
 {
 	GENERATED_BODY()
 public:
@@ -38,6 +38,7 @@ public:
 	void SetHostedVisible(bool bVisible);
 
 protected:
+	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
 	virtual void NativeDestruct() override;

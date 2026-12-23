@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Blueprint/UserWidget.h"
+#include "CommonActivatableWidget.h"
 #include "FieldCatalogWidget.generated.h"
 
 class UCanvasPanel;
@@ -38,12 +38,14 @@ namespace FieldCatalog
 }
 
 UCLASS()
-class SHOOT_API UFieldCatalogWidget : public UUserWidget
+class SHOOT_API UFieldCatalogWidget : public UCommonActivatableWidget
 {
 	GENERATED_BODY()
 public:
+	explicit UFieldCatalogWidget(const FObjectInitializer& ObjectInitializer);
 	void SetEntries(FString InTitle, TArray<FFieldCatalogEntry> InEntries, bool bKeepSelection = false);
 	void LoadGuide(bool bRecipes);
+	void LoadRoles(bool bKeepSelection = false);
 	void Select(int32 Index);
 	void UseShopGrid() { Columns = 6; }
 	TDelegate<void(int32)> OnPurchase;
@@ -53,6 +55,7 @@ protected:
 private:
 	void Draw();
 	void Purchase();
+	void EquipRole(int32 RoleID);
 	UPROPERTY() TObjectPtr<UCanvasPanel> Canvas;
 	UPROPERTY() TObjectPtr<UScrollBox> GridScroll;
 	UPROPERTY() TArray<FFieldCatalogEntry> Entries;

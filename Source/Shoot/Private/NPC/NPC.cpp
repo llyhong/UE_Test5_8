@@ -9,6 +9,8 @@
 #include "ShootCharacter.h"
 #include "UI/DialogueWidget.h"
 #include "UI/ShopGrowthWidget.h"
+#include "Game/TutorialTaskManager.h"
+#include "Data/TutorialTaskData.h"
 
 TOptional<EPlayerMenuTab> FNPCProfileRow::ResolvePage(const UObject* Context) const
 {
@@ -159,5 +161,10 @@ bool ANPC::OpenNPCPage(APawn* Interactor)
 		DialogueComponent->CloseDialogue();
 	}
 	UPlayerMenuWidget::OpenForPlayer(PC, Player, static_cast<int32>(Page.GetValue()));
-	return UPlayerMenuWidget::IsOpenForPlayer(PC);
+	const bool bOpened = UPlayerMenuWidget::IsOpenForPlayer(PC);
+	if (bOpened && Page.GetValue() == EPlayerMenuTab::Shop)
+	{
+		ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::OpenShop, INDEX_NONE, this);
+	}
+	return bOpened;
 }

@@ -79,6 +79,8 @@ public:
 	void RefreshKitchenTip(const UDataTable* Table, const UTimeSystem& Clock, bool bPlaying, int32 CleanPlates);
 	void SetKitchenShiftText(const FText& Text);
 	bool ShowDiningHygieneNotice(const FText& Text, float Duration, bool bWarning);
+	/** 右下角新手提示卡（自动收起，不参与 KitchenTip 的轮播覆盖） */
+	bool ShowTutorialTip(const FText& Text, float Duration);
 
 	/** 蓝图实现：显示当前时间（如 17:30）与营业状态（营业中 / 备货中 / 已打烊） */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Shoot|HUD")
@@ -120,6 +122,7 @@ protected:
 	virtual void NativeDestruct() override;
 
 	FTimerHandle HygieneNoticeTimer;
+	FTimerHandle TutorialTipTimer;
 
 	struct FTipHistory
 	{

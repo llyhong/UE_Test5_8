@@ -40,6 +40,12 @@ namespace
 		Property->SetFloatingPointPropertyValue(Property->ContainerPtrToValuePtr<void>(Object), Value);
 	}
 
+	bool ReadBool(const UObject* Object, FName Name)
+	{
+		const FBoolProperty* Property = FindFProperty<FBoolProperty>(Object->GetClass(), Name);
+		return Property ? Property->GetPropertyValue_InContainer(Object) : false;
+	}
+
 	void UpdateVillageNightLighting(UWorld* World, bool bNight)
 	{
 		static TMap<TWeakObjectPtr<UWorld>, bool> NightStates;
@@ -150,11 +156,14 @@ void UStylizedSkyBridge::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 	}
 	if (bVisualsReady)
 	{
-		if (const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetWorld()->GetGameInstance()))
+		if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetWorld()->GetGameInstance()))
 		{
 			if (GI->businessSimulation && GI->businessSimulation->TimeSystem)
 			{
-				UpdateVisuals(*GI->businessSimulation->TimeSystem, DeltaTime);
+				UTimeSystem& Time = *GI->businessSimulation->TimeSystem;
+				// 昼夜蓝图开关同步给 TimeSystem：萤火虫等依赖常亮白天的系统保持一致
+				Time.bAlwaysDaylight = !ReadBool(GetOwner(), TEXT("DayCycleEnabled?"));
+				UpdateVisuals(Time, DeltaTime);
 			}
 		}
 		UpdateVillageNightLighting(GetWorld(),
@@ -190,24 +199,27 @@ void UStylizedSkyBridge::UpdateVisuals(const UTimeSystem& Time, float DeltaTime)
 		return;
 	}
 	UpdateLightingWeatherBlend(Time, DeltaTime);
+	// 昼夜蓝图自带的 DayCycleEnabled? 开关：开启时按经营时钟平滑走过昼夜（太阳角度/天色随之变化），
+	// 关闭时保持原有常亮白天。
+	const bool bDayCycleEnabled = ReadBool(Owner, TEXT("DayCycleEnabled?"));
 	const double HourSinceSunrise = FMath::Fmod(Time.GetCurrentHour() - Time.SunriseHour + 24.0, 24.0);
 	if (Time.bDriveSun)
 	{
-		if (Time.IsNightVisualsForced())
-		{
-			// huanglily：打烊后整场切到深夜（常亮白天也覆盖），让玩家一眼看出今天已结束
-			VisualSkyTime = DayLength + NightLength * 0.5;
-		}
-		else if (Time.bAlwaysDaylight)
-		{
-			// huanglily：常亮白天——天空/太阳/雾固定采样同一天的上午，不再随经营时钟走到夜里
-			VisualSkyTime = DayLength * FMath::Clamp(Time.AlwaysDaylightTimeOfDay, 0.0, 1.0);
-		}
-		else
+		if (bDayCycleEnabled)
 		{
 			VisualSkyTime = HourSinceSunrise < DayHours
 				? HourSinceSunrise / DayHours * DayLength
 				: DayLength + (HourSinceSunrise - DayHours) / (24.0 - DayHours) * NightLength;
+		}
+		else if (Time.IsNightVisualsForced())
+		{
+			// huanglily：打烊后整场切到深夜（常亮白天也覆盖），让玩家一眼看出今天已结束
+			VisualSkyTime = DayLength + NightLength * 0.5;
+		}
+		else
+		{
+			// huanglily：常亮白天——天空/太阳/雾固定采样同一天的上午，不再随经营时钟走到夜里
+			VisualSkyTime = DayLength * FMath::Clamp(Time.AlwaysDaylightTimeOfDay, 0.0, 1.0);
 		}
 	}
 	const float Rain = WeatherBlend.RainStrength;

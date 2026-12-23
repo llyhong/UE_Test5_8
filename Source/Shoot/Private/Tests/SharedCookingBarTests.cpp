@@ -3,8 +3,11 @@
 #include "Machine/SharedCookingBar.h"
 #include "Machine/CookingMachine.h"
 #include "Item/ItemActor.h"
+#include "Item/FoodSpawner.h"
+#include "ShootCharacter.h"
 #include "Game/PlateSystem.h"
 #include "Components/ArrowComponent.h"
+#include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
@@ -168,6 +171,46 @@ bool FSharedCookingBarAssetsTest::RunTest(const FString&)
 		++Count;
 	}
 	TestTrue(TEXT("Actual restaurant recipes were verified"), Count >= 10);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSurfacePickupTest, "Shoot.Gameplay.SharedCookingBar.SurfacePickup",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FSurfacePickupTest::RunTest(const FString&)
+{
+	SharedCookingBarTests::FWorld Fixture;
+	auto* World = Fixture.World;
+	World->InitializeActorsForPlay(FURL());
+	World->SetBegunPlay(true);
+	auto* BarClass = LoadClass<ASharedCookingBar>(nullptr, TEXT("/Game/_Demo/Blueprints/Cooking/Machine/BP_SharedCookingBar.BP_SharedCookingBar_C"));
+	auto* DishClass = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/FriedState/BP_fried_egg.BP_fried_egg_C"));
+	auto* PlayerClass = LoadClass<AShootCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Character/BP_RobotCharacter.BP_RobotCharacter_C"));
+	auto* IngredientClass = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/BP_Egg.BP_Egg_C"));
+	auto* BoxMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/_Other/Model/model/wood_crate__2377.wood_crate__2377"));
+	if (!BarClass || !DishClass || !PlayerClass || !IngredientClass || !BoxMesh) return false;
+
+	auto* Bar = World->SpawnActor<ASharedCookingBar>(BarClass);
+	auto* Dish = World->SpawnActor<AItemActor>(DishClass);
+	if (!TestTrue(TEXT("Finished dish is placed on the shared counter"), Bar->TryPlaceDish(Dish))) return false;
+	const FVector DishSlot = Bar->GetSlotLocation(0);
+	auto* Player = World->SpawnActor<AShootCharacter>(PlayerClass, DishSlot + FVector(105, 0, 0), FRotator(0, 180, 0));
+	if (!TestNotNull(TEXT("Player character spawned"), Player)) return false;
+	TestTrue(TEXT("Dish is reachable from in front of the counter"), Dish->Sphere->IsOverlappingActor(Player));
+	Player->AIPartnerDoInteract();
+	TestTrue(TEXT("Interact takes the dish into the player's hand"), Player->GetPickingItem() == Dish);
+	TestFalse(TEXT("Held dish no longer uses the counter pickup radius"), Dish->UsesSurfacePickup());
+	auto* Box = World->SpawnActor<AFoodSpawner>(FVector(500, 0, 0), FRotator::ZeroRotator);
+	Box->ItemMesh->SetStaticMesh(BoxMesh);
+	Box->SpawnItemActorClass = IngredientClass;
+	Box->RemainingCount = 1;
+	Box->ApplyInteractionScale();
+	const FVector BoxCenter = Box->ItemMesh->Bounds.Origin;
+	auto* BoxPlayer = World->SpawnActor<AShootCharacter>(PlayerClass, BoxCenter + FVector(0, 108, 30), FRotator(0, -90, 0));
+	if (!TestNotNull(TEXT("Player at the crate spawned"), BoxPlayer)) return false;
+	TestTrue(TEXT("Box can be reached from outside its longer side"), Box->Sphere->IsOverlappingActor(BoxPlayer));
+	TestTrue(TEXT("Box line of sight uses the crate instead of its pickup sphere"), BoxPlayer->HasInteractionLineOfSight(Box));
+	BoxPlayer->AIPartnerDoInteract();
+	TestTrue(TEXT("Interact takes the box's ingredient into the player's hand"), BoxPlayer->GetPickingItem() && BoxPlayer->GetPickingItem()->IsA(IngredientClass));
 	return true;
 }
 #endif

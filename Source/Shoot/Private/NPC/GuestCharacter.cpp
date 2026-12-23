@@ -34,6 +34,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Sound/SoundBase.h"
 #include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
 
 AGuestCharacter::AGuestCharacter()
 {
@@ -67,6 +68,21 @@ AGuestCharacter::AGuestCharacter()
 		Page->SetVisibility(false);
 		MenuPages.Add(Page);
 	}
+
+	// 新手引导高亮光圈（脚下金色薄片，和餐桌脏迹高亮同一套基础材质）
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> TintMaterial(
+		TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	TutorialHighlightComp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TutorialHighlightComp"));
+	TutorialHighlightComp->SetupAttachment(RootComponent);
+	TutorialHighlightComp->SetStaticMesh(PageMesh.Object);
+	if (TintMaterial.Succeeded()) TutorialHighlightComp->SetMaterial(0, TintMaterial.Object);
+	TutorialHighlightComp->SetRelativeLocation(FVector(0.f, 0.f, -86.f));
+	TutorialHighlightComp->SetRelativeScale3D(FVector(1.1f, 1.1f, 0.006f));
+	TutorialHighlightComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	TutorialHighlightComp->SetGenerateOverlapEvents(false);
+	TutorialHighlightComp->SetCastShadow(false);
+	TutorialHighlightComp->SetCanEverAffectNavigation(false);
+	TutorialHighlightComp->SetVisibility(false);
 
 	HappyNiagaraComponent = CreateDefaultSubobject<UNiagaraComponent>(TEXT("HappyNiagaraComponent"));
 	HappyNiagaraComponent->SetupAttachment(RootComponent);
@@ -512,6 +528,21 @@ void AGuestCharacter::SetSeatedPinned(bool bPinned)
 
 		// 慌乱期间仍需 Tick 抖动；平时关闭避免空跑
 		SetActorTickEnabled(PanicRemainingSeconds > 0.f);
+	}
+}
+
+void AGuestCharacter::SetTutorialHighlight(bool bEnable, float Pulse)
+{
+	if (!TutorialHighlightComp) return;
+	TutorialHighlightComp->SetVisibility(bEnable);
+	if (!bEnable) return;
+	TutorialHighlightComp->SetRelativeScale3D(FVector(1.1f, 1.1f, 0.006f) * FMath::Max(0.5f, Pulse));
+	UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(TutorialHighlightComp->GetMaterial(0));
+	if (!MID) MID = TutorialHighlightComp->CreateAndSetMaterialInstanceDynamic(0);
+	if (MID)
+	{
+		MID->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, 0.78f, 0.22f));
+		MID->SetScalarParameterValue(TEXT("Roughness"), 0.3f);
 	}
 }
 
@@ -1116,6 +1147,7 @@ bool AGuestCharacter::CollectTableBill(AShootCharacter* Player)
 	const UOrderHandle* Bill = TableBill;
 	TableBill = nullptr;
 	GI->curLevelBP->SettleTableOrder(Bill, Bill->OrderData, BillStreak);
+	ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::CollectBill, -1, this);
 	PlayPendingSettlementFeedback();
 	StartLeaving();
 	return true;

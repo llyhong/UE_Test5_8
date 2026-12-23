@@ -23,7 +23,6 @@
 class AItemActor;
 class AStorageWarehouse;
 class APlayerController;
-class UCharacterSelectWidget;
 
 /**
  * 
@@ -48,6 +47,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Gameplay")
 	FPlayerInfo playerInfo;
 	void Init() override;
+	void Shutdown() override;
 	FPlayerInfo CreateDefaultPlayerInfo();
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Gameplay")
 	void NewGameData();
@@ -69,21 +69,20 @@ public:
 		meta = (RequiredAssetDataTags = "RowStructure=/Script/Shoot.RoleInfo"))
 	TObjectPtr<UDataTable> RoleInfoTable = nullptr;
 
-	/** 进入哪个地图时弹出选角界面（默认主关卡 Kitchen_New） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Role")
-	FName CharacterSelectMapName = TEXT("Kitchen_New");
+	static constexpr int32 StarterRoleID = 1;
 
-	/** 是否启用选角流程（关闭后直接沿用存档/默认外观进关卡） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Role")
-	bool bEnableCharacterSelect = true;
-
-	/** 当前选择的角色（DT_CharacterRoles 的 ModelID）；0 表示尚未选择 */
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Role")
-	int32 SelectedRoleID = 0;
+	int32 SelectedRoleID = StarterRoleID;
 
-	/** 本会话是否已经选过角色（加载菜单地图时重置，用于避免在关卡间往返时反复弹窗） */
-	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Role")
-	bool bRoleSelectedThisSession = false;
+	/** Returns an empty reason when the role is available to the player. */
+	FText GetRoleLockedReason(int32 RoleID) const;
+
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Role")
+	bool UnlockRole(int32 RoleID);
+
+	UFUNCTION(BlueprintCallable, Category = "Shoot|Role")
+	bool TrySelectRole(int32 RoleID);
+
 
 	/** 按 ModelID 查角色配置；找不到返回 false */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Role")
@@ -97,21 +96,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Role")
 	int32 GetNextSelectableRoleID(int32 AfterRoleID) const;
 
-	/** 打开选角界面（为本地玩家 0 创建；已打开时忽略） */
-	UFUNCTION(BlueprintCallable, Category = "Shoot|Role")
-	void ShowCharacterSelect();
-
-	/** 确认角色：写入存档 + 应用外观到场上所有本地玩家 + 关闭界面并恢复输入 */
-	UFUNCTION(BlueprintCallable, Category = "Shoot|Role")
-	void ConfirmRoleSelection(int32 RoleID);
-
-	/** 把当前选中角色的外观应用到所有本地玩家的 Pawn（选角确认 / 手动刷新用） */
+	/** Applies the selected appearance to local player pawns. */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Role")
 	void ApplyRoleToLocalPlayers();
 
-	/** 当前打开中的选角界面（无则 nullptr） */
-	UPROPERTY(Transient, BlueprintReadOnly, Category = "Shoot|Role")
-	TObjectPtr<UCharacterSelectWidget> CharacterSelectWidget;
 
 	/** 本地联机（分屏）：确保本地玩家数达到 DesiredCount。
 	 *  新增玩家立即获得 pawn（按 PlayerStart 顺序轮流分配出生点，避免叠在一起）。
@@ -379,6 +367,8 @@ public:
 private:
 	// 仅实际运行过开始菜单的会话允许延续正式经营进度。
 	bool bEnteredFromStartMenu = false;
+	bool bInitializingNewGame = false;
+	void SaveKitchenBeforeWorldTearDown(UWorld* World);
 	// 单调时钟仅用于本次进程，不写入存档。
 	TMap<FString, double> WildPlantSnapshotTimes;
 	int32 ActiveWildHarvestTransactions = 0;
@@ -386,13 +376,7 @@ private:
 	void RefreshWildPlantRegrowSnapshots();
 	void RestoreCurrentWorldWildPlants();
 
-	// ========== 选角（等待本地玩家控制器就绪后再弹界面） ==========
-	/** 世界切换回调（PIE 复制世界不会触发 PostLoadMapWithWorld，须走此入口）：
-	 *  进入主关卡时弹出选角；回到登录 / 菜单地图时重置本会话标记 */
 	virtual void OnWorldChanged(UWorld* OldWorld, UWorld* NewWorld) override;
-	void TryShowCharacterSelect();
-	FTimerHandle CharacterSelectTimerHandle;
-	int32 CharacterSelectAttempts = 0;
 
 	bool IsMultiPlayerState = false;
 	

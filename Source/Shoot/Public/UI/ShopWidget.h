@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "CommonActivatableWidget.h"
 #include "Game/EconomySystem.h"
 #include "ShopWidget.generated.h"
 
@@ -15,7 +15,7 @@ class AShootCharacter;
  * 蓝图用 GetShopItems() 生成商品条目，对每个商品调用 BuyShopItem(ItemID) 完成购买。
  */
 UCLASS()
-class SHOOT_API UShopWidget : public UUserWidget
+class SHOOT_API UShopWidget : public UCommonActivatableWidget
 {
 	GENERATED_BODY()
 

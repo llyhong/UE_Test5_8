@@ -29,7 +29,8 @@ namespace
 		// Preserve loose teaching ingredients and cooked products, not scenery,
 		// plant fruit attached to plants, empty plates, or dishes already served.
 		return IsValid(Item) && !Item->IsActorBeingDestroyed() && !Cast<AFoodSpawner>(Item) && !Cast<AOutdoorBasket>(Item)
-			&& !Item->bIsDirtyPlate && (Item->IsFinishedMeal() || Item->GetItemID() == 0 || Item->GetItemID() == 2 || ((Item->GetItemID() == 10 || Item->GetItemID() == 11) && Item->bPickable));
+			&& !Item->bIsDirtyPlate && (Item->IsFinishedMeal() || Item->GetItemID() == 0 || Item->GetItemID() == 2
+				|| (Item->bPickable && (Item->bCanStoreInBasket || Item->GetItemID() == 10 || Item->GetItemID() == 11)));
 	}
 	FString MapKey(const UWorld* World)
 	{
@@ -40,13 +41,18 @@ namespace
 void ATutorialTaskManager::CaptureTutorialState()
 {
 	UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
-	if (bRestoring || !GI || !GI->curSaveGameData || AppliedSave.Get() != GI->curSaveGameData
-		|| AppliedDay < 2 || AppliedDay > 3 || AppliedDay != GetCurrentDay() || ActiveTasks.IsEmpty()) return;
-	FTutorialDaySave& Day = GI->curSaveGameData->TutorialDays.FindOrAdd(AppliedDay);
-	for (const FActiveTask& Task : ActiveTasks) Day.Steps.Add(Task.Row.StepOrder, Task.Progress);
-	if (const UTimeSystem* TS = GetTimeSystem()) Day.bOpened |= TS->IsBusinessOpen();
+	if (bRestoring || !GI || !GI->curSaveGameData || AppliedSave.Get() != GI->curSaveGameData) return;
+	const int32 CurrentDay = GetCurrentDay();
+	const bool bSaveTutorial = AppliedDay == CurrentDay && AppliedDay >= 2 && AppliedDay <= 4 && !ActiveTasks.IsEmpty();
+	if (!bSaveTutorial && !ShopGrowth::IsKitchen(this)) return;
+	if (bSaveTutorial)
+	{
+		FTutorialDaySave& Day = GI->curSaveGameData->TutorialDays.FindOrAdd(AppliedDay);
+		for (const FActiveTask& Task : ActiveTasks) Day.Steps.Add(Task.Row.StepOrder, Task.Progress);
+		if (const UTimeSystem* TS = GetTimeSystem()) Day.bOpened |= TS->IsBusinessOpen();
+	}
 	FTutorialWorldSave Snapshot;
-	Snapshot.Day = AppliedDay;
+	Snapshot.Day = CurrentDay;
 	Snapshot.Map = MapKey(GetWorld());
 	for (TActorIterator<AStorageWarehouse> It(GetWorld()); It; ++It)
 	{
@@ -106,7 +112,7 @@ void ATutorialTaskManager::RestoreTutorialState()
 	UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
 	if (!GI || !GI->curSaveGameData) return;
 	const FTutorialWorldSave& Snapshot = GI->curSaveGameData->TutorialWorld;
-	if (Snapshot.Day != AppliedDay || Snapshot.Map != MapKey(GetWorld()) || Snapshot.Day < 2 || Snapshot.Day > 3) return;
+	if (Snapshot.Day != AppliedDay || Snapshot.Map != MapKey(GetWorld())) return;
 	TGuardValue<bool> Restoring(bRestoring, true);
 	TArray<AShootCharacter*> Players;
 	for (TActorIterator<AShootCharacter> It(GetWorld()); It; ++It) Players.Add(*It);

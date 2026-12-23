@@ -107,6 +107,12 @@ class SHOOT_API UMySaveGame : public USaveGame
 	bool bSpareMealTipShown = false;
 	UPROPERTY(SaveGame)
 	bool bEveningOrchardTipShown = false;
+	/** 第二天采集 6 个番茄后右下角背包提示只弹一次 */
+	UPROPERTY(SaveGame)
+	bool bDay2BackpackTipShown = false;
+	/** 第四天营业出现污迹时右下角提示只弹一次 */
+	UPROPERTY(SaveGame)
+	bool bDay4MessTipShown = false;
 
 	/** 食物箱剩余数量持久化：键 = 箱子 ActorGuid 字符串，值 = 剩余可生成数量。跨存档持久化。 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Spawner")
@@ -136,6 +142,9 @@ class SHOOT_API UMySaveGame : public USaveGame
 	/** 玩家选择的角色（DT_CharacterRoles 的 ModelID）；0 表示尚未选择 */
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Role")
 	int32 SelectedRoleID = 0;
+
+	UPROPERTY(SaveGame)
+	TArray<int32> UnlockedRoleIDs;
 
 	// Daily restaurant records and progression.
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Season")

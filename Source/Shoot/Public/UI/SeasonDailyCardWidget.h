@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "CommonActivatableWidget.h"
 #include "Styling/SlateBrush.h"
 #include "Game/SeasonSystem.h"
 #include "SeasonDailyCardWidget.generated.h"
@@ -34,7 +34,7 @@ class APlayerController;
  * 其它日结卡仍从右侧滑出、7 秒后淡出。
  */
 UCLASS()
-class SHOOT_API USeasonDailyCardWidget : public UUserWidget
+class SHOOT_API USeasonDailyCardWidget : public UCommonActivatableWidget
 {
 	GENERATED_BODY()
 
@@ -56,6 +56,7 @@ public:
 
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 	virtual void NativeDestruct() override;
+	virtual UWidget* NativeGetDesiredFocusTarget() const override;
 
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;

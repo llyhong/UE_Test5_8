@@ -247,6 +247,7 @@ void URecipeBookWidget::ToggleForPlayer(APlayerController* PC)
 	Book->HudMask = ModalHud::Hide(*Book);
 	Book->FrameStation();
 	Book->Refresh();
+	Book->ActivateWidget();
 	Book->SetUIInputEnabled(true);
 }
 
@@ -945,8 +946,7 @@ void URecipeBookWidget::SetUIInputEnabled(bool bEnabled)
 	}
 	else
 	{
-		PC->SetInputMode(FInputModeGameOnly());
-		PC->bShowMouseCursor = false;
+		MenuNavigation::RestoreGameInput(*this, false);
 	}
 }
 
@@ -983,8 +983,7 @@ void URecipeBookWidget::NativeDestruct()
 	if (APlayerController* PC = OwnerController.Get())
 	{
 		ActiveBooks.Remove(TWeakObjectPtr<APlayerController>(PC));
-		PC->SetInputMode(FInputModeGameOnly());
-		PC->bShowMouseCursor = false;
+		if (IsActivated()) MenuNavigation::RestoreGameInput(*this, false);
 	}
 	Super::NativeDestruct();
 }

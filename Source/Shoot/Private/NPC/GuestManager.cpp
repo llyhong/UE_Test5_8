@@ -697,6 +697,10 @@ void AGuestManager::ShowBusinessSign(bool bOpen)
 		return;
 	}
 
+	bWaitingForOpeningSign = bOpen;
+	const float SignDuration = FMath::Max(BusinessSignSeconds, 0.1f);
+	BusinessSignDuration = SignDuration;
+	BusinessSignStartedAt = World->GetTimeSeconds();
 	for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
 	{
 		APlayerController* PC = It->Get();
@@ -709,7 +713,7 @@ void AGuestManager::ShowBusinessSign(bool bOpen)
 		{
 			continue;
 		}
-		Sign->InitializeSign(bOpen, BusinessSignSeconds, BusinessOpenText, BusinessClosedText,
+		Sign->InitializeSign(bOpen, SignDuration, BusinessOpenText, BusinessClosedText,
 			BusinessOpenDescription, BusinessClosedDescription,
 			bOpen ? BusinessOpenSound : BusinessClosedSound, BusinessSignSoundVolume, BusinessSigns.IsEmpty());
 		Sign->AddToPlayerScreen(100);
@@ -720,11 +724,37 @@ void AGuestManager::ShowBusinessSign(bool bOpen)
 		BusinessSigns.Add(Sign);
 	}
 	World->GetTimerManager().SetTimer(BusinessSignTimerHandle,
-		this, &AGuestManager::HideBusinessSign, FMath::Max(BusinessSignSeconds, 0.1f), false);
+		this, &AGuestManager::FinishBusinessSign, SignDuration, false);
+}
+
+float AGuestManager::GetBusinessSignRemainingSeconds() const
+{
+	if (BusinessSigns.IsEmpty() || BusinessSignDuration <= 0.f || BusinessSignStartedAt < 0.f
+		|| !GetWorld())
+	{
+		return 0.f;
+	}
+	return FMath::Max(0.f, BusinessSignDuration - (GetWorld()->GetTimeSeconds() - BusinessSignStartedAt));
+}
+
+void AGuestManager::FinishBusinessSign()
+{
+	const bool bWasOpen = bWaitingForOpeningSign;
+	const bool bResumeAdmissions = bWasOpen && !bSpawningPaused;
+	HideBusinessSign();
+	if (const UTimeSystem* TS = BoundTimeSystem.Get();
+		bResumeAdmissions && TS && TS->IsBusinessOpen() && !TS->IsWaitingForCheckout())
+	{
+		ResumeSpawning();
+	}
+	OnBusinessSignFinished.Broadcast(bWasOpen);
 }
 
 void AGuestManager::HideBusinessSign()
 {
+	bWaitingForOpeningSign = false;
+	BusinessSignStartedAt = -1.f;
+	BusinessSignDuration = 0.f;
 	if (UWorld* World = GetWorld())
 	{
 		World->GetTimerManager().ClearTimer(BusinessSignTimerHandle);
@@ -921,6 +951,8 @@ AGuestCharacter* AGuestManager::SpawnGuest()
 
 AGuestCharacter* AGuestManager::SpawnGuestById(FName GuestProfileId)
 {
+	if (bWaitingForOpeningSign) return nullptr;
+
 	const ATutorialTaskManager* DayTwoLesson = nullptr;
 	for (TActorIterator<ATutorialTaskManager> It(GetWorld()); It; ++It)
 	{
@@ -1327,6 +1359,13 @@ void AGuestManager::PauseSpawning()
 
 void AGuestManager::ResumeSpawning()
 {
+	if (bWaitingForOpeningSign)
+	{
+		// Defer the requested resume until the opening sign clears.
+		bSpawningPaused = false;
+		return;
+	}
+
 	PauseSpawning();
 	UTimeSystem* TS = BindBusiness();
 	UWorld* World = GetWorld();
@@ -1596,6 +1635,7 @@ void AGuestManager::OnBusinessOpenChanged(bool bOpen)
 	{
 		// 新一次营业的首客不应被上一日离场冷却延后。
 		LastGuestLeaveWorldTime = -1.0;
+		PauseSpawning();
 		// 开门营业：恢复自动生成客人（前提是 bAutoSpawn 开启）
 		ResumeSpawning();
 		// 新一天开始：清掉上一日残留的打烊收尾状态

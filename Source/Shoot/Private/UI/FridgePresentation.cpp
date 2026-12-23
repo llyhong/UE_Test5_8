@@ -1,4 +1,5 @@
 #include "UI/KitchenFridgeWidget.h"
+#include "UI/MenuNavigation.h"
 #include "ShootCharacter.h"
 #include "Machine/StorageWarehouse.h"
 #include "Camera/CameraActor.h"
@@ -19,6 +20,7 @@ namespace
 	constexpr float ShutSeconds = .27f;
 	constexpr float ReturnSeconds = .22f;
 	constexpr float ArmLength = 70.f;
+	constexpr float ApproachDistance = 38.f;
 }
 
 void UKitchenFridgeWidget::PrepareCamera(AShootCharacter& Character)
@@ -26,27 +28,28 @@ void UKitchenFridgeWidget::PrepareCamera(AShootCharacter& Character)
 	auto* PC = GetOwningPlayer();
 	auto* Fridge = Character.ActiveFridge.Get();
 	PreviousTarget = PC->GetViewTarget();
-	FVector Eye;
-	FRotator Facing;
-	PC->GetPlayerViewPoint(Eye, Facing);
-	StartView = FTransform(Facing, Eye);
+	auto* Mesh = Fridge->WarehouseMesh.Get();
+	ModelTransform = Mesh->GetComponentTransform();
+	const FVector LocalFront = Fridge->FridgeFrontDirection.GetSafeNormal2D(UE_SMALL_NUMBER, FVector::YAxisVector);
+	const FBox Bounds = Mesh->GetStaticMesh() ? Mesh->GetStaticMesh()->GetBoundingBox()
+		: FBox(FVector(-39,-36,0), FVector(39,42,179));
+	const float FrontDepth = FVector::DotProduct(Bounds.GetExtent(), LocalFront.GetAbs());
+	FVector LocalSurface = Bounds.GetCenter() + LocalFront * FrontDepth;
+	LocalSurface.Z = FMath::Lerp(Bounds.Min.Z, Bounds.Max.Z, .57f);
+	const FVector Surface = ModelTransform.TransformPosition(LocalSurface);
+	const FVector Normal = ModelTransform.TransformVector(LocalFront).GetSafeNormal2D(UE_SMALL_NUMBER, FVector::YAxisVector);
+	const FRotator Facing = (-Normal).Rotation();
+	NearViewLocation = Surface + Normal * ArmLength;
+	StartViewLocation = NearViewLocation + Normal * ApproachDistance;
+
 	FActorSpawnParameters Spawn;
 	Spawn.Owner = &Character;
 	Spawn.ObjectFlags |= RF_Transient;
-	Camera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), Eye, Facing, Spawn);
+	Camera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), StartViewLocation, Facing, Spawn);
 	if (!Camera.IsValid()) return;
 	auto* Lens = Camera->GetCameraComponent();
 	Lens->SetConstraintAspectRatio(false);
 	if (PC->PlayerCameraManager) Lens->SetFieldOfView(PC->PlayerCameraManager->GetFOVAngle());
-	auto* Mesh = Fridge->WarehouseMesh.Get();
-	ModelTransform = Mesh->GetComponentTransform();
-	// The refrigerator front is local +Y. Measure the final 70 cm in world space.
-	const FBox Bounds = Mesh->GetStaticMesh() ? Mesh->GetStaticMesh()->GetBoundingBox()
-		: FBox(FVector(-39,-36,0), FVector(39,42,179));
-	const FVector Surface = ModelTransform.TransformPosition(FVector(Bounds.GetCenter().X, Bounds.Max.Y,
-		FMath::Lerp(Bounds.Min.Z, Bounds.Max.Z, .57f)));
-	const FVector Normal = ModelTransform.TransformVector(FVector::YAxisVector).GetSafeNormal();
-	NearView = FTransform((-Normal).Rotation(), Surface + Normal * ArmLength);
 	PC->SetViewTarget(Camera.Get());
 	Character.GetCharacterMovement()->StopMovementImmediately();
 
@@ -117,7 +120,7 @@ void UKitchenFridgeWidget::BeginReturn()
 	Panel->SetVisibility(ESlateVisibility::Collapsed);
 	Backdrop->SetVisibility(ESlateVisibility::Collapsed);
 	RevealModels();
-	if (Camera.IsValid()) ReturnStart = Camera->GetActorTransform();
+	if (Camera.IsValid()) ReturnStartLocation = Camera->GetActorLocation();
 }
 
 void UKitchenFridgeWidget::AdvancePresentation(float DeltaTime)
@@ -135,9 +138,7 @@ void UKitchenFridgeWidget::AdvancePresentation(float DeltaTime)
 	if (Phase == EPhase::Approach)
 	{
 		const float A = FMath::SmoothStep(0.f, ApproachSeconds, Elapsed);
-		FTransform View;
-		View.Blend(StartView, NearView, A);
-		Camera->SetActorTransform(View);
+		Camera->SetActorLocation(FMath::Lerp(StartViewLocation, NearViewLocation, A));
 		if (SwingDoor.IsValid())
 		{
 			const FVector Hinge(37,37,0);
@@ -157,6 +158,7 @@ void UKitchenFridgeWidget::AdvancePresentation(float DeltaTime)
 		Refresh();
 		Backdrop->SetVisibility(ESlateVisibility::HitTestInvisible);
 		Panel->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+		ActivateWidget();
 		GetOwningPlayer()->bShowMouseCursor = true;
 	}
 	else if (Phase == EPhase::Shutting)
@@ -168,9 +170,8 @@ void UKitchenFridgeWidget::AdvancePresentation(float DeltaTime)
 	}
 	else if (Phase == EPhase::Return)
 	{
-		FTransform View;
-		View.Blend(ReturnStart, StartView, FMath::SmoothStep(0.f, ReturnSeconds, Elapsed));
-		Camera->SetActorTransform(View);
+		const float A = FMath::SmoothStep(0.f, ReturnSeconds, Elapsed);
+		Camera->SetActorLocation(FMath::Lerp(ReturnStartLocation, StartViewLocation, A));
 		if (Elapsed >= ReturnSeconds) Player->CloseFridge();
 	}
 }
@@ -185,8 +186,7 @@ void UKitchenFridgeWidget::RestoreScene()
 	{
 		if (Camera.IsValid() && PC->GetViewTarget() == Camera.Get())
 			PC->SetViewTarget(PreviousTarget.IsValid() ? PreviousTarget.Get() : PC->GetPawn());
-		PC->SetInputMode(FInputModeGameOnly());
-		PC->bShowMouseCursor = bPreviousCursor;
+		MenuNavigation::RestoreGameInput(*this, bPreviousCursor);
 	}
 	if (Camera.IsValid()) Camera->Destroy();
 }

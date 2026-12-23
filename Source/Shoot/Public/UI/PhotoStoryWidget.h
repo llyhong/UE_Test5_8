@@ -1,7 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "CommonActivatableWidget.h"
 #include "Game/PhotoStory.h"
 #include "Data/TutorialSpotlight.h"
 #include "PhotoStoryWidget.generated.h"
@@ -20,7 +20,7 @@ struct FPhotoLine
 };
 
 UCLASS()
-class SHOOT_API UPhotoStoryWidget : public UUserWidget
+class SHOOT_API UPhotoStoryWidget : public UCommonActivatableWidget
 {
 	GENERATED_BODY()
 
@@ -30,7 +30,6 @@ public:
 	void Stop();
 
 protected:
-	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& Geometry, float Delta) override;
 	virtual FReply NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event) override;

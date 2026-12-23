@@ -3,16 +3,36 @@
 #include "Blueprint/UserWidget.h"
 #include "Brushes/SlateNoResource.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
+#include "CommonActivatableWidget.h"
 #include "Components/Button.h"
 #include "Components/ButtonSlot.h"
 #include "Components/Image.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/Texture2D.h"
 #include "Framework/Application/SlateApplication.h"
+#include "GameFramework/PlayerController.h"
+#include "Input/CommonUIActionRouterBase.h"
 
 
 namespace MenuNavigation
 {
+	void RestoreGameInput(UCommonActivatableWidget& Widget, bool bShowCursor)
+	{
+		const bool bWasActivated = Widget.IsActivated();
+		Widget.DeactivateWidget();
+		if (APlayerController* PC = Widget.GetOwningPlayer())
+		{
+			if (auto* Router = UCommonUIActionRouterBase::Get(Widget);
+				bWasActivated && Router && Router->GetActiveInputMode() == ECommonInputMode::Menu)
+			{
+				// An inactive screen can remain in the viewport and retain the router's last menu config.
+				Router->SetActiveUIInputConfig(FUIInputConfig(ECommonInputMode::All, EMouseCaptureMode::NoCapture), &Widget);
+			}
+			PC->SetInputMode(FInputModeGameOnly());
+			PC->bShowMouseCursor = bShowCursor;
+		}
+	}
+
 	static FLinearColor Color(const TCHAR* Hex)
 	{
 		return FLinearColor::FromSRGBColor(FColor::FromHex(Hex));
@@ -20,7 +40,8 @@ namespace MenuNavigation
 
 	UImage* Image(UWidgetTree* Tree, const TCHAR* Asset, float Size)
 	{
-		const FString Path = FString::Printf(TEXT("/Game/UI/Navigation/%s.%s"), Asset, Asset);
+		const FString Path = Asset[0] == TEXT('/') ? FString(Asset)
+			: FString::Printf(TEXT("/Game/UI/Navigation/%s.%s"), Asset, Asset);
 		auto* Icon = Tree->ConstructWidget<UImage>();
 		FSlateBrush Brush;
 		Brush.SetResourceObject(LoadObject<UTexture2D>(nullptr, *Path));

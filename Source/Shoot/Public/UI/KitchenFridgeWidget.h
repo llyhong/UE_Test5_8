@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Blueprint/UserWidget.h"
+#include "CommonActivatableWidget.h"
 #include "Components/Button.h"
 #include "KitchenFridgeWidget.generated.h"
 
@@ -22,7 +22,7 @@ public:
 };
 
 UCLASS()
-class UKitchenFridgeWidget : public UUserWidget
+class UKitchenFridgeWidget : public UCommonActivatableWidget
 {
 	GENERATED_BODY()
 public:
@@ -71,7 +71,8 @@ private:
 	TWeakObjectPtr<AActor> PreviousTarget;
 	TWeakObjectPtr<class UStaticMeshComponent> SwingDoor;
 	TWeakObjectPtr<class UStaticMeshComponent> CasePreview;
-	FTransform StartView, NearView, ReturnStart, ModelTransform;
+	FTransform ModelTransform;
+	FVector StartViewLocation, NearViewLocation, ReturnStartLocation;
 	TArray<TWeakObjectPtr<AActor>> HiddenForFridge;
 	void HideForViewer(AActor* Actor);
 	void RevealModels();

@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "CommonActivatableWidget.h"
 #include "Dialogue/DialogueDefinitions.h"
 #include "DialogueWidget.generated.h"
 
@@ -16,11 +16,13 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnDialogueButtonClicked, int32, But
  * “取消”按钮直接传 DIALOGUE_CLOSE_BUTTON_ID(-1) 即可关闭对话。
  */
 UCLASS()
-class SHOOT_API UDialogueWidget : public UUserWidget
+class SHOOT_API UDialogueWidget : public UCommonActivatableWidget
 {
 	GENERATED_BODY()
 
 public:
+	virtual TOptional<FUIInputConfig> GetDesiredInputConfig() const override;
+
 	/** 用对话数据填充界面。蓝图实现以创建 / 刷新标题、正文与按钮 */
 	UFUNCTION(BlueprintImplementableEvent, Category = "Shoot|Dialogue")
 	void SetupDialogue(const FDialogueData& Data);

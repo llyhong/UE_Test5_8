@@ -210,6 +210,8 @@ void UTimeSystem::UpdateBusinessState()
 	if (!bEndOfDayReached && !bWaitingForCheckout && bBusinessClosedForDay && !bIsBusinessOpen && GetCurrentHour() >= CloseHour - 0.01f)
 	{
 		bNightVisualsForced = true;
+		// 到点无客情况下本就未开过门：也要弹 CLOSED 翻牌，等翻牌结束才结算
+		OnBusinessOpenChanged.Broadcast(false);
 		FinishDayAfterCheckout();
 	}
 
@@ -229,12 +231,21 @@ bool UTimeSystem::HasUnfinishedGuests() const
 	{
 		const AGuestCharacter* Guest = *It;
 		if (!IsValid(Guest)) continue;
-		// 等结账（已上菜、账单未收）
-		if (Guest->HasUnpaidBill()) return true;
-		// 已接待但还没上完菜 / 还在进食：和 GuestManager 的打烊保留条件保持一致
-		if (Guest->GuestState == EGuestState::WaitingFood
-			|| Guest->GuestState == EGuestState::Eating
-			|| Guest->CurrentOrder != nullptr) return true;
+		// 到 9 点打烊时，只要还有“已经被接待进入店里”的客人，就不弹结算界面；
+		// 包括刚进门、带位中、已入座、等餐、进食、等结账等所有在场状态，
+		// 排除门外排队 / 等招呼，以及正在离场 / 已销毁的客人。
+		const EGuestState State = Guest->GuestState;
+		if (State == EGuestState::Waiting || State == EGuestState::AwaitingHost
+			|| State == EGuestState::Leaving || State == EGuestState::Dead) continue;
+		if (Guest->HasUnpaidBill() || Guest->CurrentOrder != nullptr || Guest->SeatActor != nullptr
+			|| State == EGuestState::WalkingIn || State == EGuestState::FollowingHost
+			|| State == EGuestState::Seated || State == EGuestState::WaitingOrder
+			|| State == EGuestState::WaitingFood || State == EGuestState::Eating
+			|| State == EGuestState::ReadingMenu || State == EGuestState::PullingChair
+			|| State == EGuestState::WalkingToCashier || State == EGuestState::WaitingToPay)
+		{
+			return true;
+		}
 	}
 	return false;
 }
@@ -306,11 +317,11 @@ void UTimeSystem::EnterCheckoutHold()
 	bWaitingForCheckout = true;
 	// 冻结经营时钟，但保持 bIsBusinessOpen：灯 / HUD / 客人流转都还在营业态
 	bPausedState = true;
-	UE_LOG(LogTemp, Warning, TEXT("[TimeSystem] 还有客人未接待完（等餐/进食/等结账）：保持营业中，等上完菜并收完钱才真正打烊"));
+	UE_LOG(LogTemp, Warning, TEXT("[TimeSystem] 店内还有已接待的客人：保持营业中，不弹打烊结算，等客人全部离店后才真正打烊"));
 	if (GEngine)
 	{
 		GEngine->AddOnScreenDebugMessage(-1, 6.f, FColor::Yellow,
-			TEXT("[营业] 还有客人没接待完 —— 上完菜、收完钱才真正打烊"));
+			TEXT("[营业] 店内还有客人 —— 请完成接待，客人全部离店后才打烊结算"));
 	}
 }
 
@@ -344,8 +355,8 @@ void UTimeSystem::CloseBusiness()
 		return;
 	}
 
-	// 还有客人没接待完（等餐 / 进食 / 等结账）：不关店、不熄灯、不弹打烊 UI，
-	// 等全部上完菜并收完钱，再由 Tick 调 ReallyCloseBusiness
+	// 店内还有已接待进入的客人：不关店、不熄灯、不弹打烊翻牌与结算界面，
+	// 等客人全部离店后，再由 Tick 调 ReallyCloseBusiness
 	if (HasUnfinishedGuests())
 	{
 		EnterCheckoutHold();

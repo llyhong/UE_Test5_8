@@ -110,6 +110,7 @@ const TCHAR* UPlayerMenuWidget::GetTabLabel(int32 TabIndex)
 	case EPlayerMenuTab::Growth: return TEXT("小店成长铺");
 	case EPlayerMenuTab::Ingredients: return TEXT("食材图鉴");
 	case EPlayerMenuTab::Recipes: return TEXT("食谱图鉴");
+	case EPlayerMenuTab::Roles: return TEXT("角色");
 	default:                     return TEXT("");
 	}
 }
@@ -185,13 +186,19 @@ void UPlayerMenuWidget::NativeDestruct()
 	// 注意：不要在这里清空页面的关闭回调——回调可能正在执行（页面关闭按钮 → 菜单关闭 → 析构）
 	if (UShopScreenWidget* Shop = ShopPage)
 	{
+		Shop->DeactivateWidget();
 		Shop->RemoveFromParent();
 	}
 	if (UShopGrowthWidget* Growth = GrowthPage)
 	{
 		Growth->SetHostedVisible(false);
 	}
-	SetMenuInputEnabled(false);
+	if (Guide) Guide->DeactivateWidget();
+	if (bOpen)
+	{
+		bOpen = false;
+		SetMenuInputEnabled(false);
+	}
 	Super::NativeDestruct();
 }
 
@@ -244,7 +251,9 @@ TSharedRef<SWidget> UPlayerMenuWidget::RebuildWidget()
 	TabButtons.Reset();
 	TabIcons.Reset();
 	TabRules.Reset();
-	const TCHAR* Art[] = {TEXT("Store"), TEXT("Growth"), TEXT("Ingredients"), TEXT("Recipes")};
+	const TCHAR* Art[] = {TEXT("Store"), TEXT("Growth"), TEXT("Ingredients"), TEXT("Recipes"),
+		TEXT("/Game/_Demo/Textures/ICON/T_UI_ChefHat.T_UI_ChefHat")};
+	static_assert(UE_ARRAY_COUNT(Art) == static_cast<int32>(EPlayerMenuTab::Count));
 	auto* Strip = WidgetTree->ConstructWidget<UBorder>();
 	Strip->SetBrush(FSlateRoundedBoxBrush(MenuColor(TEXT("F7EFD8")), 18.f));
 	Strip->SetVisibility(ESlateVisibility::HitTestInvisible);
@@ -316,7 +325,7 @@ TSharedRef<SWidget> UPlayerMenuWidget::RebuildWidget()
 	// 第一次构建时没有开着的页签，等 Open 再刷新
 	RefreshTabVisuals();
 
-	return Root->TakeWidget();
+	return Super::RebuildWidget();
 }
 
 void UPlayerMenuWidget::Open(int32 TabIndex)
@@ -331,19 +340,20 @@ void UPlayerMenuWidget::Open(int32 TabIndex)
 		// 下面的点击继续落到托管页面的控件上
 		AddToViewport(120);
 	}
+	if (!IsInViewport()) return;
 	// 自身不参与命中测试：菜单只提供页签条 / 箭头 / 关闭这几个按钮，
 	// 空白处的点击必须能落到下面托管页面的控件上（商城里的设备 / 食材页签等）
 	SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 	bOpen = true;
-
-	ShowCurrentPage();
-	RefreshTabVisuals();
 
 	APlayerController* PC = OwnerController.Get();
 	if (PC)
 	{
 		bPreviousCursor = PC->bShowMouseCursor;
 	}
+	ActivateWidget();
+	ShowCurrentPage();
+	RefreshTabVisuals();
 	SetMenuInputEnabled(true);
 }
 
@@ -357,6 +367,7 @@ void UPlayerMenuWidget::Close()
 
 	if (UShopScreenWidget* Shop = ShopPage)
 	{
+		Shop->DeactivateWidget();
 		Shop->SetVisibility(ESlateVisibility::Collapsed);
 		Shop->RemoveFromParent();
 	}
@@ -364,6 +375,7 @@ void UPlayerMenuWidget::Close()
 	{
 		Growth->SetHostedVisible(false);
 	}
+	if (Guide) Guide->DeactivateWidget();
 
 	SetMenuInputEnabled(false);
 	RemoveFromParent();
@@ -475,9 +487,14 @@ void UPlayerMenuWidget::ShowCurrentPage()
 			ShopPage->AddToViewport(20);
 		}
 		ShopPage->SetVisibility(bShopTab ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-		if (bShopTab)
+		if (bShopTab && ShopPage->IsInViewport())
 		{
 			ShopPage->Refresh();
+			ShopPage->ActivateWidget();
+		}
+		else
+		{
+			ShopPage->DeactivateWidget();
 		}
 	}
 	if (IsValid(GrowthPage))
@@ -486,12 +503,22 @@ void UPlayerMenuWidget::ShowCurrentPage()
 	}
 
 	const bool bRecipes = CurrentTab == static_cast<int32>(EPlayerMenuTab::Recipes);
-	const bool bGuide = bRecipes || CurrentTab == static_cast<int32>(EPlayerMenuTab::Ingredients);
+	const bool bRoles = CurrentTab == static_cast<int32>(EPlayerMenuTab::Roles);
+	const bool bGuide = bRoles || bRecipes || CurrentTab == static_cast<int32>(EPlayerMenuTab::Ingredients);
 	if (Guide && GuidePaper)
 	{
 		GuidePaper->SetVisibility(bGuide ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
 		Guide->SetVisibility(bGuide ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
-		if (bGuide) Guide->LoadGuide(bRecipes);
+		if (bGuide)
+		{
+			if (bRoles) Guide->LoadRoles();
+			else Guide->LoadGuide(bRecipes);
+			Guide->ActivateWidget();
+		}
+		else
+		{
+			Guide->DeactivateWidget();
+		}
 	}
 
 	// 切页后把键盘焦点收回菜单：托管页面自己也是 Focusable，焦点若跑到页面上，
@@ -556,8 +583,7 @@ void UPlayerMenuWidget::SetMenuInputEnabled(bool bEnabled)
 	}
 	else
 	{
-		PC->SetInputMode(FInputModeGameOnly());
-		PC->bShowMouseCursor = bPreviousCursor;
+		MenuNavigation::RestoreGameInput(*this, bPreviousCursor);
 	}
 }
 

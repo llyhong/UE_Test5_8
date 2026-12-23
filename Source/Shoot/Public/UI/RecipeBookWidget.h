@@ -3,7 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "Blueprint/UserWidget.h"
+#include "CommonActivatableWidget.h"
 #include "Components/Button.h"
 #include "UI/TrialKitchenWidget.h"
 #include "Machine/ResearchStove.h"
@@ -54,7 +54,7 @@ private:
  * 每个本地玩家一份实例，打开时切到 UI 输入模式（可滚动、可点关闭），关闭时还原游戏输入。
  */
 UCLASS()
-class SHOOT_API URecipeBookWidget : public UUserWidget
+class SHOOT_API URecipeBookWidget : public UCommonActivatableWidget
 {
 	GENERATED_BODY()
 

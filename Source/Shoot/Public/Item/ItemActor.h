@@ -133,6 +133,7 @@ public:
 	 *  OnConstruction（编辑器）、BeginPlay（运行时）、运行时改倍率都会调用，必须幂等 */
 	UFUNCTION()
 	void ApplyInteractionScale();
+	bool UsesSurfacePickup() const;
 	
 	UFUNCTION()
 	virtual void OnSphereOverlap( UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, int32 OtherBodyIndex, bool bFromSweep, const FHitResult & SweepResult) override;
@@ -248,6 +249,14 @@ public:
 	 *  （如生菜），背着篮子采摘会被拒绝并提示。默认 true。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Item")
 	bool bCanStoreInBasket = true;
+
+	/** 第三天新手引导的货物箱（BP_ItemBox）：玩家从商人旁搬到冰箱，按 E 把箱内食材存入冰箱 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Item|SupplyBox")
+	bool bIsSupplyBox = false;
+
+	/** 货物箱内已购买、待入库的食材（ItemID -> 数量） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Item|SupplyBox")
+	TMap<int32, int32> SupplyBoxContents;
 
 	/** 物品显示名（优先数据表 DisplayName，其次 ItemDes，最后 Actor 名），用于文字反馈 */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Item")

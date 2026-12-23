@@ -10,8 +10,11 @@
 #include "EngineUtils.h"
 #include "Interaction/InteractionConfig.h"
 #include "Game/BaseGameInstance.h"
+#include "Game/FoodSystem.h"
+#include "Item/ItemActor.h"
 #include "Item/FoodSpawner.h"
 #include "Item/OutdoorBasket.h"
+#include "UObject/UObjectHash.h"
 
 bool AStorageWarehouse::IsLockedWhileOpen() const
 {
@@ -342,6 +345,46 @@ int32 AStorageWarehouse::DepositSlots(TArray<FInventorySlot>& InOutSlots)
 		OnWarehouseChanged.Broadcast();
 		OnPlayerNearby(true);
 	}
+	return Deposited;
+}
+
+int32 AStorageWarehouse::DepositSupplyBox(AItemActor* Box)
+{
+	if (!Box || !Box->bIsSupplyBox || Box->SupplyBoxContents.IsEmpty() || !GetWorld()) return 0;
+	const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetWorld()->GetGameInstance());
+	const UDataTable* Expected = GI && GI->foodSystem ? GI->foodSystem->ItemInfoTable.Get() : nullptr;
+	TArray<UClass*> Derived;
+	GetDerivedClasses(AItemActor::StaticClass(), Derived, true);
+	TArray<FInventorySlot> Slots;
+	for (const TPair<int32, int32>& Pair : Box->SupplyBoxContents)
+	{
+		if (Pair.Value <= 0) continue;
+		for (UClass* Class : Derived)
+		{
+			if (!Class || Class->HasAnyClassFlags(CLASS_Abstract)) continue;
+			if (Class->IsChildOf(AFoodSpawner::StaticClass()) || Class->IsChildOf(AOutdoorBasket::StaticClass())) continue;
+			const AItemActor* CDO = Cast<AItemActor>(Class->GetDefaultObject());
+			if (!CDO || !CDO->ItemInfoRow.DataTable) continue;
+			if (Expected && CDO->ItemInfoRow.DataTable != Expected) continue;
+			if (CDO->GetItemID() != Pair.Key) continue;
+			FInventorySlot& Slot = Slots.AddDefaulted_GetRef();
+			Slot.ItemClass = Class;
+			Slot.ItemInfoRow = CDO->ItemInfoRow;
+			Slot.DisplayName = CDO->GetItemDisplayName();
+			Slot.Quantity = Pair.Value;
+			break;
+		}
+	}
+	if (Slots.IsEmpty()) return 0;
+	const int32 Deposited = DepositSlots(Slots);
+	// DepositSlots 会把成功存入的槽位移除，剩下的即冰箱放不下的部分，留在箱子里
+	TMap<int32, int32> Remaining;
+	for (const FInventorySlot& Slot : Slots)
+	{
+		const int32 ID = FItemActorInfo::GetItemIDFromRowName(Slot.ItemInfoRow.RowName);
+		Remaining.FindOrAdd(ID) += Slot.Quantity;
+	}
+	Box->SupplyBoxContents = MoveTemp(Remaining);
 	return Deposited;
 }
 

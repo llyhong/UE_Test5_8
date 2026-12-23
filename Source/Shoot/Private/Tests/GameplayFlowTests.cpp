@@ -7,7 +7,6 @@
 #include "Game/SeasonSystem.h"
 #include "MySaveGame.h"
 #include "Game/BaseGameInstance.h"
-#include "Environment/PowerCable.h"
 #include "Environment/PowerConnectionPoint.h"
 #include "Kismet/GameplayStatics.h"
 
@@ -497,6 +496,7 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 #include "UI/RecipeBookWidget.h"
 #include "Machine/GateCounter.h"
 #include "UI/FieldCatalogWidget.h"
+#include "UI/DiscoveryToastWidget.h"
 #include "UI/PlayerMenuWidget.h"
 #include "UI/ShopScreenWidget.h"
 #include "InputActionValue.h"
@@ -729,10 +729,12 @@ bool FNPCInteractionTest::RunTest(const FString&)
 	Shop->DialogueComponent->StartDialogue(Player);
 	auto* ShopDialog = FindTestWidget<UDialogueWidget>(Fixture.World, PC);
 	if (!TestNotNull(TEXT("Shopkeeper greets player"), ShopDialog)) return false;
+	TestTrue(TEXT("Dialogue activates when shown"), ShopDialog->IsActivated());
 	TestFalse(TEXT("No shop until selected"), UPlayerMenuWidget::IsOpenForPlayer(PC));
 	SaveTestWidget(ShopDialog, FVector2D(1600, 900), TEXT("ShopkeeperDialogue.png"));
 	if (!TestTrue(TEXT("Click exit button"), ClickDialogueChoice(ShopDialog, ShopData.Buttons[1].Label))) return false;
 	TestFalse(TEXT("Exit closes dialogue"), Shop->DialogueComponent->IsDialogueOpen());
+	TestFalse(TEXT("Closed dialogue deactivates"), ShopDialog->IsActivated());
 	TestFalse(TEXT("Exit leaves player in game"), PC->bShowMouseCursor || UPlayerMenuWidget::IsOpenForPlayer(PC));
 	Shop->DialogueComponent->StartDialogue(Player);
 	ShopDialog = FindTestWidget<UDialogueWidget>(Fixture.World, PC);
@@ -742,13 +744,26 @@ bool FNPCInteractionTest::RunTest(const FString&)
 	TestTrue(TEXT("Menu owns input"), PC->bShowMouseCursor && UPlayerMenuWidget::IsOpenForPlayer(PC));
 	auto* Menu = FindTestWidget<UPlayerMenuWidget>(Fixture.World, PC);
 	if (!TestNotNull(TEXT("Player menu visible"), Menu)) return false;
+	TestTrue(TEXT("Open menu is activated"), Menu->IsActivated());
 	TestEqual(TEXT("Shopkeeper opens shop"), Menu->GetCurrentTab(), static_cast<int32>(EPlayerMenuTab::Shop));
 	auto* ShopPanel = FindTestWidget<UShopScreenWidget>(Fixture.World, PC);
 	if (!TestNotNull(TEXT("Shop panel is on screen"), ShopPanel)) return false;
 	TestTrue(TEXT("Shop content visible"), ShopPanel->IsVisible());
+	TestTrue(TEXT("Visible shop page is activated"), ShopPanel->IsActivated());
+	auto* Growth = UShopGrowthWidget::FindForPlayer(PC);
+	if (!TestNotNull(TEXT("Growth page is available"), Growth)) return false;
+	TestFalse(TEXT("Hidden growth page is inactive"), Growth->IsActivated());
+	UPlayerMenuWidget::OpenForPlayer(PC, Player, static_cast<int32>(EPlayerMenuTab::Growth));
+	TestTrue(TEXT("Growth page activates on tab switch"), Growth->IsActivated());
+	TestFalse(TEXT("Shop page deactivates on tab switch"), ShopPanel->IsActivated());
+	UPlayerMenuWidget::OpenForPlayer(PC, Player, static_cast<int32>(EPlayerMenuTab::Shop));
+	TestFalse(TEXT("Growth page deactivates on tab switch"), Growth->IsActivated());
+	TestTrue(TEXT("Shop page reactivates on tab switch"), ShopPanel->IsActivated());
 	SaveTestWidget(ShopPanel, FVector2D(1600, 900), TEXT("ShopkeeperStore.png"));
 	TestTrue(TEXT("Opening the same page twice keeps it open"), Shop->OpenNPCPage(Player));
 	UPlayerMenuWidget::CloseForPlayer(PC);
+	TestFalse(TEXT("Closing deactivates the menu"), Menu->IsActivated());
+	TestFalse(TEXT("Closing deactivates the current page"), ShopPanel->IsActivated());
 	TestFalse(TEXT("Closing restores game cursor"), PC->bShowMouseCursor);
 
 	Upgrade->DialogueComponent->StartDialogue(Player);
@@ -815,6 +830,136 @@ bool FTutorialSpotlightTest::RunTest(const FString&)
 	TestTrue(TEXT("Anchor follows actor and component movement"), Settings.GetCenter(*Anchor).Equals(FVector(400, -170, 95)));
 	Target->Destroy();
 	TestNull(TEXT("Destroyed actor no longer matches"), Settings.FindNamedActor(Fixture.World, FVector::ZeroVector));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRoleMenuProgressTest, "Shoot.Gameplay.RoleMenuProgress",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRoleMenuProgressTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture;
+	auto* GI = Fixture.Instance;
+	GI->bUseTemporaryKitchenProgress = true;
+	GI->RoleInfoTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/DT_CharacterRoles"));
+	GI->NewGameData();
+	if (!TestEqual(TEXT("Four characters are listed"), GI->GetSelectableRoleIDs().Num(), 4)) return false;
+	TestEqual(TEXT("A new game starts as the panda"), GI->SelectedRoleID, 1);
+	TestFalse(TEXT("Fox is locked before serving a guest"), GI->TrySelectRole(2));
+	TestFalse(TEXT("Raccoon is locked before serving a researched dish"), GI->TrySelectRole(3));
+	TestFalse(TEXT("Rabbit is locked before a four-star day"), GI->TrySelectRole(4));
+
+	GI->curSaveGameData->FirstDayOrdersServed = 1;
+	auto* PC = Fixture.AddPlayer();
+	UPlayerMenuWidget::OpenForPlayer(PC, nullptr, static_cast<int32>(EPlayerMenuTab::Roles));
+	auto* Menu = FindTestWidget<UPlayerMenuWidget>(Fixture.World, PC);
+	if (!TestNotNull(TEXT("Role tab opens in the player menu"), Menu)) return false;
+	UFieldCatalogWidget* Catalog = nullptr;
+	Menu->WidgetTree->ForEachWidget([&](UWidget* Widget)
+	{
+		if (auto* Candidate = Cast<UFieldCatalogWidget>(Widget)) Catalog = Candidate;
+	});
+	if (!TestNotNull(TEXT("Role tab reuses the catalog"), Catalog)) return false;
+	TestTrue(TEXT("Role catalog is visible"), Catalog->IsVisible() && Catalog->IsActivated());
+	Catalog->Select(1);
+	UButton* Equip = nullptr;
+	Catalog->WidgetTree->ForEachWidget([&](UWidget* Widget)
+	{
+		auto* Button = Cast<UButton>(Widget);
+		const auto* Label = Button ? Cast<UTextBlock>(Button->GetContent()) : nullptr;
+		if (Label && Label->GetText().EqualTo(FText::FromString(TEXT("切换角色")))) Equip = Button;
+	});
+	if (!TestNotNull(TEXT("Unlocked fox has an equip button"), Equip)) return false;
+	Equip->OnClicked.Broadcast();
+	TestEqual(TEXT("The button equips the fox"), GI->SelectedRoleID, 2);
+	TestEqual(TEXT("Chosen role is stored on the save"), GI->curSaveGameData->SelectedRoleID, 2);
+	TestTrue(TEXT("Chosen role stays unlocked"), GI->curSaveGameData->UnlockedRoleIDs.Contains(2));
+	GI->curSaveGameData->bServedDiscoveryDish = true;
+	TestTrue(TEXT("Serving a researched dish unlocks raccoon"), GI->TrySelectRole(3));
+	GI->curSaveGameData->ShopGrowth.FourStarDays.Add(4);
+	TestTrue(TEXT("A four-star day unlocks rabbit"), GI->TrySelectRole(4));
+	UPlayerMenuWidget::CloseForPlayer(PC);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHarvestBasketCapacityTest, "Shoot.Gameplay.HarvestBasketCapacity",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FHarvestBasketCapacityTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture;
+	auto* PC = Fixture.AddPlayer();
+	auto* CookClass = LoadClass<AShootCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Character/BP_RobotCharacter.BP_RobotCharacter_C"));
+	auto* BasketClass = LoadClass<AOutdoorBasket>(nullptr, TEXT("/Game/_Demo/Blueprints/Cooking/Machine/BP_OutdoorBasket.BP_OutdoorBasket_C"));
+	auto* ProduceClass = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/BP_Tomato.BP_Tomato_C"));
+	if (!CookClass || !BasketClass || !ProduceClass) return false;
+	auto* Cook = Fixture.World->SpawnActor<AShootCharacter>(CookClass);
+	auto* Basket = Fixture.World->SpawnActor<AOutdoorBasket>(BasketClass);
+	PC->Possess(Cook);
+	Cook->HoldItemInHand(Basket);
+	TestEqual(TEXT("Initial capacity is 100"), Basket->BasketCapacity, 100);
+	auto Add = [&](int32 Count)
+	{
+		auto* Produce = Fixture.World->SpawnActor<AItemActor>(ProduceClass);
+		Produce->bCanStoreInBasket = true;
+		return Cook->StoreHarvestInBasket(Produce, Count);
+	};
+	TestTrue(TEXT("Basket accepts the first 99 items"), Add(99));
+	TestNull(TEXT("No full-basket toast while space remains"), FindTestWidget<UDiscoveryToastWidget>(Fixture.World, PC));
+	TestTrue(TEXT("The hundredth item fits"), Add(1));
+	TestEqual(TEXT("Basket is full"), Basket->GetRemainingSpace(), 0);
+	TestNotNull(TEXT("A toast appears as soon as the basket fills"), FindTestWidget<UDiscoveryToastWidget>(Fixture.World, PC));
+	TestFalse(TEXT("Basket refuses another item"), Add(1));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOpeningSignGuestArrivalTest, "Shoot.Gameplay.OpeningSignGuestArrival",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOpeningSignGuestArrivalTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture;
+	Fixture.AddPlayer();
+	auto* Business = NewObject<UBusinessSimulation>(Fixture.Instance);
+	Fixture.Instance->businessSimulation = Business;
+	auto* Time = NewObject<UTimeSystem>(Business);
+	Business->TimeSystem = Time;
+	Time->SetTickableTickType(ETickableTickType::Never);
+	Time->bAutoOpenBusiness = false;
+	Time->OpenHour = Time->DayStartHour;
+	Time->Init();
+
+	auto* Manager = Fixture.World->SpawnActor<AGuestManager>();
+	Manager->GuestClass = LoadClass<AGuestCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Guest/BP_Guest.BP_Guest_C"));
+	if (!TestNotNull(TEXT("Guest class"), Manager->GuestClass.Get())) return false;
+	Manager->bShowDebugInfo = false;
+	Manager->bUseArrivalSchedule = false;
+	Manager->BusinessSignSeconds = 1.f;
+	Manager->FirstGuestArrivalDelay = 0.1f;
+	Manager->ResumeSpawning();
+
+	TGuardValue<uint64> Frame(GFrameCounter, GFrameCounter + 1);
+	auto TickTimers = [&Fixture](float DeltaTime)
+	{
+		++GFrameCounter;
+		Fixture.World->GetTimerManager().Tick(DeltaTime);
+	};
+	TickTimers(0.f);
+	if (!TestTrue(TEXT("Open for business"), Time->OpenBusiness())) return false;
+	TickTimers(0.5f);
+	TestTrue(TEXT("Opening sign is still showing"), Manager->IsShowingBusinessSign());
+	TestTrue(TEXT("Automatic arrivals wait for the sign"), Manager->ActiveGuests.IsEmpty());
+	TestNull(TEXT("Manual spawns wait for the sign"), Manager->SpawnGuest());
+
+	Time->CloseBusiness();
+	TickTimers(0.75f);
+	TestTrue(TEXT("Closing during the flip cancels the pending arrival"), Manager->ActiveGuests.IsEmpty());
+
+	if (!TestTrue(TEXT("Reopen for business"), Time->OpenBusiness())) return false;
+	Manager->ResumeSpawning();
+	TickTimers(0.9f);
+	TestTrue(TEXT("An explicit resume still waits for the new sign"), Manager->ActiveGuests.IsEmpty());
+	TickTimers(0.15f);
+	TestFalse(TEXT("Opening sign has been removed"), Manager->IsShowingBusinessSign());
+	TickTimers(0.2f);
+	TestEqual(TEXT("First guest arrives after the sign"), Manager->ActiveGuests.Num(), 1);
 	return true;
 }
 
@@ -1392,34 +1537,17 @@ bool FDiscoveryLessonTest::RunTest(const FString&)
 	auto* Guide = Fixture.World->SpawnActor<ATutorialTaskManager>();
 	Guide->TaskTable = LoadObject<UDataTable>(nullptr,TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialTasks"));
 	FText Reason;
-	TestFalse(TEXT("First opening waits for the menu review and kitchen power"), Guide->CanOpenForTutorial(Reason));
-	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::ViewDailyMenu, -1);
-	TestTrue(TEXT("Old maps without power points still open after menu review"), Guide->CanOpenForTutorial(Reason));
-	Guide->Destroy();
-	GI->curSaveGameData->FirstDayTutorialCompletedSteps.Reset();
 	auto* PowerSource = Fixture.World->SpawnActor<APowerConnectionPoint>();
 	PowerSource->bSource = true;
 	PowerSource->SetActorLabel(TEXT("PowerOutlet_Plant"));
 	auto* KitchenInlet = Fixture.World->SpawnActor<APowerConnectionPoint>();
 	KitchenInlet->SetActorLabel(TEXT("PowerInlet_Restaurant"));
-	Guide = Fixture.World->SpawnActor<ATutorialTaskManager>();
-	Guide->TaskTable = LoadObject<UDataTable>(nullptr,TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialTasks"));
-	TestFalse(TEXT("Kitchen power blocks opening before the wire is connected"), Guide->CanOpenForTutorial(Reason));
-	TestTrue(TEXT("The blocked reason explains how to power the kitchen"), Reason.ToString().Contains(TEXT("通电")));
-	Guide->Tick(.6f);
-	TestEqual(TEXT("Kitchen power starts as an unfinished checklist entry"), Guide->GetVisibleChecklistEntries()[0].bCompleted, false);
-	auto* KitchenCable = Fixture.World->SpawnActor<APowerCable>();
-	KitchenCable->StartActor = PowerSource;
-	KitchenCable->EndActor = KitchenInlet;
-	KitchenInlet->ConnectedCable = KitchenCable;
-	KitchenCable->SetPowered(false);
-	TestFalse(TEXT("An unpowered cable still blocks opening"), Guide->CanOpenForTutorial(Reason));
-	KitchenCable->SetPowered(true);
-	TestFalse(TEXT("The kitchen still waits for the menu after power is connected"), Guide->CanOpenForTutorial(Reason));
-	Guide->Tick(.6f);
-	TestTrue(TEXT("The connected kitchen completes its checklist entry"), Guide->GetChecklistEntries()[0].bCompleted);
+	TestFalse(TEXT("First opening still waits for menu review"), Guide->CanOpenForTutorial(Reason));
+	TestTrue(TEXT("Opening hint points to the daily menu"), Reason.ToString().Contains(TEXT("今日菜单")));
+	for (const auto& Entry : Guide->GetChecklistEntries())
+		TestFalse(TEXT("The tutorial skips kitchen power"), Entry.Text.ToString().Contains(TEXT("通电")));
 	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::ViewDailyMenu, -1);
-	TestTrue(TEXT("A powered cable from the outlet permits opening after menu review"), Guide->CanOpenForTutorial(Reason));
+	TestTrue(TEXT("Reviewing the menu permits opening with no cable connected"), Guide->CanOpenForTutorial(Reason));
 	Time->Day = 2;
 	// A legacy save may contain the old day-two harvest/research checklist.
 	for (int32 Step : {1, 2, 3, 4, 5, 101, 102, 103, 104, 105})
@@ -2015,10 +2143,14 @@ bool FKitchenFridgeFlowTest::RunTest(const FString&)
 	Cook->PickReleased(Press);
 	TestEqual(TEXT("Opening spends nothing"), Box->RemainingCount, 2);
 	TestTrue(TEXT("Starts a camera move"), PC->GetViewTarget() != OriginalView);
+	const FRotator FridgeFacing = PC->GetViewTarget()->GetActorRotation();
+	const FVector Front = Fridge->WarehouseMesh->GetComponentTransform().TransformVectorNoScale(Fridge->FridgeFrontDirection);
+	TestTrue(TEXT("Camera starts square to the refrigerator door"), FridgeFacing.Vector().Equals(-Front.GetSafeNormal2D(), 0.01f));
 	TestFalse(TEXT("Cook visible during approach"), PC->HiddenActors.Contains(Cook));
 	Cook->FridgeWidget->Select(Egg);
 	TestNull(TEXT("Cannot take food before arrival"), Cook->GetPickingItem());
 	Arrive();
+	TestTrue(TEXT("Approach keeps the same camera rotation"), PC->GetViewTarget()->GetActorRotation().Equals(FridgeFacing, 0.01f));
 	UBackgroundBlur* Blur = nullptr;
 	Cook->FridgeWidget->WidgetTree->ForEachWidget([&](UWidget* W) { if (auto* B = Cast<UBackgroundBlur>(W)) Blur = B; });
 	TestTrue(TEXT("Blur sits behind the fridge while the new hint is hidden"),

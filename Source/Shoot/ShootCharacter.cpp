@@ -1084,6 +1084,16 @@ void AShootCharacter::RefreshBestOverlappingItem()
 	SetOverlappingItem(Best);
 }
 
+static FBox GetInteractionTargetBounds(const AActor& Target)
+{
+	if (const AItemActor* Item = Cast<AItemActor>(&Target);
+		Item && Item->UsesSurfacePickup() && Item->ItemMesh && Item->ItemMesh->GetStaticMesh())
+	{
+		return Item->ItemMesh->Bounds.GetBox();
+	}
+	return Target.GetComponentsBoundingBox(true);
+}
+
 bool AShootCharacter::HasInteractionLineOfSight(const AActor* Target) const
 {
 	if (!Target || !GetWorld())
@@ -1097,7 +1107,7 @@ bool AShootCharacter::HasInteractionLineOfSight(const AActor* Target) const
 	// 终点取目标包围盒上离眼睛最近的点 —— 用 Actor 中心的话，
 	// 大件物体（灶台）会先撞到它自己的网格，导致永远“被遮挡”
 	FVector TargetPoint = Target->GetActorLocation();
-	const FBox Bounds = Target->GetComponentsBoundingBox(true);
+	const FBox Bounds = GetInteractionTargetBounds(*Target);
 	if (Bounds.IsValid)
 	{
 		TargetPoint = Bounds.GetClosestPointTo(EyeLoc);
@@ -2165,7 +2175,7 @@ float AShootCharacter::GetInteractionDistanceTo(const AActor* Target) const
 		return FLT_MAX;
 	}
 	const FVector MyLoc = GetActorLocation();
-	const FBox B = Target->GetComponentsBoundingBox(true);
+	const FBox B = GetInteractionTargetBounds(*Target);
 	return B.IsValid
 		? FVector::Dist(MyLoc, B.GetClosestPointTo(MyLoc))
 		: FVector::Dist(MyLoc, Target->GetActorLocation());
@@ -2186,7 +2196,7 @@ float AShootCharacter::GetFacingWeightedDistance(const AActor* Target) const
 	}
 
 	const FVector MyLoc = GetActorLocation();
-	const FBox B = Target->GetComponentsBoundingBox(true);
+	const FBox B = GetInteractionTargetBounds(*Target);
 	const FVector Closest = B.IsValid ? B.GetClosestPointTo(MyLoc) : Target->GetActorLocation();
 
 	FVector ToTarget = Closest - MyLoc;
@@ -2399,6 +2409,30 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 		AddOption(TierHandover, DistTo(OverlappingWarehouse), TEXT("存入仓库（背包）"), OverlappingWarehouse, [this]()
 		{
 			return DepositBasketToWarehouse(OverlappingWarehouse);
+		});
+	}
+
+	// 第三天备货引导：搬着货物箱到冰箱按 E，把箱内购买的番茄 / 鸡蛋存入冰箱
+	if (OverlappingWarehouse && PickingItem && PickingItem->bIsSupplyBox)
+	{
+		AddOption(TierHandover, DistTo(OverlappingWarehouse), TEXT("把货物存进冰箱"), OverlappingWarehouse, [this]()
+		{
+			AStorageWarehouse* Fridge = OverlappingWarehouse;
+			AItemActor* Box = PickingItem;
+			if (!Fridge || !IsValid(Box)) return false;
+			const int32 Stored = Fridge->DepositSupplyBox(Box);
+			if (Stored > 0)
+			{
+				ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::StoreSupplyBox, INDEX_NONE, Fridge);
+				ClearHeldItemState();
+				Box->SupplyBoxContents.Empty();
+				Box->Destroy();
+			}
+			else
+			{
+				ShowSimpleToast(TEXT("货物箱"), TEXT("冰箱没有空位，先腾出空间再存"), FLinearColor(0.82f, 0.48f, 0.13f));
+			}
+			return true;
 		});
 	}
 
@@ -3527,7 +3561,8 @@ void AShootCharacter::DoPick()
 		const bool bBusinessOpen = (GI->businessSimulation && GI->businessSimulation->TimeSystem)
 			? GI->businessSimulation->TimeSystem->IsBusinessOpen()
 			: true;
-		if (!bBusinessOpen && GI->bAutoStoreToBackpackWhileClosed && !OverlappingItem->IsFinishedMeal() && !Cast<AOutdoorBasket>(OverlappingItem))
+		if (!bBusinessOpen && GI->bAutoStoreToBackpackWhileClosed && !OverlappingItem->IsFinishedMeal()
+			&& !Cast<AOutdoorBasket>(OverlappingItem) && !OverlappingItem->bIsSupplyBox)
 		{
 		const FString PickedItemName = OverlappingItem->GetItemDisplayName();
 		UTexture2D* PickedItemIcon = OverlappingItem->GetItemIcon(); // 入包会销毁物体，图标先缓存
@@ -3545,6 +3580,7 @@ void AShootCharacter::DoPick()
 	}
 
  	IsPicking = true;
+	AItemActor* PickedItem = OverlappingItem;
 	//GEngine->AddOnScreenDebugMessage(-1, 5.f, FColor::Red, TEXT("DoPick"));
  	if(OverlappingItem->GetItemState() != EItemState::EIS_Cooking && OverlappingItem->GetItemState() != EItemState::EIS_Equipped) //手上没有食物
 	{
@@ -3577,6 +3613,11 @@ void AShootCharacter::DoPick()
 	}
 
  	IsPicking = false;
+	// 第三天备货引导：搬起货物箱即完成「拿起货物」
+	if (IsValid(PickedItem) && PickedItem->bIsSupplyBox)
+	{
+		ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::PickupSupplyBox, INDEX_NONE, PickedItem);
+	}
  	//拿到手上后，把Hovering item设置为空，并从候选集移除（物品已 Equipped 挂到手上）
 	RemoveOverlappingItem(OverlappingItem);
  	//SetWeaponCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -4066,18 +4107,29 @@ bool AShootCharacter::StoreHarvestInBasket(AItemActor* Fruit, int32 Quantity)
 		return false;
 	}
 
+	auto ShowCapacityHint = [this, Basket](bool bJustFilled)
+	{
+		const double Now = GetWorld()->GetTimeSeconds();
+		if (!bJustFilled && Now - LastBasketCapacityHintTime < 4.0) return;
+		LastBasketCapacityHintTime = Now;
+		ShowSimpleToast(
+			FString::Printf(TEXT("采集篮 %d/%d%s"), Basket->GetUsedCount(), Basket->BasketCapacity,
+				Basket->GetRemainingSpace() == 0 ? TEXT(" · 已满") : TEXT(" · 空间不足")),
+			TEXT("带篮子回厨房，把食材存进冰箱。"), FLinearColor(0.82f, 0.48f, 0.13f));
+	};
+	if (Quantity > 0 && Basket->GetRemainingSpace() < Quantity)
+	{
+		ShowCapacityHint(false);
+		return false;
+	}
 	const int32 HarvestedID = Fruit->GetItemID();
 	const FName HarvestKey = Fruit->ItemInfoRow.RowName;
 	const auto* HarvestInfo = Fruit->ItemInfoRow.GetRow<FItemActorInfo>(TEXT("Harvest"));
 	if (!Basket->TryAddItem(Fruit, Quantity))
 	{
-		if (GEngine)
-		{
-			GEngine->AddOnScreenDebugMessage(-1, 2.f, FColor::Yellow,
-				FString::Printf(TEXT("[背包] 已满（%d/%d），先回仓库放下再采"), Basket->GetUsedCount(), Basket->BasketCapacity));
-		}
 		return false;
 	}
+	if (Basket->GetRemainingSpace() == 0) ShowCapacityHint(true);
 	if (auto* GI = GetGameInstance<UBaseGameInstance>(); GI && HarvestInfo)
 	{
 		FDiscoveryInfo Found;
