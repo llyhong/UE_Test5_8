@@ -1,17 +1,17 @@
 {
   "format": "git-change-transfer-package",
   "version": 1,
-  "createdAtUtc": "2026-12-22T08:12:59.121Z",
+  "createdAtUtc": "2026-12-23T09:54:12.716Z",
   "project": "Ori5_8",
-  "baseCommit": "3040cce085f6cbe3b93b5d7181e03fb0b883c761",
+  "baseCommit": "cf0abe7629b94db8e5254f71723415e55f198e93",
   "summary": {
-    "changedFiles": 50,
+    "changedFiles": 58,
     "stagedFiles": 0,
-    "unstagedFiles": 34,
-    "untrackedFiles": 16,
-    "ueAssetFiles": 11,
-    "workingTreeBytes": 1614805,
-    "uniqueContentBlobs": 84
+    "unstagedFiles": 55,
+    "untrackedFiles": 3,
+    "ueAssetFiles": 9,
+    "workingTreeBytes": 4022433,
+    "uniqueContentBlobs": 111
   },
   "restoration": {
     "headMatchRequired": false,
@@ -20,17 +20,17 @@
   "verification": {
     "verified": true,
     "isolatedRestore": true,
-    "files": 50,
-    "contentBlobs": 84,
-    "sourceCommit": "3040cce085f6cbe3b93b5d7181e03fb0b883c761",
-    "targetCommit": "3040cce085f6cbe3b93b5d7181e03fb0b883c761",
+    "files": 58,
+    "contentBlobs": 111,
+    "sourceCommit": "cf0abe7629b94db8e5254f71723415e55f198e93",
+    "targetCommit": "cf0abe7629b94db8e5254f71723415e55f198e93",
     "headMatchRequired": false
   },
   "files": [
     {
       "name": "changes.json",
-      "byteLength": 5803142,
-      "sha256": "258a0d70903b6ec5fdb8c0e7aaa399e8e8160b3cff56bbc4aebf3ad174e95580"
+      "byteLength": 9843219,
+      "sha256": "82955d7813a3c76ae94441a0e12c04075a169c4a53db58a48e6eec89f8816bef"
     },
     {
       "name": "git-snapshot.mjs",
@@ -39,8 +39,8 @@
     },
     {
       "name": "RESTORE_PROMPT.txt",
-      "byteLength": 2440,
-      "sha256": "39c8fcf4eabc5b38eae07115c5279b16cc84a78bab0e485814219798370cee3a"
+      "byteLength": 2439,
+      "sha256": "ff3967e4ed7e1d03757037d3561f8f1b1f9ca192b4eccaefe9b871101c42eb3d"
     }
   ]
 }
