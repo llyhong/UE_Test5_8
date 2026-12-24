@@ -5,6 +5,10 @@
 !/Source
 !/*.uproject
 !/.gitignore
+!/AGENTS.md
+!/Docs/
+!/Docs/Systems/
+!/Docs/Systems/*.md
 !/新手引导系统.md
 !/Plugins
 Plugins/*/Binaries/

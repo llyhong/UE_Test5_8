@@ -183,6 +183,7 @@ void AGuestManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (UTimeSystem* TS = BoundTimeSystem.Get())
 	{
 		TS->OnBusinessOpenChanged.RemoveDynamic(this, &AGuestManager::OnBusinessOpenChanged);
+		TS->OnClosingTimeWithGuests.RemoveAll(this);
 	}
 	BoundTimeSystem.Reset();
 	Super::EndPlay(EndPlayReason);
@@ -197,11 +198,14 @@ UTimeSystem* AGuestManager::BindBusiness()
 		if (UTimeSystem* Previous = BoundTimeSystem.Get())
 		{
 			Previous->OnBusinessOpenChanged.RemoveDynamic(this, &AGuestManager::OnBusinessOpenChanged);
+			Previous->OnClosingTimeWithGuests.RemoveAll(this);
 		}
+		bClosingSignShownDuringCheckout = false;
 		BoundTimeSystem = TS;
 		if (TS)
 		{
 			TS->OnBusinessOpenChanged.AddUniqueDynamic(this, &AGuestManager::OnBusinessOpenChanged);
+			TS->OnClosingTimeWithGuests.AddUObject(this, &AGuestManager::ShowClosingSignDuringCheckout);
 		}
 	}
 	return TS;
@@ -289,10 +293,10 @@ void AGuestManager::TickSpawn()
 		return;
 	}
 
-	// 每日来客排程：到点生成，不再叠加前期节奏 / 波峰 / 固定间隔
+	// 排程有自己的秒数间隔。
 	if (bUseScheduleToday)
 	{
-		TickArrivalSchedule(TS);
+		TickArrivalSchedule();
 		return;
 	}
 
@@ -540,17 +544,14 @@ float AGuestManager::GetRushCycleInterval() const
 
 bool AGuestManager::IsAdmissionStopped() const
 {
-	if (!bStopAdmissionBeforeClose)
-	{
-		return false;
-	}
 	const UTimeSystem* TS = BoundTimeSystem.Get();
 	if (!TS || !TS->IsBusinessOpen())
 	{
 		return false;
 	}
 	// 距打烊不足配置的经营小时：新客点了单也做不完，干脆不进客
-	return TS->CloseHour - TS->GetCurrentHour() <= StopAdmissionHoursBeforeClose;
+	return TS->IsWaitingForCheckout()
+		|| (bStopAdmissionBeforeClose && TS->CloseHour - TS->GetCurrentHour() <= StopAdmissionHoursBeforeClose);
 }
 
 float AGuestManager::GetCoopPressureScale() const
@@ -975,8 +976,7 @@ AGuestCharacter* AGuestManager::SpawnGuestById(FName GuestProfileId)
 		int32 UnservedGuests = 0;
 		for (const AGuestCharacter* Guest : ActiveGuests)
 		{
-			if (IsValid(Guest) && Guest->GuestState != EGuestState::Eating
-				&& Guest->GuestState != EGuestState::Leaving && Guest->GuestState != EGuestState::Dead)
+			if (IsValid(Guest) && Guest->GuestState != EGuestState::Leaving && Guest->GuestState != EGuestState::Dead)
 				++UnservedGuests;
 		}
 		if (!DayTwoLesson->CanAdmitDayTwoGuest(UnservedGuests)) return nullptr;
@@ -1396,8 +1396,10 @@ void AGuestManager::ResumeSpawning()
 
 	if (bUseScheduleToday)
 	{
-		// 先跑一次检查：开门时已过时刻的排程会立即补生成
-		ScheduleNextSpawn(0.1f);
+		if (TodayArrivals.IsValidIndex(TodayArrivalIndex))
+		{
+			ScheduleNextSpawn(FMath::Max(0.1f, TodayArrivals[TodayArrivalIndex].IntervalSeconds));
+		}
 		return;
 	}
 
@@ -1440,21 +1442,24 @@ void AGuestManager::PrepareArrivalSchedule()
 
 		TArray<FGuestArrivalRow*> Rows;
 		ArrivalScheduleTable->GetAllRows<FGuestArrivalRow>(TEXT("GuestManager.ArrivalSchedule"), Rows);
+		Rows.RemoveAll([Today](const FGuestArrivalRow* Row) { return !Row || Row->Day != Today || Row->Count <= 0; });
+		Rows.StableSort([](const FGuestArrivalRow& A, const FGuestArrivalRow& B)
+		{
+			return A.ArrivalOrder == B.ArrivalOrder ? A.ArrivalHour < B.ArrivalHour : A.ArrivalOrder < B.ArrivalOrder;
+		});
+
+		const float DayHours = FMath::Max(TS->DayEndHour - TS->DayStartHour, 0.01f);
+		const float SecondsPerHour = FMath::Max(TS->RealSecondsPerDay, 0.1f) * (TS->IsFirstKitchenRevenueDay() ? 1.75f : 1.f) / DayHours;
+		float PreviousHour = Rows.IsEmpty() ? 0.f : Rows[0]->ArrivalHour;
 		for (const FGuestArrivalRow* Row : Rows)
 		{
-			if (Row && Row->Day == Today && Row->Count > 0)
-			{
-				FGuestArrivalRuntime Runtime;
-				Runtime.Hour = Row->ArrivalHour;
-				Runtime.Remaining = Row->Count;
-				Runtime.GuestProfileId = Row->GuestProfileId;
-				TodayArrivals.Add(Runtime);
-			}
+			FGuestArrivalRuntime& Runtime = TodayArrivals.AddDefaulted_GetRef();
+			Runtime.IntervalSeconds = Row->ArrivalOrder > 0
+				? Row->ArrivalIntervalSeconds : (Row->ArrivalHour - PreviousHour) * SecondsPerHour;
+			Runtime.Remaining = Row->Count;
+			Runtime.GuestProfileId = Row->GuestProfileId;
+			PreviousHour = Row->ArrivalHour;
 		}
-		TodayArrivals.Sort([](const FGuestArrivalRuntime& A, const FGuestArrivalRuntime& B)
-		{
-			return A.Hour < B.Hour;
-		});
 		bScheduleConfiguredToday = TodayArrivals.Num() > 0;
 
 		if (bShowDebugInfo)
@@ -1467,53 +1472,33 @@ void AGuestManager::PrepareArrivalSchedule()
 	bUseScheduleToday = bScheduleConfiguredToday;
 }
 
-void AGuestManager::TickArrivalSchedule(UTimeSystem* TS)
+void AGuestManager::TickArrivalSchedule()
 {
-	if (!TS || !TodayArrivals.IsValidIndex(TodayArrivalIndex))
-	{
-		return;
-	}
-
-	const FGuestArrivalRuntime& Next = TodayArrivals[TodayArrivalIndex];
-	const float NowHour = TS->GetArrivalScheduleHour();
-
-	// 未到点：换算成真实秒后安排下一次检查（夹到 1 秒内，避免时间倍率/暂停导致错过或漂移）
-	if (NowHour + 0.001f < Next.Hour)
-	{
-		const float DayHours = FMath::Max(TS->DayEndHour - TS->DayStartHour, 0.01f);
-		const float DayScale = TS->IsFirstKitchenRevenueDay() ? 1.75f : 1.f;
-		const float SecondsPerHour = FMath::Max(TS->RealSecondsPerDay, 0.1f) * DayScale / DayHours;
-		const float Delay = FMath::Clamp((Next.Hour - NowHour) * SecondsPerHour, 0.1f, 1.0f);
-		ScheduleNextSpawn(Delay);
-		return;
-	}
-
-	// 到点：仍受“未接单积压上限”约束，放不下就稍后重试，不跳过这一条
-	int32 SpawnAllowance = 10;
-	if (MaxUnorderedGuestsBeforePause > 0)
-	{
-		SpawnAllowance = FMath::Max(0, MaxUnorderedGuestsBeforePause - GetUnorderedGuestCount());
-		if (SpawnAllowance <= 0)
-		{
-			ScheduleNextSpawn(FMath::Max(SpawnRetryDelay, 0.1f) / GetCoopPressureScale());
-			return;
-		}
-	}
-
-	const int32 Spawned = SpawnGuestById(Next.GuestProfileId) ? 1 : 0;
-	TodayArrivals[TodayArrivalIndex].Remaining -= Spawned;
-	if (TodayArrivals[TodayArrivalIndex].Remaining <= 0)
-	{
-		++TodayArrivalIndex;
-	}
-
 	if (!TodayArrivals.IsValidIndex(TodayArrivalIndex))
 	{
-		// 当天排程已走完：当天不再自动来客
 		return;
 	}
 
-	ScheduleNextSpawn(Spawned > 0 ? MinArrivalGap : FMath::Max(SpawnRetryDelay, 0.1f) / GetCoopPressureScale());
+	FGuestArrivalRuntime& Next = TodayArrivals[TodayArrivalIndex];
+	if ((MaxUnorderedGuestsBeforePause > 0 && GetUnorderedGuestCount() >= MaxUnorderedGuestsBeforePause)
+		|| !SpawnGuestById(Next.GuestProfileId))
+	{
+		ScheduleNextSpawn(FMath::Max(SpawnRetryDelay, 0.1f) / GetCoopPressureScale());
+		return;
+	}
+
+	if (--Next.Remaining > 0)
+	{
+		Next.IntervalSeconds = MinArrivalGap;
+		ScheduleNextSpawn(MinArrivalGap);
+		return;
+	}
+
+	++TodayArrivalIndex;
+	if (TodayArrivals.IsValidIndex(TodayArrivalIndex))
+	{
+		ScheduleNextSpawn(FMath::Max(MinArrivalGap, TodayArrivals[TodayArrivalIndex].IntervalSeconds));
+	}
 }
 
 FVector AGuestManager::GetQueueWanderCenter() const
@@ -1628,9 +1613,19 @@ void AGuestManager::HandleQueueTimeout(AGuestCharacter* Guest)
 	}
 }
 
+void AGuestManager::ShowClosingSignDuringCheckout()
+{
+	ShowBusinessSign(false);
+	bClosingSignShownDuringCheckout = true;
+}
+
 void AGuestManager::OnBusinessOpenChanged(bool bOpen)
 {
-	ShowBusinessSign(bOpen);
+	if (bOpen || !bClosingSignShownDuringCheckout)
+	{
+		ShowBusinessSign(bOpen);
+	}
+	bClosingSignShownDuringCheckout = false;
 	if (bOpen)
 	{
 		// 新一次营业的首客不应被上一日离场冷却延后。

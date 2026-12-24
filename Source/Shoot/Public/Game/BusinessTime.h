@@ -101,7 +101,7 @@ public:
 	bool bShowDebugInfo = false;
 
 	// ========== 营业时段（小时制：与 DayProgress 映射的 DayStartHour~DayEndHour 同一坐标系） ==========
-	/** 可开始营业的小时；自动营业关闭时仍可由玩家到大门按 E 开门 */
+	/** 每次开始营业时，经营时钟切到这个小时。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Time|Business")
 	float OpenHour = 18.f;
 
@@ -123,6 +123,9 @@ public:
 	/** 营业状态变化广播（true=开门营业，false=打烊），供灯饰 / 客人系统 / UI 监听 */
 	UPROPERTY(BlueprintAssignable, Category = "Shoot|Time|Business")
 	FOnBusinessOpenChanged OnBusinessOpenChanged;
+
+	/** 到达打烊时间时，店内仍有需要继续接待的客人。 */
+	FSimpleMulticastDelegate OnClosingTimeWithGuests;
 
 	/** 当日营业结束广播（自动打烊、时钟已暂停）：经营结算与日结卡在这里触发 */
 	UPROPERTY(BlueprintAssignable, Category = "Shoot|Time|Business")
@@ -171,9 +174,6 @@ public:
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Time")
 	float GetCurrentHour() const { return DayStartHour + DayProgress * (DayEndHour - DayStartHour); }
 
-	/** 首日试营业的营业钟停在开门时刻，来客仍按营业中的游戏时间走排程。 */
-	float GetArrivalScheduleHour() const;
-
 	// ========== 营业视觉（不改变经营时钟或游戏日长度） ==========
 	/** 营业及打烊收尾期间冻结天气对光照的过渡（避免雨雾光照闪跳）；时间与太阳始终跟随经营时钟。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Time|Lighting")
@@ -205,7 +205,7 @@ public:
 	bool IsBusinessOpen() const { return bIsBusinessOpen; }
 	bool IsFrozenPreparation() const { return bPauseBeforeOpening && !bAutoOpenBusiness && !bIsBusinessOpen && !bBusinessClosedForDay; }
 
-	/** 显式开门清除当日自动开门抑制；成功返回 true（已营业也返回 true），时段外返回 false。 */
+	/** 开门时将经营时钟设为 OpenHour。营业中重复调用保持时钟进度。 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Time|Business")
 	bool OpenBusiness();
 
@@ -299,6 +299,7 @@ public:
 
 private:
 	void AdvanceOneDay(bool bResetDayProgress = false);
+	double GetEffectiveDaySeconds() const;
 	bool bWaitingForCheckout = false;
 	/** 提前结束当天的请求已受理，但要等收完钱才真正关店结算 */
 	bool bFinishDayPending = false;
@@ -317,7 +318,6 @@ private:
 
 	double Accum = 0.0;
 	bool bPausedState = false;
-	double OpenServiceSeconds = 0.0;
 	bool bBusinessClosedForDay = false;
 	/** 当日营业已到打烊点：暂停时钟，直到玩家点“进入下一天” */
 	bool bEndOfDayReached = false;

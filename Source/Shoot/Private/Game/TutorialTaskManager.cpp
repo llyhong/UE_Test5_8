@@ -206,93 +206,11 @@ void ATutorialTaskManager::BeginPlay()
 		SpotlightTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialSpotlights"), nullptr, LOAD_NoWarn);
 	InitDelay = 0.4f;
 	PollAccum = PollInterval;
-
-	// 蓝图 Class Defaults 勾选 Auto Start Day 3 时，第一帧 Tick 自动跳到第 3 天
-	// （放在 Tick 而不是 BeginPlay：保证其它 Actor 的 BeginPlay 已跑完，时钟/存档已就绪）
-	bDebugJumpPending = bAutoStartDay3;
-}
-
-void ATutorialTaskManager::DebugStartFromDay3()
-{
-	// 1) 只跳过前两天，教程系统本身继续运行（不能调用 SkipTutorial：那会 bEnable=false，
-	//    导致 Tick 不再 ApplyDay，第 3 天任务永远加载不出来）。
-	bEnable = true;
-	// 强制下一帧 Tick 按新的第 3 天重新 ApplyDay，加载第 3 天任务卡
-	ResetRuntimeState();
-	AppliedDay = INDEX_NONE;
-
-	UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
-	UMySaveGame* Save = GI ? GI->curSaveGameData.Get() : nullptr;
-
-	// 2) 存档标记为教程已跳过，避免读档后引导又回来
-	if (Save)
-	{
-		Save->bDiscoveryLessonStarted = false;
-		Save->bFirstServiceTutorialComplete = true;
-		Save->FirstDayOrdersServed = FMath::Max(Save->FirstDayOrdersServed, 2);
-		for (int32 Day = 1; Day <= 2; ++Day)
-		{
-			FTutorialDaySave& DaySave = Save->TutorialDays.FindOrAdd(Day);
-			DaySave.bOpened = true;
-			DaySave.Served = FMath::Max(DaySave.Served, 2);
-		}
-	}
-
-	// 3) 经营时钟拨到第 3 天：Init 清掉打烊/暂停等瞬时状态，不触发前两天日结算
-	if (GI && GI->businessSimulation)
-	{
-		if (UTimeSystem* TS = GI->businessSimulation->TimeSystem.Get())
-		{
-			TS->SetPaused(false);
-			TS->Init();
-			TS->Day = FMath::Clamp(3, 1, FMath::Max(1, TS->DaysPerMonth));
-			TS->DayProgress = 0.f;
-			TS->SetGoalDrivenBusiness(false);
-			if (Save)
-			{
-				Save->BizYear = TS->Year;
-				Save->BizMonth = TS->Month;
-				Save->BizDay = TS->Day;
-			}
-		}
-	}
-
-	// Match the tutorial starting day in the daily report.
-	if (GI && GI->seasonSystem)
-	{
-		GI->seasonSystem->SeasonDay = 3;
-		if (Save)
-		{
-			Save->SeasonDay = 3;
-		}
-	}
-
-	if (GI)
-	{
-		// Give the skipped tutorial start a fixed test budget without counting it as sales.
-		if (GI->economySystem)
-		{
-			GI->economySystem->AddMoney(600 - GI->economySystem->GetMoney(), EMoneySource::Debug);
-		}
-		// Skipping day two also grants its research reward.
-		if (!GI->IsRecipeUnlocked(1003)) GI->UnlockRecipes({1003});
-		if (GI->businessSimulation) GI->businessSimulation->Save();
-		else GI->SaveGameData();
-	}
-	UE_LOG(LogTemp, Log, TEXT("[Debug] TutorialTaskManager: 已跳过新手教程并从第 3 天开始"));
 }
 
 void ATutorialTaskManager::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-
-	// 蓝图勾选的调试跳天：在所有 Actor BeginPlay 后只执行一次
-	if (bDebugJumpPending)
-	{
-		bDebugJumpPending = false;
-		DebugStartFromDay3();
-		return;
-	}
 
 	if (!bEnable || !TaskTable)
 	{
@@ -326,12 +244,12 @@ void ATutorialTaskManager::Tick(float DeltaSeconds)
 	}
 
 	UpdateProgress();
-	// 第二天采满 6 个番茄：右下角弹出背包/冰箱提示（只弹一次）
+	// Show the backpack tip once after the configured day-two harvest goal.
 	if (AppliedDay == 2 && ShopGrowth::IsKitchen(this) && CurrentSave && !CurrentSave->bDay2BackpackTipShown)
 	{
 		const FActiveTask* Harvest = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
 		{
-			return Task.Row.TaskType == ETutorialTaskType::HarvestQuest && Task.Row.TargetItemID == 0;
+			return Task.Row.TaskType == ETutorialTaskType::HarvestQuest;
 		});
 		if (Harvest && Harvest->bDone)
 		{
@@ -386,27 +304,28 @@ void ATutorialTaskManager::Tick(float DeltaSeconds)
 			}
 		}
 	}
-	// 第一天擦完 3 张桌子后自动开门营业，无需玩家再去门口点「营业」
-	if (AppliedDay == 1 && ShopGrowth::IsKitchen(this) && !bFirstDayAutoOpened)
+	if (AppliedDay == 1 && ShopGrowth::IsKitchen(this) && !bFirstDayOpenedAfterCleaning)
 	{
 		bool bHasCleanTable = false;
 		bool bAllCleaned = true;
+		bool bAutoOpen = false;
 		for (const FActiveTask& Task : ActiveTasks)
 		{
 			if (Task.Row.TaskType != ETutorialTaskType::CleanTable) continue;
 			bHasCleanTable = true;
 			if (!Task.bDone) bAllCleaned = false;
+			bAutoOpen |= Task.Row.bAutoOpenBusinessAfterCleaning;
 		}
 		if (bHasCleanTable && bAllCleaned)
 		{
-			bFirstDayAutoOpened = true;
 			if (UTimeSystem* TS = GetTimeSystem())
 			{
-				if (!TS->IsBusinessOpen())
+				bFirstDayOpenedAfterCleaning = TS->IsBusinessOpen();
+				if (bAutoOpen && !bFirstDayOpenedAfterCleaning && !TS->IsEndOfDayReached())
 				{
 					for (TActorIterator<AGateCounter> It(GetWorld()); It; ++It)
 					{
-						It->OpenBusiness();
+						bFirstDayOpenedAfterCleaning = It->OpenBusiness();
 						break;
 					}
 				}
@@ -455,14 +374,6 @@ void ATutorialTaskManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	ActiveTasks.Reset();
 	Super::EndPlay(EndPlayReason);
-}
-
-void ATutorialTaskManager::SkipTutorial()
-{
-	// 关闭总开关后 Tick 不再装任务/刷新箭头；任务卡自身会在下一帧因 bEnable=false 折叠。
-	bEnable = false;
-	ResetRuntimeState();
-	AppliedDay = INDEX_NONE;
 }
 
 bool ATutorialTaskManager::IsFirstServiceTutorialActive() const
@@ -517,7 +428,9 @@ void ATutorialTaskManager::NotifyAction(UWorld* World, ETutorialTaskType Type, i
 				|| Type == ETutorialTaskType::OpenShop || Type == ETutorialTaskType::BuyIngredient
 				|| Type == ETutorialTaskType::PickupSupplyBox || Type == ETutorialTaskType::StoreSupplyBox
 				|| Type == ETutorialTaskType::AddDishToMenu;
-			if (!bPreparation && Type != ETutorialTaskType::ServeGuests && (!TS || !TS->IsBusinessOpen())) continue;
+			// Guests already in the restaurant can still pay during closing.
+			if (!bPreparation && Type != ETutorialTaskType::ServeGuests && Type != ETutorialTaskType::CollectBill
+				&& (!TS || !TS->IsBusinessOpen())) continue;
 			if (Task.Row.TaskType != Type || (Task.Row.TargetItemID >= 0 && Task.Row.TargetItemID != ItemID)) continue;
 			if (Task.Row.TargetMachineID > 0 && (!Cast<ACookingMachine>(Target)
 				|| Cast<ACookingMachine>(Target)->MachineID != Task.Row.TargetMachineID)) continue;
@@ -565,12 +478,16 @@ bool ATutorialTaskManager::NeedsOpeningGuidance() const
 	if (!bEnable || ActiveTasks.IsEmpty() || !TS || TS->IsBusinessOpen() || TS->IsEndOfDayReached())
 		return false;
 	// 开场擦桌子任务优先于“准备开门”，否则未开门时任务清单会被开门提示盖掉
+	bool bHasTableCleaning = false;
 	for (const FActiveTask& Task : ActiveTasks)
-		if (!Task.bDone && Task.Row.TaskType == ETutorialTaskType::CleanTable) return false;
+	{
+		if (Task.Row.TaskType != ETutorialTaskType::CleanTable) continue;
+		if (!Task.bDone) return false;
+		bHasTableCleaning = true;
+	}
 	if (AppliedDay == 1)
 	{
-		// 第一天擦完桌子自动营业，不再显示「准备开门」提示
-		return false;
+		return bHasTableCleaning && !bFirstDayOpenedAfterCleaning && ShopGrowth::IsKitchen(this);
 	}
 	if ((AppliedDay == 2 || AppliedDay == 3 || AppliedDay == 4) && ShopGrowth::IsKitchen(this))
 	{
@@ -620,7 +537,7 @@ void ATutorialTaskManager::ResetRuntimeState()
 	ServeBaseline = 0;
 	TrashBaseline = 0;
 	MoneyBaseline = 0;
-	bFirstDayAutoOpened = false;
+	bFirstDayOpenedAfterCleaning = false;
 	bDay4MessesSpawned = false;
 }
 
@@ -1354,7 +1271,7 @@ AActor* ATutorialTaskManager::FindTargetActor(const FActiveTask& Task) const
 		}
 		if (Guest && Guest->GuestState == EGuestState::FollowingHost)
 		{
-			// 已招呼到客人：箭头指向最近空椅，脚底光圈继续跟着这位高亮客人
+			// 招呼到客人后，引导标记指向最近空椅。
 			for (TActorIterator<AChairSeat> It(World); It; ++It)
 				if (IsValid(*It) && !It->IsHidden() && It->CanOccupy()) Best = Better(Best, *It);
 		}
@@ -1566,9 +1483,6 @@ void ATutorialTaskManager::UpdateFocusTarget()
 		UpdateDiscoveryGuidance();
 		return;
 	}
-	// 先清掉上一帧的高亮顾客，再为本帧引导目标点亮光圈
-	for (TActorIterator<AGuestCharacter> GuestIt(GetWorld()); GuestIt; ++GuestIt)
-		if (IsValid(*GuestIt)) GuestIt->SetTutorialHighlight(false);
 	if (NeedsOpeningGuidance())
 	{
 		if (AppliedDay == 1) Say(TEXT("小青"), TEXT("小杨巡山快回来了，门牌翻过来他就知道啦。"));
@@ -1605,54 +1519,32 @@ void ATutorialTaskManager::UpdateFocusTarget()
 		FocusHint = Task.Row.HintText.IsEmpty() ? Task.Row.Description : Task.Row.HintText;
 		if (Task.Row.TaskType == ETutorialTaskType::CleanTable)
 		{
+			AChairSeat* Seat = Cast<AChairSeat>(FindTargetActor(Task));
 			// 只高亮当前引导目标桌，其余脏迹桌保持普通外观
 			for (TActorIterator<AChairSeat> MessIt(GetWorld()); MessIt; ++MessIt)
 			{
-				if (IsValid(*MessIt) && MessIt->bTableMessHighlighted)
+				if (!IsValid(*MessIt)) continue;
+				const bool bHighlight = *MessIt == Seat;
+				if (MessIt->bTableMessHighlighted != bHighlight)
 				{
-					MessIt->SetTableMess(MessIt->HasTableMess(), false);
+					MessIt->SetTableMess(MessIt->HasTableMess(), bHighlight);
 				}
 			}
-			if (AActor* Target = FindTargetActor(Task))
+			if (Seat && Task.Row.bShowNavigation)
 			{
-				if (AChairSeat* Seat = Cast<AChairSeat>(Target))
-				{
-					Seat->SetTableMess(true, true);
-				}
-				if (Task.Row.bShowNavigation) PointAt(Target);
+				PointAt(Seat->GetTableMessActor());
 			}
 			return;
 		}
 		if (Task.Row.TaskType == ETutorialTaskType::SeatGuest)
 		{
-			const float Pulse = 1.f + 0.08f * FMath::Sin(GetWorld()->GetTimeSeconds() * 4.f);
-			bool bFollowing = false;
-			for (TActorIterator<AGuestCharacter> GuestIt(GetWorld()); GuestIt; ++GuestIt)
-			{
-				if (IsValid(*GuestIt) && GuestIt->GuestState == EGuestState::FollowingHost)
-				{
-					GuestIt->SetTutorialHighlight(true, Pulse);
-					bFollowing = true;
-					break;
-				}
-			}
-			if (!bFollowing)
-				for (TActorIterator<AGuestCharacter> GuestIt(GetWorld()); GuestIt; ++GuestIt)
-					if (IsValid(*GuestIt) && GuestIt->GuestState == EGuestState::AwaitingHost)
-					{
-						GuestIt->SetTutorialHighlight(true, Pulse);
-						break;
-					}
-			FocusHint = bFollowing
-				? FText::FromString(TEXT("带金色高亮的客人到空椅旁，按 E 入座"))
-				: FText::FromString(TEXT("到门口按 E 招呼金色高亮的客人"));
-			if (AActor* Target = FindTargetActor(Task)) PointAt(Target);
+			if (Task.Row.bShowNavigation) PointAt(FindTargetActor(Task));
 			return;
 		}
 		if (Task.Row.TaskType == ETutorialTaskType::CollectBill)
 		{
-			FocusHint = FText::FromString(TEXT("客人吃完会去收银台，靠近收银台按 E 收钱"));
-			if (AActor* Target = FindTargetActor(Task)) PointAt(Target);
+			if (Task.Row.bShowNavigation)
+				if (AActor* Target = FindTargetActor(Task)) PointAt(Target);
 			return;
 		}
 		if (AppliedDay == 4 && ShopGrowth::IsKitchen(this)
@@ -1783,6 +1675,13 @@ void ATutorialTaskManager::UpdateFocusTarget()
 			if (!CanOpenForTutorial(Reason))
 			{
 				FocusHint = Reason;
+				const ABaseLevelBP* Level = GetLevelBP();
+				const AOrderSystem* Orders = Level ? Level->orderSystem.Get() : nullptr;
+				if (AppliedDay == 2 && Orders && Orders->GetDailyMenu().IsEmpty())
+				{
+					if (AActor* Target = FindTargetActor(Task)) PointAt(Target);
+					return;
+				}
 				for (int32 ID : {0, 2})
 					if (CountAvailableSupply(ID) < GetSupplyRequirement(ID)) { ResolveIngredientRoute(ID, true); break; }
 				return;
@@ -1874,8 +1773,7 @@ TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetChecklistEntries() cons
 	}
 	for (const FActiveTask& Task : ActiveTasks)
 	{
-		// 第一天擦完 3 张桌子并自动营业后，收起擦桌任务，只显示 8 步新手引导
-		if (AppliedDay == 1 && bFirstDayAutoOpened && Task.Row.TaskType == ETutorialTaskType::CleanTable) continue;
+		if (AppliedDay == 1 && bFirstDayOpenedAfterCleaning && Task.Row.TaskType == ETutorialTaskType::CleanTable) continue;
 		FTutorialChecklistEntry& Entry = Entries.AddDefaulted_GetRef();
 		Entry.Text = FormatObjectiveProgress(Task);
 		Entry.bCompleted = Task.bDone;

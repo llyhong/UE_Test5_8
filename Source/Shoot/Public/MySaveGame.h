@@ -80,6 +80,8 @@ class SHOOT_API UMySaveGame : public USaveGame
 	UPROPERTY(VisibleAnywhere, BlueprintReadWrite, Category = "Shoot|Recipe")
 	TArray<int32> DailyMenuFoodIDs;
 	UPROPERTY(SaveGame)
+	int32 DailyMenuSavedDay = INDEX_NONE;
+	UPROPERTY(SaveGame)
 	int32 DailyMenuChefPickID = INDEX_NONE;
 	UPROPERTY(SaveGame)
 	int32 DailyMenuSystemPickID = INDEX_NONE;

@@ -200,6 +200,8 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order")
 	bool CanAcceptNewOrder() const;
+	/** 打烊收尾时，已就座且正在等候点单的客人仍可下单。 */
+	bool CanAcceptOrderForGuest(const AGuestCharacter* Guest) const;
 
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Tutorial")
 	int32 GetFirstDayServiceTarget() const;
@@ -231,10 +233,12 @@ public:
 	bool CanPrepareDishToday(int32 FoodID) const;
 	FString PreparationIssue(int32 FoodID) const;
 	TArray<int32> GetTeachingOrderFoodIDs(int32 Day) const;
+	bool CanPrepareTeachingOrders(const TArray<int32>& FoodIDs, int32 Count, FText& OutReason) const;
 	int32 GetRemainingFirstDayEggOrders() const;
 	void CollectPreparedFoodPortions(TMap<int32, int32>& OutPortions) const;
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Order|Menu")
 	bool ToggleDailyMenuDish(int32 FoodID);
+	bool IsDailyMenuDishVisible(int32 FoodID) const;
 	UFUNCTION(BlueprintPure, Category = "Shoot|Order|Menu")
 	TArray<int32> GetAvailableDailyDishes() const;
 
@@ -376,7 +380,8 @@ private:
 	void ApplyDailyRecommendation(UOrderHandle& Order) const;
 	TArray<int32> PendingTastingIDs;
 	TSet<int32> KnownAvailableDishes;
-	bool bDailyMenuInitialized = false;
+	int32 DailyMenuInitializedDay = INDEX_NONE;
+	bool StartsWithEmptyDailyMenu(int32 Day) const;
 	void RefreshDailyMenu();
 	void SaveDailyMenu() const;
 	bool TryBuildTastingOrder(FOrderData& OutOrder, bool bJuiceOnly = false);

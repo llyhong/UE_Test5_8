@@ -15,7 +15,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CleanHighlightTable_DayTitle\", \"第一天：\")",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CleanHighlightTable_Description\", \"清理高亮的桌子\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CleanHighlightTable_HintText\", \"走到亮金色高亮的餐桌旁，空手按 E 擦拭桌面脏迹\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CleanHighlightTable_HintText\", \"走到亮金色高亮的餐桌旁，空手按 E 擦拭桌面脏迹\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D1_CleanRestTables",
@@ -33,7 +34,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CleanRestTables_Description\", \"清理剩余的桌子\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CleanRestTables_HintText\", \"继续擦拭其余两张高亮餐桌的桌面脏迹\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CleanRestTables_HintText\", \"继续擦拭其余两张高亮餐桌的桌面脏迹\")",
+  "bAutoOpenBusinessAfterCleaning": true
  },
  {
   "Name": "D1_SeatGuest",
@@ -50,8 +52,9 @@
   "bHideProgressCount": true,
   "bParenthesizedProgress": false,
   "DayTitle": "",
-  "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_SeatGuest_Description\", \"安排高亮的顾客入座\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_SeatGuest_HintText\", \"到门口按 E 招呼金色高亮的客人，带他到空椅旁按 E 入座\")"
+  "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_SeatGuest_Description\", \"安排顾客入座\")",
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_SeatGuest_HintText\", \"到门口按 E 招呼客人，再带客人到空椅旁按 E 入座\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D1_AcceptOrder",
@@ -69,7 +72,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_AcceptOrder_Description\", \"为顾客点单\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_AcceptOrder_HintText\", \"走到坐下的客人旁按 E 接单\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_AcceptOrder_HintText\", \"走到坐下的客人旁按 E 接单\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D1_PickupEgg",
@@ -87,7 +91,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_PickupEgg_Description\", \"从食材箱取一个鸡蛋\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_PickupEgg_HintText\", \"空手走到鸡蛋食材箱旁按 E\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_PickupEgg_HintText\", \"空手走到鸡蛋食材箱旁按 E\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D1_AddEggToCooker",
@@ -105,7 +110,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_AddEggToCooker_Description\", \"把鸡蛋放进煎锅\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_AddEggToCooker_HintText\", \"拿着鸡蛋靠近煎锅按 E 放入\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_AddEggToCooker_HintText\", \"拿着鸡蛋靠近煎锅按 E 放入\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D1_CollectDish",
@@ -123,7 +129,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CollectDish_Description\", \"端起做好的煎鸡蛋\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CollectDish_HintText\", \"煎好后靠近成品按 E 端起\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CollectDish_HintText\", \"煎好后靠近成品按 E 端起\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D1_ServeDish",
@@ -141,7 +148,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_ServeDish_Description\", \"把煎鸡蛋端给点单的客人\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_ServeDish_HintText\", \"回到客人身边按 E 上菜\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_ServeDish_HintText\", \"回到客人身边按 E 上菜\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D1_ReturnPlate",
@@ -159,7 +167,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_ReturnPlate_Description\", \"把空碟放回洗碗机\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_ReturnPlate_HintText\", \"等客人吃完，桌上留下空碟；按 E 收碟后到洗碗机按 E 放回\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_ReturnPlate_HintText\", \"等客人吃完，桌上留下空碟；按 E 收碟后到洗碗机按 E 放回\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D1_CollectBill",
@@ -177,7 +186,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CollectBill_Description\", \"收取账单\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CollectBill_HintText\", \"客人吃完会去收银台，靠近收银台按 E 收钱\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D1_CollectBill_HintText\", \"客人吃完会去收银台，靠近收银台按 E 收钱\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D2_OpenMenu",
@@ -195,15 +205,16 @@
   "bParenthesizedProgress": false,
   "DayTitle": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_OpenMenu_DayTitle\", \"开始新的一天\")",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_OpenMenu_Description\", \"打开菜单\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_OpenMenu_HintText\", \"走到入口大门，按 E 打开今日菜单\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_OpenMenu_HintText\", \"走到入口大门，按 E 打开今日菜单\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
-  "Name": "D2_HarvestTomato",
+  "Name": "D2_HarvestEgg",
   "Day": 2,
   "StepOrder": -31,
   "TaskType": "HarvestQuest",
   "TargetCount": 6,
-  "TargetItemID": 0,
+  "TargetItemID": 2,
   "bRequireBasket": false,
   "TargetActorTag": "None",
   "TargetMachineID": 0,
@@ -212,8 +223,9 @@
   "bHideProgressCount": false,
   "bParenthesizedProgress": true,
   "DayTitle": "",
-  "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_HarvestTomato_Description\", \"采集6个番茄\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_HarvestTomato_HintText\", \"带采集篮到向阳坡，按 E 采摘 6 个番茄\")"
+  "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_HarvestEgg_Description\", \"采集6个鸡蛋\")",
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_HarvestEgg_HintText\", \"去鸡舍，按 E 捡起 6 个鸡蛋\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D2_StoreHarvest",
@@ -221,7 +233,7 @@
   "StepOrder": -30,
   "TaskType": "StoreToWarehouse",
   "TargetCount": 1,
-  "TargetItemID": 0,
+  "TargetItemID": 2,
   "bRequireBasket": false,
   "TargetActorTag": "None",
   "TargetMachineID": 0,
@@ -231,7 +243,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_StoreHarvest_Description\", \"把收成放进冰箱\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_StoreHarvest_HintText\", \"带着番茄回厨房，靠近冰箱按 E 存入\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_StoreHarvest_HintText\", \"带着鸡蛋回厨房，靠近冰箱按 E 存入\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D2_StartBusiness",
@@ -249,7 +262,9 @@
   "bParenthesizedProgress": false,
   "DayTitle": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_StartBusiness_DayTitle\", \"开门营业\")",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_StartBusiness_Description\", \"走到入口大门，按 E 开始营业\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_StartBusiness_HintText\", \"走到入口大门按 E，点击「营业」\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_StartBusiness_HintText\", \"走到入口大门按 E，点击「营业」\")",
+  "bAutoOpenBusinessAfterCleaning": false,
+  "TeachingOrderFoodIDs": [1001, 1001, 1001]
  },
  {
   "Name": "D2_GuestOrder",
@@ -261,31 +276,33 @@
   "bRequireBasket": false,
   "TargetActorTag": "None",
   "TargetMachineID": 0,
-  "bShowNavigation": true,
+  "bShowNavigation": false,
   "DisplayProgressOffset": 0,
   "bHideProgressCount": true,
   "bParenthesizedProgress": false,
   "DayTitle": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_GuestOrder_DayTitle\", \"接待顾客\")",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_GuestOrder_Description\", \"为顾客点单\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_GuestOrder_HintText\", \"客人入座后走到桌边按 E 接单\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_GuestOrder_HintText\", \"客人入座后走到桌边按 E 接单\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D2_ServeThree",
   "Day": 2,
-  "StepOrder": -27,
-  "TaskType": "ServeGuests",
+  "StepOrder": -26,
+  "TaskType": "CollectBill",
   "TargetCount": 3,
   "TargetItemID": -1,
   "bRequireBasket": false,
   "TargetActorTag": "None",
   "TargetMachineID": 0,
-  "bShowNavigation": true,
+  "bShowNavigation": false,
   "DisplayProgressOffset": 0,
-  "bHideProgressCount": true,
-  "bParenthesizedProgress": false,
+  "bHideProgressCount": false,
+  "bParenthesizedProgress": true,
   "DayTitle": "",
-  "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_ServeThree_Description\", \"接待3组顾客\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_ServeThree_HintText\", \"按订单做好菜并端给客人，完成 3 组接待\")"
+  "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_ServeThree_Description\", \"接待3组客人\")",
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D2_ServeThree_HintText\", \"客人吃完后，到收银台按 E 收钱；每完成一组结账，接待进度加 1\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D3_ViewMenu",
@@ -303,7 +320,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_ViewMenu_DayTitle\", \"备货\")",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_ViewMenu_Description\", \"查看菜单\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_ViewMenu_HintText\", \"走到入口大门按 E，打开今日菜单\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_ViewMenu_HintText\", \"走到入口大门按 E，打开今日菜单\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D3_OpenShop",
@@ -321,7 +339,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_OpenShop_Description\", \"去商人那打开商城\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_OpenShop_HintText\", \"走到商人 NPC 旁按 E，打开商城\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_OpenShop_HintText\", \"走到商人 NPC 旁按 E，打开商城\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D3_BuyEgg",
@@ -339,7 +358,8 @@
   "bParenthesizedProgress": true,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_BuyEgg_Description\", \"购买5个鸡蛋\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_BuyEgg_HintText\", \"在商城购买 5 个鸡蛋（新手免费）\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_BuyEgg_HintText\", \"在商城购买 5 个鸡蛋（新手免费）\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D3_BuyTomato",
@@ -357,7 +377,8 @@
   "bParenthesizedProgress": true,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_BuyTomato_Description\", \"购买7个番茄\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_BuyTomato_HintText\", \"在商城购买 7 个番茄（新手免费）\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_BuyTomato_HintText\", \"在商城购买 7 个番茄（新手免费）\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D3_PickupBox",
@@ -375,7 +396,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_PickupBox_Description\", \"拿起货物\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_PickupBox_HintText\", \"走到商人旁的货物箱按 E 搬起\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_PickupBox_HintText\", \"走到商人旁的货物箱按 E 搬起\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D3_StoreBox",
@@ -393,7 +415,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_StoreBox_Description\", \"把箱子搬到冰箱\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_StoreBox_HintText\", \"搬着货物箱到冰箱旁按 E，把番茄和鸡蛋存入\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_StoreBox_HintText\", \"搬着货物箱到冰箱旁按 E，把番茄和鸡蛋存入\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D3_MenuFriedEgg",
@@ -411,7 +434,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_MenuFriedEgg_Description\", \"将煎鸡蛋加入菜单\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_MenuFriedEgg_HintText\", \"到门口打开今日菜单，把「煎鸡蛋」上架\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_MenuFriedEgg_HintText\", \"到门口打开今日菜单，把「煎鸡蛋」上架\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D3_MenuTomatoSoup",
@@ -429,7 +453,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_MenuTomatoSoup_Description\", \"将番茄汤加入菜单\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_MenuTomatoSoup_HintText\", \"到门口打开今日菜单，把「番茄汤」上架\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_MenuTomatoSoup_HintText\", \"到门口打开今日菜单，把「番茄汤」上架\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D3_StartBusiness",
@@ -447,7 +472,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_StartBusiness_Description\", \"开门营业\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_StartBusiness_HintText\", \"走到入口大门按 E，点击「营业」\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_StartBusiness_HintText\", \"走到入口大门按 E，点击「营业」\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D3_ServeThree",
@@ -465,7 +491,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_ServeThree_Description\", \"接待3个客人\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_ServeThree_HintText\", \"按订单做好菜并端给客人，完成 3 组接待\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D3_ServeThree_HintText\", \"按订单做好菜并端给客人，完成 3 组接待\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D4_CollectEgg",
@@ -483,7 +510,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_CollectEgg_DayTitle\", \"今日菜单：\")",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_CollectEgg_Description\", \"外出采集鸡蛋\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_CollectEgg_HintText\", \"走出厨房到鸡舍，按 E 采集鸡蛋\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_CollectEgg_HintText\", \"走出厨房到鸡舍，按 E 采集鸡蛋\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D4_CollectTomato",
@@ -501,7 +529,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_CollectTomato_Description\", \"外出采集番茄\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_CollectTomato_HintText\", \"到向阳坡的番茄株旁按 E 采摘番茄\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_CollectTomato_HintText\", \"到向阳坡的番茄株旁按 E 采摘番茄\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D4_StoreHarvest",
@@ -519,7 +548,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_StoreHarvest_Description\", \"将采集存入冰箱\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_StoreHarvest_HintText\", \"带着采到的鸡蛋和番茄回厨房，靠近冰箱按 E 存入\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_StoreHarvest_HintText\", \"带着采到的鸡蛋和番茄回厨房，靠近冰箱按 E 存入\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D4_ResearchRecipe",
@@ -537,7 +567,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_ResearchRecipe_Description\", \"去研究所研究番茄炒鸡蛋菜式\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_ResearchRecipe_HintText\", \"到研究所试菜台按 E，放入番茄和鸡蛋开始研究\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_ResearchRecipe_HintText\", \"到研究所试菜台按 E，放入番茄和鸡蛋开始研究\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D4_ViewMenu",
@@ -555,7 +586,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_ViewMenu_Description\", \"查看菜单\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_ViewMenu_HintText\", \"走到入口大门按 E，打开今日菜单\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_ViewMenu_HintText\", \"走到入口大门按 E，打开今日菜单\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D4_MenuFriedEgg",
@@ -573,7 +605,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_MenuFriedEgg_Description\", \"将煎鸡蛋加入菜单\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_MenuFriedEgg_HintText\", \"在今日菜单里把「煎鸡蛋」上架\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_MenuFriedEgg_HintText\", \"在今日菜单里把「煎鸡蛋」上架\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D4_MenuTomatoSoup",
@@ -591,7 +624,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_MenuTomatoSoup_Description\", \"将番茄汤加入菜单\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_MenuTomatoSoup_HintText\", \"在今日菜单里把「番茄汤」上架\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_MenuTomatoSoup_HintText\", \"在今日菜单里把「番茄汤」上架\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D4_MenuScrambledEgg",
@@ -609,7 +643,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_MenuScrambledEgg_Description\", \"将番茄炒鸡蛋加入菜单\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_MenuScrambledEgg_HintText\", \"在今日菜单里把「番茄炒鸡蛋」上架\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_MenuScrambledEgg_HintText\", \"在今日菜单里把「番茄炒鸡蛋」上架\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D4_StartBusiness",
@@ -627,7 +662,8 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_StartBusiness_Description\", \"开门营业\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_StartBusiness_HintText\", \"走到入口大门按 E，点击「营业」\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_StartBusiness_HintText\", \"走到入口大门按 E，点击「营业」\")",
+  "bAutoOpenBusinessAfterCleaning": false
  },
  {
   "Name": "D4_CleanMesses",
@@ -645,6 +681,7 @@
   "bParenthesizedProgress": false,
   "DayTitle": "",
   "Description": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_CleanMesses_Description\", \"清理2处污迹\")",
-  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_CleanMesses_HintText\", \"营业时地上会出现污迹和洒落物，靠近按 E 清理 2 处\")"
+  "HintText": "NSLOCTEXT(\"DT_TutorialTasks [BA422AAA54A4988F9544D45BF3CA9049]\", \"D4_CleanMesses_HintText\", \"营业时地上会出现污迹和洒落物，靠近按 E 清理 2 处\")",
+  "bAutoOpenBusinessAfterCleaning": false
  }
 ]

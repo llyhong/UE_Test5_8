@@ -61,6 +61,7 @@ void UBusinessSimulation::Shutdown()
 		TimeSystem->OnYearChanged.Clear();
 		TimeSystem->OnSeasonChanged.Clear();
 		TimeSystem->OnBusinessOpenChanged.Clear();
+		TimeSystem->OnClosingTimeWithGuests.Clear();
 		TimeSystem->OnBusinessDayEnded.Clear();
 	}
 	if (Economy)

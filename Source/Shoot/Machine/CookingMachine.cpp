@@ -255,6 +255,13 @@ void ACookingMachine::CollectCandidateMenus(TArray<FMenuData>& OutMenus, bool bL
 	}
 
 	// 首选：按 MachineID 从菜品表取本机可做的菜（菜品的 MachineID=0 视为通用，见 GetFoodIDsByMachine）
+	const UTimeSystem* Time = GI && GI->businessSimulation ? GI->businessSimulation->TimeSystem.Get() : nullptr;
+	const int32 Today = Time ? Time->GetBusinessDayNumber() : 0;
+	const auto IsAvailableToday = [Today](const FMenuData& Menu)
+	{
+		return Today <= 0 || Menu.UnlockDay <= Today;
+	};
+
 	if (MachineID > 0 && GI && GI->foodSystem)
 	{
 		for (int32 FoodID : GI->foodSystem->GetFoodIDsByMachine(MachineID))
@@ -265,7 +272,7 @@ void ACookingMachine::CollectCandidateMenus(TArray<FMenuData>& OutMenus, bool bL
 				continue;
 			}
 			FMenuData Data = GI->foodSystem->GetMenuData(FoodID);
-			if (Data.FoodID >= 0)
+			if (Data.FoodID >= 0 && IsAvailableToday(Data))
 			{
 				OutMenus.Add(MoveTemp(Data));
 			}
@@ -293,7 +300,7 @@ void ACookingMachine::CollectCandidateMenus(TArray<FMenuData>& OutMenus, bool bL
 		FMenuData Data = *Row;
 		// 行名约定为 FoodID：以行名为准，行名不是数字时退回行内字段
 		Data.FoodID = Row->ResolveFoodID(Handle.RowName);
-		if ((!GI || GI->IsRecipeUnlocked(Data.FoodID)) == bLockedOnly)
+		if ((!GI || GI->IsRecipeUnlocked(Data.FoodID)) == bLockedOnly || !IsAvailableToday(Data))
 		{
 			continue;
 		}

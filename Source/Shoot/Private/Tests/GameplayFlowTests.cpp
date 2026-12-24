@@ -72,14 +72,30 @@ bool FManualPrepClockTest::RunTest(const FString&)
 	Time->bAutoOpenBusiness = false;
 	Time->bPauseBeforeOpening = true;
 	Time->DayStartHour = 8.f;
-	Time->OpenHour = 8.f;
+	Time->DayEndHour = 22.f;
+	Time->OpenHour = 14.f;
 	Time->CloseHour = 21.f;
+	Time->RealSecondsPerDay = 140.f;
 	Time->Init();
 	Time->Tick(60.f);
 	TestEqual(TEXT("Planning a menu does not advance time"), Time->DayProgress, 0.f);
-	TestTrue(TEXT("Player can open the restaurant"), Time->OpenBusiness());
+	TestTrue(TEXT("Player can open the restaurant before the opening hour"), Time->OpenBusiness());
+	TestEqual(TEXT("Opening sets the clock to OpenHour"), Time->GetCurrentHour(), 14.f);
+	Time->Tick(10.f);
+	TestEqual(TEXT("The clock advances from the opening hour"), Time->GetCurrentHour(), 15.f);
+	TestTrue(TEXT("Opening an already-open restaurant succeeds"), Time->OpenBusiness());
+	TestEqual(TEXT("A repeated request during service keeps the clock"), Time->GetCurrentHour(), 15.f);
+	Time->CloseBusiness();
+	TestTrue(TEXT("Player can reopen the restaurant"), Time->OpenBusiness());
+	TestEqual(TEXT("Reopening resets the clock to OpenHour"), Time->GetCurrentHour(), 14.f);
+	Time->Tick(10.f);
+	TestEqual(TEXT("The clock advances from OpenHour again"), Time->GetCurrentHour(), 15.f);
+	Time->Init();
+	Time->bAutoOpenBusiness = true;
+	Time->Tick(59.f);
+	TestFalse(TEXT("Scheduled opening waits for OpenHour"), Time->IsBusinessOpen());
 	Time->Tick(1.f);
-	TestTrue(TEXT("Business advances after opening"), Time->DayProgress > 0.f);
+	TestTrue(TEXT("Scheduled opening starts at OpenHour"), Time->IsBusinessOpen());
 	Time->SetTickableTickType(ETickableTickType::Never);
 	return true;
 }
@@ -495,7 +511,9 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 #include "Item/Plant.h"
 #include "UI/RecipeBookWidget.h"
 #include "Machine/GateCounter.h"
+#include "Machine/CashRegister.h"
 #include "UI/FieldCatalogWidget.h"
+#include "UI/BusinessSignWidget.h"
 #include "UI/DiscoveryToastWidget.h"
 #include "UI/PlayerMenuWidget.h"
 #include "UI/ShopScreenWidget.h"
@@ -509,17 +527,21 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 #include "Blueprint/GameViewportSubsystem.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
+#include "Components/CapsuleComponent.h"
 #include "Components/Image.h"
 #include "Components/HorizontalBox.h"
 #include "Components/ProgressBar.h"
+#include "Components/SphereComponent.h"
 #include "Components/TextBlock.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/OverlapInfo.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "ImageUtils.h"
 #include "Misc/Paths.h"
 #include "Misc/App.h"
@@ -960,6 +982,269 @@ bool FOpeningSignGuestArrivalTest::RunTest(const FString&)
 	TestFalse(TEXT("Opening sign has been removed"), Manager->IsShowingBusinessSign());
 	TickTimers(0.2f);
 	TestEqual(TEXT("First guest arrives after the sign"), Manager->ActiveGuests.Num(), 1);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FClosingSignCheckoutTest, "Shoot.Gameplay.ClosingSignBeforeGuestSettlement",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FClosingSignCheckoutTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture;
+	APlayerController* PC = Fixture.AddPlayer();
+	auto* Business = NewObject<UBusinessSimulation>(Fixture.Instance);
+	Fixture.Instance->businessSimulation = Business;
+	auto* Economy = NewObject<UEconomySystem>(Fixture.Instance);
+	Business->DailyRentIncome = 100;
+	Business->DailyMaintenance = 0;
+	Business->Init(Economy);
+	auto* Time = Business->TimeSystem.Get();
+	Time->SetTickableTickType(ETickableTickType::Never);
+	Time->bAutoOpenBusiness = false;
+	Time->DayStartHour = 8.f;
+	Time->DayEndHour = 22.f;
+	Time->OpenHour = 14.f;
+	Time->CloseHour = 21.f;
+	Time->RealSecondsPerDay = 140.f;
+
+	auto* Manager = Fixture.World->SpawnActor<AGuestManager>();
+	Manager->bAutoSpawn = false;
+	Manager->ResumeSpawning();
+	const auto GuestClass = LoadClass<AGuestCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Guest/BP_Guest.BP_Guest_C"));
+	if (!TestNotNull(TEXT("Guest class"), GuestClass)) return false;
+	auto* Guest = Fixture.World->SpawnActor<AGuestCharacter>(GuestClass);
+	if (!TestNotNull(TEXT("Guest in the restaurant"), Guest)) return false;
+	Guest->GuestState = EGuestState::Eating;
+
+	TGuardValue<uint64> Frame(GFrameCounter, GFrameCounter + 1);
+	Fixture.World->GetTimerManager().Tick(0.f);
+	if (!TestTrue(TEXT("Open for business"), Time->OpenBusiness())) return false;
+	auto* OpeningSign = FindTestWidget<UBusinessSignWidget>(Fixture.World, PC);
+	if (!TestNotNull(TEXT("Opening sign is on screen"), OpeningSign)) return false;
+
+	Time->Tick(71.f);
+	auto* ClosingSign = FindTestWidget<UBusinessSignWidget>(Fixture.World, PC);
+	TestTrue(TEXT("Closing time replaces the opening sign"), ClosingSign && ClosingSign != OpeningSign);
+	TestTrue(TEXT("The restaurant is waiting for its last guest"), Time->IsWaitingForCheckout());
+	TestFalse(TEXT("The day has not reached settlement"), Time->IsEndOfDayReached());
+	TestEqual(TEXT("No daily income is settled at closing time with guests"), Economy->GetMoney(), 0);
+	++GFrameCounter;
+	Fixture.World->GetTimerManager().Tick(Manager->BusinessSignSeconds + 0.1f);
+	Time->Tick(1.f);
+	TestFalse(TEXT("The closing sign clears during checkout"), Manager->IsShowingBusinessSign());
+	TestFalse(TEXT("Finishing the sign does not trigger settlement"), Time->IsEndOfDayReached());
+
+	Guest->GuestState = EGuestState::Leaving;
+	Time->Tick(1.f);
+	TestTrue(TEXT("Settlement starts after the last guest leaves"), Time->IsEndOfDayReached());
+	TestEqual(TEXT("Daily income is settled after checkout"), Economy->GetMoney(), 100);
+	TestFalse(TEXT("Settlement does not show the closing sign a second time"), Manager->IsShowingBusinessSign());
+	Business->Shutdown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDayTwoKitchenOrdersTest, "Shoot.Gameplay.DayTwoKitchenOrders",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FDayTwoKitchenOrdersTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture(TEXT("Kitchen_New"));
+	auto* GI = Fixture.Instance;
+	GI->bUseTemporaryKitchenProgress = true;
+	GI->bLinkSpawnerToWarehouse = false;
+	GI->curSaveGameData = NewObject<UMySaveGame>(GI);
+	GI->foodSystem = NewObject<UFoodSystem>(GI);
+	GI->foodSystem->InitMenuData(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Menu/DT_Menu")));
+	GI->economySystem = NewObject<UEconomySystem>(GI);
+	GI->economySystem->Init();
+	GI->businessSimulation = NewObject<UBusinessSimulation>(GI);
+	GI->businessSimulation->Init(GI->economySystem);
+	auto* Time = GI->businessSimulation->TimeSystem.Get();
+	Time->SetTickableTickType(ETickableTickType::Never);
+	Time->bAutoOpenBusiness = false;
+	Time->CloseBusiness();
+	Time->Day = 2;
+
+	auto* Level = Fixture.World->SpawnActor<ABaseLevelBP>();
+	GI->curLevelBP = Level;
+	auto* Guide = Fixture.World->SpawnActor<ATutorialTaskManager>();
+	Guide->TaskTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialTasks"));
+	const auto EggClass = LoadClass<AItemActor>(nullptr, TEXT("/Game/_Demo/Blueprints/Pickable/BP_Egg.BP_Egg_C"));
+	const auto PlayerClass = LoadClass<AShootCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Character/BP_RobotCharacter.BP_RobotCharacter_C"));
+	const auto GuestClass = LoadClass<AGuestCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Guest/BP_Guest.BP_Guest_C"));
+	if (!Guide->TaskTable || !EggClass || !PlayerClass || !GuestClass) return false;
+
+	auto* EggBox = Fixture.World->SpawnActor<AFoodSpawner>();
+	EggBox->SpawnItemActorClass = EggClass;
+	EggBox->RemainingCount = 6;
+	Fixture.World->SpawnActor<ACookingMachine>()->MachineID = 1001;
+	auto* SoupPot = Fixture.World->SpawnActor<ACookingMachine>();
+	SoupPot->MachineID = 1002;
+	auto* Orders = Fixture.World->SpawnActor<AOrderSystem>();
+	Level->orderSystem = Orders;
+	GI->curSaveGameData->DailyMenuFoodIDs = {1001};
+	Orders->InitCfg(LoadObject<ULevelOrderCfg>(nullptr, TEXT("/Game/_Demo/Data/Order/Level_01_Order")));
+	Orders->StartSystem();
+	Orders->OnFinishOrder.AddDynamic(Level, &ABaseLevelBP::HandleOrderFinished);
+
+	TestTrue(TEXT("A legacy day-two save starts with an empty menu"), Orders->GetDailyMenu().IsEmpty());
+	Time->Day = 1;
+	Orders->RebuildOrderPool();
+	TestTrue(TEXT("Day one still has its default dish"), Orders->GetDailyMenu().Contains(1001));
+	Time->Day = 2;
+	Orders->RebuildOrderPool();
+	TestTrue(TEXT("Day two starts without any day-one listings"), Orders->GetDailyMenu().IsEmpty());
+	Orders->RebuildOrderPool();
+	TestTrue(TEXT("Refreshing day two keeps the menu empty"), Orders->GetDailyMenu().IsEmpty());
+	TestTrue(TEXT("Day-two teaching dishes come from the opening task"), Guide->GetTeachingOrderFoodIDs(2) == TArray<int32>{1001, 1001, 1001});
+	TestFalse(TEXT("Opening through the clock still requires tutorial preparation"), Time->OpenBusiness());
+	TestFalse(TEXT("Initializing the order system does not unlock new orders"), Orders->CanAcceptNewOrder());
+	TestFalse(TEXT("Tomato soup is unavailable on day two"), SoupPot->CanAddFoodMateral(0));
+
+	auto* Player = Fixture.World->SpawnActor<AShootCharacter>(PlayerClass);
+	auto* PlayerController = Fixture.AddPlayer();
+	PlayerController->Possess(Player);
+	if (!Player->GetPlayerState()) Player->SetPlayerState(Fixture.World->SpawnActor<APlayerState>());
+	auto* Gate = Fixture.World->SpawnActor<AGateCounter>();
+	auto* Menu = CreateWidget<UGateMenuWidget>(PlayerController);
+	if (!TestTrue(TEXT("Day two opens the actual daily menu"), Menu->Open(Gate, Orders))) return false;
+	UFieldCatalogWidget* Catalog = nullptr;
+	Menu->WidgetTree->ForEachWidget([&Catalog](UWidget* Widget)
+	{
+		if (auto* Found = Cast<UFieldCatalogWidget>(Widget)) Catalog = Found;
+	});
+	if (!TestNotNull(TEXT("The daily menu contains its dish catalog"), Catalog)) return false;
+	const auto Shows = [Catalog](const FString& Expected)
+	{
+		bool bFound = false;
+		Catalog->WidgetTree->ForEachWidget([&](UWidget* Widget)
+		{
+			const auto* Label = Cast<UTextBlock>(Widget);
+			bFound |= Label && Label->GetText().ToString().Contains(Expected);
+		});
+		return bFound;
+	};
+	TestTrue(TEXT("The menu displays zero listed dishes"), Shows(TEXT("已上架 0 /")));
+	TestTrue(TEXT("The fried egg remains visible as an unlisted dish"), Shows(GI->foodSystem->GetMenuData(1001).FoodName));
+	TestTrue(TEXT("The fried egg can be listed on day two"), Orders->CanEditDish(1001));
+	for (const int32 JuiceID : {1011, 1012, 1013})
+		TestFalse(FString::Printf(TEXT("Locked juice %d does not appear in the daily menu"), JuiceID),
+			Shows(GI->foodSystem->GetMenuData(JuiceID).FoodName));
+	Menu->RemoveFromParent();
+	auto* Book = CreateWidget<URecipeBookWidget>(PlayerController);
+	Book->TakeWidget();
+	Book->Refresh();
+	const auto BookShows = [Book](const FString& Expected)
+	{
+		bool bFound = false;
+		Book->WidgetTree->ForEachWidget([&](UWidget* Widget)
+		{
+			if (const auto* Label = Cast<UTextBlock>(Widget))
+				bFound |= Label->GetText().ToString().Contains(Expected);
+		});
+		return bFound;
+	};
+	TestTrue(TEXT("Day two recipe book only knows the starter dish"), BookShows(TEXT("已学会  1 / 14")));
+	TestFalse(TEXT("Roast corn stays undiscovered during the tutorial"), BookShows(TEXT("烤玉米")));
+	TestFalse(TEXT("Lettuce salad stays undiscovered during the tutorial"), BookShows(TEXT("生菜沙拉")));
+	TestFalse(TEXT("Juices stay undiscovered before the juicer"), BookShows(TEXT("番茄汁")));
+	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::HarvestQuest, 0, nullptr, 6);
+	TestFalse(TEXT("Tomatoes do not fulfill the egg preparation step"), Time->OpenBusiness());
+	TestTrue(TEXT("Six eggs picked into the backpack count"), Player->AddItemsToInventory(Fixture.World->SpawnActor<AItemActor>(EggClass), 6));
+	TestFalse(TEXT("Eggs still need to be stored"), Time->OpenBusiness());
+	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::StoreToWarehouse, 2);
+	FText Reason;
+	TestFalse(TEXT("An empty daily menu cannot open the restaurant"), Guide->CanOpenForTutorial(Reason));
+	TestTrue(TEXT("Opening hint asks to list a dish first"), Reason.ToString().Contains(TEXT("上架")));
+	TestTrue(TEXT("Listing the fried egg succeeds on day two"), Orders->ToggleDailyMenuDish(1001));
+	if (!TestTrue(TEXT("Opening after tutorial preparation and menu listing"), Time->OpenBusiness())) return false;
+	TestTrue(TEXT("New orders are now enabled"), Orders->CanAcceptNewOrder());
+
+	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::OpenBusiness, INDEX_NONE);
+	const auto CashRegisterClass = LoadClass<ACashRegister>(nullptr, TEXT("/Game/_Demo/Blueprints/Guest/BP_CashRegister.BP_CashRegister_C"));
+	if (!TestNotNull(TEXT("Cash register blueprint"), CashRegisterClass)) return false;
+	auto* Register = Fixture.World->SpawnActor<ACashRegister>(CashRegisterClass);
+	if (!TestNotNull(TEXT("A cashier is available"), Register)) return false;
+	const auto ChecklistContains = [Guide](const TCHAR* Text)
+	{
+		return Guide->GetChecklistEntries().ContainsByPredicate([Text](const FTutorialChecklistEntry& Entry)
+		{
+			return Entry.Text.ToString().Contains(Text);
+		});
+	};
+	FVector Focus;
+	Guide->Tick(.6f);
+	TestFalse(TEXT("The order-taking task has no navigation marker"), Guide->GetFocusTargetLocation(Focus));
+	auto* Manager = Fixture.World->SpawnActor<AGuestManager>();
+	Manager->bAutoSpawn = false;
+	Manager->bStopAdmissionBeforeClose = false;
+	Manager->ResumeSpawning();
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		FActorSpawnParameters Spawn;
+		Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		auto* Guest = Fixture.World->SpawnActor<AGuestCharacter>(GuestClass, FVector(400 + 200 * Index, 0, 0), FRotator::ZeroRotator, Spawn);
+		if (!TestNotNull(TEXT("A guest is available"), Guest)) return false;
+		if (Index == 2)
+		{
+			Player->SetActorLocation(Guest->GetActorLocation() + FVector(80.f, 0.f, 0.f));
+			Guest->GuestState = EGuestState::AwaitingHost;
+			Guest->bArrivedAtDoor = true;
+			if (!TestTrue(TEXT("The player greets the last guest before closing"), Guest->Greet(Player))) return false;
+
+			Time->Tick(Time->RealSecondsPerDay * 2.f);
+			TestTrue(TEXT("The clock waits for the guest who is being guided"), Time->IsWaitingForCheckout());
+			TestTrue(TEXT("Closing stops guest admissions even with the early cutoff disabled"), Manager->IsAdmissionStopped());
+			TestFalse(TEXT("Closing rejects orders without a seated guest"), Orders->CanAcceptNewOrder());
+			TestFalse(TEXT("A guest without a seat cannot order during closing"), Orders->CanAcceptOrderForGuest(Guest));
+
+			auto* Seat = Fixture.World->SpawnActor<AChairSeat>(Player->GetActorLocation(), FRotator::ZeroRotator, Spawn);
+			if (!TestNotNull(TEXT("The last guest has an available seat"), Seat)) return false;
+			const FOverlapInfo PlayerOverlap(Player->GetCapsuleComponent());
+			Seat->InteractionSphere->BeginComponentOverlap(PlayerOverlap, false);
+			if (!TestTrue(TEXT("The guest can be seated after closing"), Guest->OfferSeat(Player, Seat))) return false;
+			Guest->SitDown();
+			Guest->SitDown();
+			Guest->FinishReadingMenu();
+			TestTrue(TEXT("The table offers the take-order interaction during closing"), Seat->CanPlayerTakeOrder(Player));
+			if (!TestTrue(TEXT("The player can take the last guest's order after closing"), Seat->TryTakeOrderByPlayer(Player))) return false;
+			TestEqual(TEXT("The order is bound to the guest's table"), Seat->GetMenuOrder(), Guest->CurrentOrder.Get());
+			TestFalse(TEXT("The day still awaits checkout after taking the order"), Time->IsEndOfDayReached());
+		}
+		else
+		{
+			TGuardValue<bool> TakingOrder(Guest->bTakingTableOrder, true);
+			Guest->CurrentOrder = Orders->RequestOrderForGuest(Guest);
+		}
+		if (!TestNotNull(TEXT("The guest receives a teaching order"), Guest->CurrentOrder.Get())) return false;
+		TestTrue(TEXT("Every teaching order, including the third, is fried egg"), Guest->CurrentOrder->OrderData.FoodIDs == TArray<int32>{1001});
+		if (!TestTrue(TEXT("Serving the order creates an unpaid bill"), Orders->PushFoodsForGuest({1001}, Guest, false, false)
+			&& Guest->HasUnpaidBill())) return false;
+		Guest->GuestState = EGuestState::WaitingToPay;
+		Guide->Tick(.6f);
+		TestTrue(TEXT("Serving alone does not advance the paid-group count"), ChecklistContains(*FString::Printf(TEXT("%d/3"), Index)));
+		TestFalse(TEXT("An unpaid bill shows no tutorial navigation marker"), Guide->GetFocusTargetLocation(Focus));
+		Player->SetActorLocation(Register->GetActorLocation() + FVector(0, 0, 70), false, nullptr, ETeleportType::TeleportPhysics);
+		if (!TestTrue(TEXT("Player can reach the cashier"), Guest->GetCashierForPlayer(Player) == Register)) return false;
+		TestTrue(TEXT("Receiving payment advances the group count"), Guest->CollectTableBill(Player));
+		TestFalse(TEXT("The same bill cannot be collected again"), Guest->CollectTableBill(Player));
+		TestTrue(TEXT("Exactly one group is counted per bill"), ChecklistContains(*FString::Printf(TEXT("%d/3"), Index + 1)));
+	}
+	TestEqual(TEXT("The listed fried egg stays on the menu after three lessons"), Orders->GetDailyMenu(), TArray<int32>{1001});
+	Time->Day = 3;
+	Orders->RebuildOrderPool();
+	TestTrue(TEXT("Day three still populates the regular menu"), Orders->GetDailyMenu().Contains(1001));
+	Time->Day = 5;
+	Book->Refresh();
+	TestTrue(TEXT("Roast corn becomes learned on day five"), BookShows(TEXT("烤玉米")));
+	TestTrue(TEXT("Lettuce salad becomes learned on day five"), BookShows(TEXT("生菜沙拉")));
+	TestFalse(TEXT("Juices still wait for the juicer"), BookShows(TEXT("番茄汁")));
+	GI->economySystem->AddMoney(1000, EMoneySource::Debug);
+	if (TestTrue(TEXT("Juicer can be purchased"), GI->economySystem->BuyItem(EconomyShopItemIDs::Juicer, EconomyShopItemIDs::JuicerPrice)))
+	{
+		Book->Refresh();
+		TestTrue(TEXT("Juices become learned after buying the juicer"), BookShows(TEXT("番茄汁")));
+	}
+	Book->RemoveFromParent();
+	GI->businessSimulation->Shutdown();
 	return true;
 }
 
@@ -2083,6 +2368,7 @@ bool FMenuShoppingTest::RunTest(const FString&)
 	TestTrue(TEXT("Purchase the juicer"), Economy->BuyItem(EconomyShopItemIDs::Juicer, EconomyShopItemIDs::JuicerPrice));
 	Orders->RebuildOrderPool();
 	TestTrue(TEXT("The purchased juicer is available immediately"), Orders->GetAvailableDailyDishes().Contains(1013));
+	TestTrue(TEXT("Buying the juicer reveals its unlocked dishes"), Orders->IsDailyMenuDishVisible(1013));
 	Time->Day = 4;
 	Orders->RebuildOrderPool();
 	TestTrue(TEXT("Juice available tomorrow"), Orders->GetAvailableDailyDishes().Contains(1013));

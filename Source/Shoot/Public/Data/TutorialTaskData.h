@@ -45,7 +45,7 @@ enum class ETutorialTaskType : uint8
 	/** 擦拭餐桌上的初始脏迹：进度 = 带 TargetActorTag 的餐桌中已擦干净的数量。
 	 *  追加在末尾，避免改变旧任务表已序列化的枚举数值。 */
 	CleanTable UMETA(DisplayName = "清理桌子"),
-	/** 把高亮的客人带到空椅并按 E 安排入座：由 OfferSeat 成功事件推进 */
+	/** 把客人带到空椅并按 E 安排入座：由 OfferSeat 成功事件推进 */
 	SeatGuest UMETA(DisplayName = "安排顾客入座"),
 	/** 在收银台按 E 收取账单：由 CollectTableBill 成功事件推进 */
 	CollectBill UMETA(DisplayName = "收取账单"),
@@ -132,4 +132,12 @@ public:
 	/** 箭头指引文案，如“去研究炉把番茄放进去” */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial")
 	FText HintText;
+
+	/** 第一天的任意擦桌任务启用此项时，全部擦桌任务完成后自动开门。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial", meta = (EditCondition = "TaskType == ETutorialTaskType::CleanTable", DisplayName = "擦完桌子后自动开门"))
+	bool bAutoOpenBusinessAfterCleaning = false;
+
+	/** Optional teaching order sequence for the business opened by this task. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial", meta = (EditCondition = "TaskType == ETutorialTaskType::OpenBusiness"))
+	TArray<int32> TeachingOrderFoodIDs;
 };

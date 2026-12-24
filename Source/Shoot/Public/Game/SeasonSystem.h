@@ -174,7 +174,7 @@ public:
 
 	/** Reset daily records and progression for a new game. */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Season")
-	void ResetForNewGame();
+	void ResetForNewGame(int32 StartDay = 1);
 
 	/** 订单完成上报：等待秒数、是否野味单、结算价（计入赛季收入） */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Season")

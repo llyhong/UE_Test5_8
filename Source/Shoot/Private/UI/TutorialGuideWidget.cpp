@@ -4,6 +4,7 @@
 #include "UI/ShopGrowthWidget.h"
 
 #include "Game/TutorialTaskManager.h"
+#include "NPC/ChairSeat.h"
 #include "Blueprint/WidgetTree.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Components/HorizontalBox.h"
@@ -305,7 +306,10 @@ void UTutorialGuideWidget::NativeTick(const FGeometry& MyGeometry, float InDelta
 	const FVector2D ViewCenterLocal = (ViewMin + ViewMax) * 0.5f;
 
 	FVector2D Projected;
-	const FVector Anchor = TargetLocation + FVector(0,0,145);
+	const AActor* FocusActor = M->GetFocusActor();
+	const AChairSeat* Seat = FocusActor ? Cast<AChairSeat>(FocusActor->GetParentActor()) : nullptr;
+	const bool bPointsAtTableMess = Seat && Seat->GetTableMessActor() == FocusActor;
+	const FVector Anchor = TargetLocation + FVector(0.f, 0.f, bPointsAtTableMess ? 25.f : 145.f);
 	const bool bInFront = UGameplayStatics::ProjectWorldToScreen(PC,Anchor,Projected,true);
 	FVector2D Center = bInFront ? PlayerViewToLocal(Projected) : ViewCenterLocal;
 	const FVector2D HalfBounds = (ViewSize * .5 - FVector2D(50,54)).ComponentMax(FVector2D(1,1));

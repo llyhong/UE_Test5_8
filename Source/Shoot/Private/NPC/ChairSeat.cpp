@@ -4,6 +4,7 @@
 #include "Game/ShopGrowth.h"
 #include "EngineUtils.h"
 #include "Item/PlateCollectionTray.h"
+#include "Components/ChildActorComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SphereComponent.h"
 #include "Components/WidgetComponent.h"
@@ -195,6 +196,12 @@ AChairSeat::AChairSeat()
 	if (MessMesh.Succeeded()) TableMessComp->SetStaticMesh(MessMesh.Object);
 	if (TintMaterial.Succeeded()) TableMessComp->SetMaterial(0, TintMaterial.Object);
 	TableMessComp->SetVisibility(false);
+
+	static ConstructorHelpers::FClassFinder<AItemActor> TableMessBlueprint(
+		TEXT("/Game/_Demo/Blueprints/Pickable/TableMess/BP_TableMess"));
+	TableMessClass = TableMessBlueprint.Class;
+	TableMessActorComponent = CreateDefaultSubobject<UChildActorComponent>(TEXT("TableMessActor"));
+	TableMessActorComponent->SetupAttachment(RootComponent);
 }
 
 void AChairSeat::OnConstruction(const FTransform& Transform)
@@ -752,7 +759,7 @@ bool AChairSeat::TryInteractByPlayer(AShootCharacter* Player)
 
 	AItemActor* Held = Player->GetPickingItem();
 	// 空手且桌面有脏迹：按 E 先擦拭脏迹（新手引导第一步）
-	if (bHasTableMess && !Held)
+	if (CanPlayerCleanTableMess(Player))
 	{
 		return TryCleanTableMess(Player);
 	}
@@ -1107,9 +1114,20 @@ void AChairSeat::SetTableMess(bool bEnabled, bool bHighlighted)
 	RefreshTableMessVisuals();
 }
 
+AActor* AChairSeat::GetTableMessActor() const
+{
+	return TableMessActorComponent ? TableMessActorComponent->GetChildActor() : nullptr;
+}
+
+bool AChairSeat::CanPlayerCleanTableMess(const AShootCharacter* Player) const
+{
+	return bHasTableMess && !IsHidden() && IsValid(Player) && !Player->GetPickingItem()
+		&& InteractionSphere && InteractionSphere->IsOverlappingActor(Player);
+}
+
 bool AChairSeat::TryCleanTableMess(AShootCharacter* Player)
 {
-	if (!bHasTableMess)
+	if (!bHasTableMess || (Player && !CanPlayerCleanTableMess(Player)))
 	{
 		return false;
 	}
@@ -1129,10 +1147,24 @@ bool AChairSeat::TryCleanTableMess(AShootCharacter* Player)
 
 void AChairSeat::RefreshTableMessVisuals()
 {
+	if (TableMessActorComponent && TableMessComp && GetWorld() && GetWorld()->IsGameWorld())
+	{
+		// Keep the flat stain above the pulsing highlight mesh.
+		const FVector MessLocation = TableMessComp->GetComponentLocation() + TableMessComp->GetUpVector() * 0.6f;
+		TableMessActorComponent->SetWorldLocationAndRotation(
+			MessLocation, TableMessComp->GetComponentQuat());
+		UClass* DesiredClass = bHasTableMess ? TableMessClass.Get() : nullptr;
+		if (TableMessActorComponent->GetChildActorClass().Get() != DesiredClass)
+		{
+			TableMessActorComponent->SetChildActorClass(DesiredClass);
+		}
+	}
+
 	if (TableMessComp)
 	{
-		TableMessComp->SetVisibility(bHasTableMess);
-		if (bHasTableMess)
+		const bool bShowPreview = bHasTableMess && !IsValid(GetTableMessActor());
+		TableMessComp->SetVisibility(bShowPreview);
+		if (bShowPreview)
 		{
 			if (UMaterialInstanceDynamic* MessMaterial = TableMessComp->CreateAndSetMaterialInstanceDynamic(0))
 			{

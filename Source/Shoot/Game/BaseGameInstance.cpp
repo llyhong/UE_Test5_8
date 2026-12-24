@@ -163,7 +163,15 @@ void UBaseGameInstance::Init()
 	seasonSystem->ConfigRowName = SeasonConfigRowName;
 	seasonSystem->Init(economySystem, businessSimulation);
 	businessSimulation->SeasonSystem = seasonSystem;
-	businessSimulation->RefreshStars();
+	// PIE can set its initial world before the game instance has created its systems.
+	if (bUseTemporaryKitchenProgress && !curSaveGameData)
+	{
+		InitializeTemporaryKitchenProgress();
+	}
+	else
+	{
+		businessSimulation->RefreshStars();
+	}
 
 	playerInfo = CreateDefaultPlayerInfo();
 	playerInfo.ModelID = SelectedRoleID;
@@ -233,9 +241,23 @@ void UBaseGameInstance::OnWorldChanged(UWorld* OldWorld, UWorld* NewWorld)
 	{
 		// 必须早于关卡 BeginPlay / 蓝图读档，避免旧订单数和教学状态进入新的一天。
 		bUseTemporaryKitchenProgress = true;
-		NewGameData();
-		UE_LOG(LogTemp, Log, TEXT("[Progress] Direct Kitchen_New launch: fresh temporary day one; persistent save preserved"));
+		if (businessSimulation && seasonSystem) InitializeTemporaryKitchenProgress();
 	}
+}
+
+void UBaseGameInstance::InitializeTemporaryKitchenProgress()
+{
+	int32 StartDay = 1;
+#if !UE_BUILD_SHIPPING
+	// Read the Blueprint defaults before the tutorial actor and order system begin play.
+	if (const UClass* TutorialClass = LoadClass<ATutorialTaskManager>(nullptr,
+		TEXT("/Game/_Demo/Blueprints/Guest/BP_TutorialTaskManager.BP_TutorialTaskManager_C")))
+	{
+		StartDay = FMath::Max(1, TutorialClass->GetDefaultObject<ATutorialTaskManager>()->DebugStartDay);
+	}
+#endif
+	InitializeNewGame(StartDay);
+	UE_LOG(LogTemp, Log, TEXT("[Progress] Direct Kitchen_New launch: temporary start on day %d"), StartDay);
 }
 
 bool UBaseGameInstance::FindRoleInfo(int32 RoleID, FRoleInfo& OutInfo) const
@@ -365,6 +387,11 @@ void UBaseGameInstance::ApplyRoleToLocalPlayers()
 
 void UBaseGameInstance::NewGameData()
 {
+	InitializeNewGame(1);
+}
+
+void UBaseGameInstance::InitializeNewGame(int32 StartDay)
+{
 	{
 		TGuardValue<bool> Initializing(bInitializingNewGame, true);
 		curSaveGameData = NewObject<UMySaveGame>(this);
@@ -373,6 +400,21 @@ void UBaseGameInstance::NewGameData()
 		playerInfo.ModelID = SelectedRoleID;
 		curSaveGameData->SelectedRoleID = SelectedRoleID;
 		curSaveGameData->SeasonConfigProfile = SeasonConfigRowName;
+		if (StartDay > 1 && businessSimulation && businessSimulation->TimeSystem)
+		{
+			auto* Clock = businessSimulation->TimeSystem.Get();
+			Clock->SetPaused(false);
+			Clock->Init();
+			const int32 DaysPerMonth = FMath::Max(1, Clock->DaysPerMonth);
+			const int32 MonthIndex = (StartDay - 1) / DaysPerMonth;
+			curSaveGameData->BizYear = MonthIndex / 12 + 1;
+			curSaveGameData->BizMonth = MonthIndex % 12 + 1;
+			curSaveGameData->BizDay = (StartDay - 1) % DaysPerMonth + 1;
+			curSaveGameData->bFirstServiceTutorialComplete = true;
+			curSaveGameData->PhotoStory.Next = EPhotoScene::Li;
+			curSaveGameData->PhotoStory.LastStoryDay = StartDay - 1;
+		}
+		curSaveGameData->SeasonDay = StartDay;
 		UnlockedIngredientIDs.Reset();
 		UnlockedRecipeIDs.Reset();
 		DiscoveredItemKeys.Reset();
@@ -384,7 +426,7 @@ void UBaseGameInstance::NewGameData()
 
 		if (economySystem) economySystem->Load();
 		if (businessSimulation) businessSimulation->Load();
-		if (seasonSystem) seasonSystem->ResetForNewGame();
+		if (seasonSystem) seasonSystem->ResetForNewGame(StartDay);
 		if (businessSimulation) businessSimulation->RefreshStars();
 		RestoreCurrentWorldWildPlants();
 		RestoreCurrentWorldTrees();
@@ -731,19 +773,6 @@ void UBaseGameInstance::SetDirtyPlateFlow(bool bEnable)
 	}
 
 	OnDirtyPlateFlowChanged.Broadcast(bEnable);
-}
-
-void UBaseGameInstance::DebugSkipTutorialToDay3()
-{
-	// 统一转发给关卡里的 TutorialTaskManager 处理（教程与跳天逻辑都集中在那里）
-	if (UWorld* World = GetWorld())
-	{
-		for (TActorIterator<ATutorialTaskManager> It(World); It; ++It)
-		{
-			It->DebugStartFromDay3();
-		}
-	}
-	UE_LOG(LogTemp, Log, TEXT("[Debug] 已通过 TutorialTaskManager 跳过新手教程并直接进入第 3 天"));
 }
 
 int32 UBaseGameInstance::GetWarehouseStock(TSubclassOf<AItemActor> ItemClass) const

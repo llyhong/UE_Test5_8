@@ -9,6 +9,7 @@
 #include "ChairSeat.generated.h"
 
 class UStaticMeshComponent;
+class UChildActorComponent;
 class USphereComponent;
 class UWidgetComponent;
 class UTextRenderComponent;
@@ -323,12 +324,16 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Chair|TableMess")
 	void SetTableMess(bool bEnabled, bool bHighlighted = false);
 
+	bool CanPlayerCleanTableMess(const AShootCharacter* Player) const;
+
 	/** 玩家空手按 E 擦拭桌面脏迹，成功返回 true */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Chair|TableMess")
 	bool TryCleanTableMess(AShootCharacter* Player);
 
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Chair|TableMess")
 	bool HasTableMess() const { return bHasTableMess; }
+
+	AActor* GetTableMessActor() const;
 
 	// ==================== 事件 / 调试 ====================
 
@@ -353,6 +358,12 @@ public:
 	bool bDrawDebugSeatLink = false;
 
 protected:
+	UPROPERTY(EditDefaultsOnly, Category = "Shoot|Chair|TableMess")
+	TSubclassOf<AItemActor> TableMessClass;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Chair|TableMess")
+	TObjectPtr<UChildActorComponent> TableMessActorComponent;
+
 	/** 桌面脏迹贴片（深褐色薄板，贴在桌面一角） */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Shoot|Chair|TableMess")
 	TObjectPtr<UStaticMeshComponent> TableMessComp;

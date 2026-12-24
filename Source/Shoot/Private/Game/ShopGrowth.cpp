@@ -161,7 +161,6 @@ void ShopGrowth::InitializeLegacy(UBaseGameInstance& GI)
 				Growth->ResearchIDs.AddUnique(Recipe.UnlockFoodID);
 		Growth->bInitialized = true;
 	}
-	// The tutorial's debug skip fills its order counter without earning any money.
 	if (Growth->ChapterDays.IsEmpty() && GI.curSaveGameData->FirstDayOrdersServed > 0
 		&& GI.curSaveGameData->SeasonMoneyEarned > 0 && !GI.bUseTemporaryKitchenProgress)
 		Growth->ChapterDays.Add(1);

@@ -131,13 +131,13 @@ public:
 	float EarlyArrivalInterval = 12.f;
 
 	// ========== 每日来客排程表（按天精确安排每位客人的出现时机） ==========
-	/** 是否启用每日来客排程表。开启且当天配了行时，按表到点生成客人，
+	/** 是否启用每日来客排程表。开启且当天配了行时，按表中的秒数间隔生成客人，
 	 *  不再使用上面的前期节奏 / 波峰 / 固定间隔；当天表走完后当天不再自动来客。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager|Schedule")
 	bool bUseArrivalSchedule = true;
 
 	/** 每日来客排程表（RowStruct = FGuestArrivalRow）：
-	 *  Day = 第几天（SeasonSystem.SeasonDay），ArrivalHour = 营业时钟小时（8.5 = 8:30）。
+	 *  按 Day 和 ArrivalOrder 排序，ArrivalIntervalSeconds 配置翻牌后或上一组结束后的等待秒数。
 	 *  当天没有配置行时自动回退到间隔 / 波峰节奏。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager|Schedule")
 	TObjectPtr<UDataTable> ArrivalScheduleTable;
@@ -311,7 +311,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestManager|Closing", meta = (ClampMin = "0.0"))
 	float StopAdmissionHoursBeforeClose = 2.0f;
 
-	/** 当前是否已停止进新客（营业中且距打烊不足配置时长；运行时只读） */
+	/** 打烊收尾期间，或营业中距打烊不足配置时长时，停止进新客。 */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|GuestManager|Closing")
 	bool IsAdmissionStopped() const;
 
@@ -434,6 +434,7 @@ private:
 	/** 营业状态变化：开营恢复自动生成，打烊停生成并清场 */
 	UFUNCTION()
 	void OnBusinessOpenChanged(bool bOpen);
+	void ShowClosingSignDuringCheckout();
 
 	TWeakObjectPtr<UTimeSystem> BoundTimeSystem;
 	UTimeSystem* BindBusiness();
@@ -445,12 +446,12 @@ private:
 	// ---- 每日来客排程（运行时） ----
 	struct FGuestArrivalRuntime
 	{
-		float Hour = 0.f;
+		float IntervalSeconds = 0.f;
 		int32 Remaining = 0;
 		FName GuestProfileId;
 	};
 
-	/** 当天排程（已按时刻升序）；Remaining 用于容量不足时分批补上 */
+	/** 当天按来客顺序整理的排程。Remaining 记录该组还有几位客人未进场。 */
 	TArray<FGuestArrivalRuntime> TodayArrivals;
 	int32 TodayArrivalIndex = 0;
 	/** 已准备的排程属于哪一天（SeasonDay / 营业日号），当天内重复开门不重置进度 */
@@ -462,8 +463,8 @@ private:
 
 	/** 读取当天排程（同一天重复调用不会重置已消费进度） */
 	void PrepareArrivalSchedule();
-	/** 排程驱动的一次来客检查：未到点则安排下一次检查，到点则生成客人 */
-	void TickArrivalSchedule(UTimeSystem* TS);
+	/** 尝试放行排程中的下一位客人，并按容量和间隔安排下一次。 */
+	void TickArrivalSchedule();
 
 	/** 最近一次客人离场的世界时间（秒）；用于 SpawnDelayAfterGuestLeave 的来客间隔 */
 	static constexpr float MinArrivalGap = 4.f;
@@ -507,6 +508,7 @@ private:
 	float BusinessSignStartedAt = -1.f;
 	float BusinessSignDuration = 0.f;
 	bool bWaitingForOpeningSign = false;
+	bool bClosingSignShownDuringCheckout = false;
 
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UBusinessSignWidget>> BusinessSigns;

@@ -8,10 +8,9 @@
 
 /**
  * 每日来客排程表行结构（DataTable RowStruct = FGuestArrivalRow）。
- * - 每一行代表一次来客事件（通常 1 位客人；Count>1 表示同一时刻来一波）。
+ * - 每一行代表一组来客，同组客人逐位进场。
  * - Day 对应 SeasonSystem.SeasonDay（第几天，从 1 开始）。
- * - ArrivalHour 使用营业时钟小时（与 HUD 经营时钟一致，如 8.5 = 8:30）。
- * - 同一天的多行按 ArrivalHour 升序执行；到点时客人已在场则无法入座的按 SpawnRetryDelay 重试。
+ * - 同一天按 ArrivalOrder 升序执行；ArrivalIntervalSeconds 从翻完营业牌或上一组完成入场时开始计时。
  * - 当天表走完后不再自动来客；当天没有任何行时回退到 GuestManager 原有的间隔/波峰节奏。
  * 建议 RowName 用 D1_01、D1_02 这类便于排查的命名。
  */
@@ -25,11 +24,19 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestArrival", meta = (ClampMin = "1"))
 	int32 Day = 1;
 
-	/** 出现时刻（营业时钟小时，8.5 表示 8:30；开门时已过该时刻则立即补生成） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestArrival", meta = (ClampMin = "0.0", ClampMax = "24.0"))
+	/** 旧表时刻。未填写 ArrivalOrder 的旧行仍可用相邻时刻差换算间隔。 */
+	UPROPERTY()
 	float ArrivalHour = 8.f;
 
-	/** 这一次同时来的客人数（通常 1；受在场容量与未接单上限约束，放不下会稍后补） */
+	/** 同一营业日内的来客顺序，从 1 开始。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestArrival", meta = (ClampMin = "1"))
+	int32 ArrivalOrder = 0;
+
+	/** 翻完营业牌后，或上一组最后一位客人进场后，到下一组出现的游戏秒数。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestArrival", meta = (ClampMin = "0.0", Units = "s"))
+	float ArrivalIntervalSeconds = 0.f;
+
+	/** 这一组的客人数，受在场容量和未接单上限约束。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|GuestArrival", meta = (ClampMin = "1", ClampMax = "10"))
 	int32 Count = 1;
 

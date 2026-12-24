@@ -58,7 +58,7 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Gameplay")
 	TObjectPtr<UMySaveGame> curSaveGameData;
 
-	/** 直接运行 Kitchen_New 时使用独立的第一天进度，不读写正式经营存档。 */
+	/** 直接运行 Kitchen_New 时使用临时进度，不读写正式经营存档。 */
 	UPROPERTY(Transient, BlueprintReadOnly, Category = "Shoot|Gameplay")
 	bool bUseTemporaryKitchenProgress = false;
 
@@ -183,10 +183,6 @@ public:
 	/** 运行时切换空碟玩法（通知所有在场客人立即应用新值） */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Gameplay|Plate")
 	void SetDirtyPlateFlow(bool bEnable);
-
-	/** 调试：跳过全部新手引导并直接进入第 3 天。任意蓝图 Get GameInstance 后调用即可。 */
-	UFUNCTION(BlueprintCallable, Category = "Shoot|Debug")
-	void DebugSkipTutorialToDay3();
 
 	/** 打烊（未营业）期间“拾取物品”的行为路由开关：
 	 *   true  = 打烊时拾取物品自动收进背包（玩家手上不残留物品）；营业时仍正常拿在手上（默认）；
@@ -368,6 +364,8 @@ private:
 	// 仅实际运行过开始菜单的会话允许延续正式经营进度。
 	bool bEnteredFromStartMenu = false;
 	bool bInitializingNewGame = false;
+	void InitializeTemporaryKitchenProgress();
+	void InitializeNewGame(int32 StartDay);
 	void SaveKitchenBeforeWorldTearDown(UWorld* World);
 	// 单调时钟仅用于本次进程，不写入存档。
 	TMap<FString, double> WildPlantSnapshotTimes;

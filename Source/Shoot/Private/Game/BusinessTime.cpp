@@ -9,6 +9,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "Game/BaseGameInstance.h"
 #include "Game/BusinessSimulation.h"
+#include "Game/TutorialTaskManager.h"
 #include "NPC/GuestManager.h"
 #include "NPC/GuestCharacter.h"
 
@@ -34,7 +35,6 @@ FString UTimeSystem::GetSeasonName() const
 
 void UTimeSystem::Init()
 {
-	OpenServiceSeconds = 0.0;
 	Year = FMath::Max(1, StartYear);
 	Month = FMath::Clamp(StartMonth, 1, 12);
 	Day = FMath::Clamp(StartDay, 1, DaysPerMonth);
@@ -68,7 +68,6 @@ void UTimeSystem::AdvanceDays(int32 Days)
 
 void UTimeSystem::AdvanceOneDay(bool bResetDayProgress)
 {
-	OpenServiceSeconds = 0.0;
 	// huanglily：先广播旧日打烊，再回绕经营时钟 / 日期；不取消 GuestManager 的旧日收尾。
 	CloseBusiness();
 	if (bResetDayProgress)
@@ -122,14 +121,10 @@ bool UTimeSystem::IsFirstKitchenRevenueDay() const
 		&& UGameplayStatics::GetCurrentLevelName(GI->GetWorld()) == TEXT("Kitchen_New");
 }
 
-float UTimeSystem::GetArrivalScheduleHour() const
+double UTimeSystem::GetEffectiveDaySeconds() const
 {
-	if (!bGoalDrivenBusiness || GetBusinessDayNumber() != 1)
-	{
-		return GetCurrentHour();
-	}
-	const double HoursPerSecond = (DayEndHour - DayStartHour) / FMath::Max(RealSecondsPerDay, 0.1f);
-	return OpenHour + static_cast<float>(OpenServiceSeconds * HoursPerSecond);
+	// Give the first full service enough time for several rounds of plate washing.
+	return RealSecondsPerDay * (IsFirstKitchenRevenueDay() ? 1.75 : 1.0);
 }
 
 void UTimeSystem::Tick(float DeltaTime)
@@ -154,16 +149,11 @@ void UTimeSystem::Tick(float DeltaTime)
 	}
 	const float SafeDeltaTime = FMath::Max(0.f, DeltaTime);
 	UpdateBusinessState();
-	if (bIsBusinessOpen)
-	{
-		OpenServiceSeconds += SafeDeltaTime;
-	}
 
 	const bool bPreparing = IsFrozenPreparation();
 	if (!bPausedState && !bPreparing && !bGoalDrivenBusiness && bAutoAdvance && RealSecondsPerDay > 0.f)
 	{
-		// Give the first full service enough time for several rounds of plate washing.
-		const double DaySeconds = RealSecondsPerDay * (IsFirstKitchenRevenueDay() ? 1.75 : 1.0);
+		const double DaySeconds = GetEffectiveDaySeconds();
 		double RemainingSeconds = SafeDeltaTime;
 		// 分日处理大 Delta：每个旧日结束前都必须打烊，不能回绕后仍带着上一日的营业状态。
 		while (RemainingSeconds > 0.0)
@@ -296,16 +286,27 @@ bool UTimeSystem::OpenBusiness()
 		bBusinessClosedForDay = false;
 		return true; // 已营业，幂等
 	}
-	if (!IsWithinBusinessHours())
+	if (!(OpenHour >= DayStartHour && OpenHour < DayEndHour && OpenHour < CloseHour))
 	{
-		// 诊断：未在营业时段仍被要求开门（如白天备货时段），拒绝
-		UE_LOG(LogTemp, Warning, TEXT("[TimeSystem] OpenBusiness 被拒绝：当前小时=%.2f 不在 OpenHour=%.1f~CloseHour=%.1f"),
-			GetCurrentHour(), OpenHour, CloseHour);
-		return false; // 未到营业时间（如白天备货时段），拒绝开门
+		UE_LOG(LogTemp, Warning, TEXT("[TimeSystem] Invalid opening hour %.2f (day %.2f to %.2f, closes %.2f)"),
+			OpenHour, DayStartHour, DayEndHour, CloseHour);
+		return false;
 	}
+	const auto* GI = GetTypedOuter<UBaseGameInstance>();
+	if (UWorld* World = GI ? GI->GetWorld() : nullptr)
+	{
+		for (TActorIterator<ATutorialTaskManager> It(World); It; ++It)
+		{
+			FText Reason;
+			if (!It->CanOpenForTutorial(Reason)) return false;
+		}
+	}
+	DayProgress = (OpenHour - DayStartHour) / (DayEndHour - DayStartHour);
+	Accum = DayProgress * GetEffectiveDaySeconds();
 	bBusinessClosedForDay = false;
 	bIsBusinessOpen = true;
 	bNightVisualsForced = false;
+	UpdateSun();
 	UE_LOG(LogTemp, Warning, TEXT("[TimeSystem] >>> 开门营业！当前小时=%.2f（调用来源可能是玩家按 E 或蓝图）"), GetCurrentHour());
 	OnBusinessOpenChanged.Broadcast(true);
 	return true;
@@ -317,6 +318,10 @@ void UTimeSystem::EnterCheckoutHold()
 	bWaitingForCheckout = true;
 	// 冻结经营时钟，但保持 bIsBusinessOpen：灯 / HUD / 客人流转都还在营业态
 	bPausedState = true;
+	if (GetCurrentHour() >= CloseHour)
+	{
+		OnClosingTimeWithGuests.Broadcast();
+	}
 	UE_LOG(LogTemp, Warning, TEXT("[TimeSystem] 店内还有已接待的客人：保持营业中，不弹打烊结算，等客人全部离店后才真正打烊"));
 	if (GEngine)
 	{
@@ -355,8 +360,7 @@ void UTimeSystem::CloseBusiness()
 		return;
 	}
 
-	// 店内还有已接待进入的客人：不关店、不熄灯、不弹打烊翻牌与结算界面，
-	// 等客人全部离店后，再由 Tick 调 ReallyCloseBusiness
+	// 到点先翻打烊牌，继续接待店内客人，由 Tick 在全部离店后关店结算。
 	if (HasUnfinishedGuests())
 	{
 		EnterCheckoutHold();

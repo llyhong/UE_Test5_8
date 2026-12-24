@@ -115,18 +115,6 @@ UTimeSystem* AGateCounter::GetTimeSystem() const
 bool AGateCounter::OpenBusiness()
 {
 	UTimeSystem* TS = GetTimeSystem();
-	if (TS && !TS->IsBusinessOpen())
-	{
-		for (TActorIterator<ATutorialTaskManager> It(GetWorld()); It; ++It)
-		{
-			FText Reason;
-			if (!It->CanOpenForTutorial(Reason))
-			{
-				OnOpenResult(false);
-				return false;
-			}
-		}
-	}
 	const bool bOk = TS ? TS->OpenBusiness() : false;
 	OnOpenResult(bOk);
 	if (bOk)
@@ -449,8 +437,8 @@ void UGateMenuWidget::Refresh()
 	TArray<FFieldCatalogEntry> Rows;
 	for (int32 ID : GI->foodSystem->GetAllFoodIDs())
 	{
+		if (!Orders->IsDailyMenuDishVisible(ID)) continue;
 		const auto Dish = GI->foodSystem->GetMenuData(ID);
-		if (!GI->IsRecipeUnlocked(ID) || !Dish.CookedActorClass || Dish.MenuItems.IsEmpty()) continue;
 		const bool bListed = Listed.Contains(ID);
 		auto& Row = Rows.AddDefaulted_GetRef();
 		Row.ID = ID;

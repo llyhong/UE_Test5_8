@@ -2569,6 +2569,18 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 		});
 	}
 
+	for (AChairSeat* Seat : OverlappingChairSeats)
+	{
+		if (!IsValid(Seat) || !Seat->CanPlayerCleanTableMess(this)) continue;
+		AActor* Mess = Seat->GetTableMessActor();
+		AActor* Target = IsValid(Mess) ? Mess : Seat;
+		if (!HasInteractionLineOfSight(Target)) continue;
+		AddOption(TierWorld, DistTo(Target), TEXT("擦拭"), Target, [this, Seat]()
+		{
+			return Seat->TryCleanTableMess(this);
+		});
+	}
+
 	// 通用对话（未打开时）
 	if (OverlappingDialogue && !OverlappingDialogue->IsDialogueOpen())
 	{
@@ -2607,8 +2619,9 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 	// 餐桌：点单 / 收空碟（上菜见 Tier 1 的"上菜"候选；客人身上的交互已全部并入餐桌）
 	// 只有此刻按 E 真能办成事才加入候选：空桌、客人入座中、已上菜用餐中、空手等上菜时
 	// 按 E 都没有实际结果，不显示 E 交互提示与高亮
-	const bool bSeatCanTakeOrder = OverlappingChairSeat && OverlappingChairSeat->CanPlayerTakeOrder(this);
-	const bool bSeatCanCollectPlate = OverlappingChairSeat && OverlappingChairSeat->CanPlayerCollectPlate(this);
+	const bool bSeatCanClean = OverlappingChairSeat && OverlappingChairSeat->CanPlayerCleanTableMess(this);
+	const bool bSeatCanTakeOrder = !bSeatCanClean && OverlappingChairSeat && OverlappingChairSeat->CanPlayerTakeOrder(this);
+	const bool bSeatCanCollectPlate = !bSeatCanClean && OverlappingChairSeat && OverlappingChairSeat->CanPlayerCollectPlate(this);
 	if (bSeatCanTakeOrder || bSeatCanCollectPlate)
 	{
 		// 提示文字按此刻能做的事实时变化：空手站过去看到的就是"点单"，而不是笼统的"餐桌"
@@ -2619,7 +2632,7 @@ void AShootCharacter::BuildInteractionOptions(TArray<FInteractOption, TInlineAll
 			return OverlappingChairSeat->TryInteractByPlayer(this);
 		});
 	}
-	else if (!PickingItem && OverlappingChairSeat && OverlappingChairSeat->CanPlayerServeDish(this))
+	else if (!bSeatCanClean && !PickingItem && OverlappingChairSeat && OverlappingChairSeat->CanPlayerServeDish(this))
 	{
 		AChairSeat* Seat = OverlappingChairSeat;
 		AddOption(TierAmbient, DistTo(Seat), TEXT("查看订单"), Seat, [this, Seat]()
@@ -4040,6 +4053,10 @@ bool AShootCharacter::AddItemsToInventory(AItemActor* Item, int32 Quantity)
 		}
 		Slot.Quantity = Quantity;
 		InventoryItems.Add(Slot);
+	}
+	if (Item->IsLooseIngredient())
+	{
+		ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::HarvestQuest, Item->GetItemID(), Item, Quantity);
 	}
 	TryDiscoverItem(Item);
 	Item->Destroy();

@@ -46,6 +46,7 @@
 #include "Components/VerticalBoxSlot.h"
 #include "Data/MenuData.h"
 #include "Game/BaseGameInstance.h"
+#include "Game/EconomySystem.h"
 #include "Game/BusinessSimulation.h"
 #include "Game/BusinessTime.h"
 #include "Game/FoodSystem.h"
@@ -145,6 +146,21 @@ namespace
 		Box->SetContent(Art);
 		Disc->SetContent(Box);
 		return Disc;
+	}
+
+	// 菜谱册的「已学会」需与玩法可用状态一致：除研究解锁外，未到开放日或缺少专用设备的菜也保持待探索
+	FString RecipeBookLockReason(const UBaseGameInstance* GI, int32 FoodID)
+	{
+		if (!GI) return TEXT("尚未解锁菜谱");
+		if (!GI->IsRecipeUnlocked(FoodID)) return TEXT("尚未研究出这道菜");
+		const FMenuData Recipe = GI->foodSystem ? GI->foodSystem->GetMenuData(FoodID) : FMenuData();
+		const UTimeSystem* TS = GI->businessSimulation ? GI->businessSimulation->TimeSystem.Get() : nullptr;
+		if (TS && Recipe.UnlockDay > TS->GetBusinessDayNumber())
+			return FString::Printf(TEXT("第 %d 天开放"), Recipe.UnlockDay);
+		if (Recipe.MachineID == EconomyShopItemIDs::Juicer
+			&& (!GI->economySystem || !GI->economySystem->GetOwnedItemCount(EconomyShopItemIDs::Juicer)))
+			return TEXT("需要榨汁机");
+		return FString();
 	}
 }
 
@@ -344,7 +360,7 @@ void URecipeBookWidget::Refresh()
 	{
 		const auto Recipe = FS->GetMenuData(ID);
 		if (Recipe.MenuItems.IsEmpty() || Recipe.FoodID < 0 || !Recipe.CookedActorClass) continue;
-		(GI->IsRecipeUnlocked(ID) ? Known : Unknown).Add(ID);
+		(RecipeBookLockReason(GI, ID).IsEmpty() ? Known : Unknown).Add(ID);
 	}
 	TArray<int32> IDs = Known;
 	IDs.Append(Unknown);
@@ -371,7 +387,8 @@ void URecipeBookWidget::RefreshDetail()
 	auto* Layer = DetailLayer.Get();
 	RecipePlace(Layer,RecipePanel(WidgetTree,RecipePaper,23),503,115,269,403);
 	RecipePlace(Layer,RecipePanel(WidgetTree,FLinearColor(FColor(232,218,180)),15),513,126,249,56);
-	const bool bKnown = SelectedID != INDEX_NONE && GI->IsRecipeUnlocked(SelectedID);
+	const FString LockReason = RecipeBookLockReason(GI, SelectedID);
+	const bool bKnown = SelectedID != INDEX_NONE && LockReason.IsEmpty();
 	auto* Rim = RecipePanel(WidgetTree,Aqua,53);
 	RecipePlace(Layer,Rim,585,74,106,106);
 	auto* Preview = Medallion(WidgetTree,bKnown ? FS->GetFoodIcon(SelectedID) : FS->GetMenuData(SelectedID).MenuIcon.Get(),90,TEXT("?"));
@@ -379,14 +396,17 @@ void URecipeBookWidget::RefreshDetail()
 	RecipePlace(Layer,Preview,593,82,90,90);
 	if (!bKnown)
 	{
+		const bool bResearchLocked = GI && !GI->IsRecipeUnlocked(SelectedID);
 		RecipePlace(Layer,RecipeLabel(WidgetTree,TEXT("待探索的菜"),24),516,210,243,46);
-		auto* Hint = RecipeLabel(WidgetTree,TEXT("根据食材的香气和口感，\n选一种做法试试。"),16,RecipeMuted);
+		auto* Hint = RecipeLabel(WidgetTree,LockReason.IsEmpty()
+			? TEXT("根据食材的香气和口感，\n选一种做法试试。") : LockReason,16,RecipeMuted);
+		Hint->SetAutoWrapText(true);
 		RecipePlace(Layer,Hint,516,283,243,80);
 		for (int32 I = 0; I < 2; ++I)
 			RecipePlace(Layer,Medallion(WidgetTree,nullptr,70,TEXT("?")),1312,321+I*98,70,70);
 		auto* Explore = ButtonLabel(WidgetTree,TEXT("探索菜肴"),Aqua,RecipeInk,21);
 		Explore->OnClicked.AddDynamic(this,&URecipeBookWidget::OpenExploration);
-		Explore->SetIsEnabled(SelectedID != INDEX_NONE);
+		Explore->SetIsEnabled(bResearchLocked && SelectedID != INDEX_NONE);
 		RecipePlace(Layer,RecipeLabel(WidgetTree,TEXT("尚未掌握"),17,RecipeCream),875,728,180,50);
 		RecipePlace(Layer,Explore,1150,724,250,57);
 		return;

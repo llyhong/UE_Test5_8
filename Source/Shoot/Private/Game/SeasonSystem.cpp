@@ -36,15 +36,15 @@ void USeasonSystem::Init(UEconomySystem* InEconomy, UBusinessSimulation* InBusin
 	}
 }
 
-void USeasonSystem::ResetForNewGame()
+void USeasonSystem::ResetForNewGame(int32 StartDay)
 {
 	ConfigRowName = NewGameConfigRowName.IsNone() ? ConfigRowName : NewGameConfigRowName;
 	Config = FSeasonConfigRow();
 	if (ConfigTable)
 		if (const FSeasonConfigRow* Row = ConfigTable->FindRow<FSeasonConfigRow>(ConfigRowName, TEXT("NewSeason")))
 			Config = *Row;
-	SeasonDay = 1;
-	Act = 1;
+	SeasonDay = FMath::Max(1, StartDay);
+	Act = FMath::Clamp((SeasonDay - 1) / FMath::Max(1, Config.DaysPerAct) + 1, 1, 3);
 	SeasonMoneyEarned = 0;
 	LastGrade = ESeasonGrade::Poor;
 	LastGradeScore = 0;

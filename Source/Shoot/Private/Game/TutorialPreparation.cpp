@@ -26,15 +26,47 @@ int32 ATutorialTaskManager::GetServedToday() const
 	return Day ? Day->Served : 0;
 }
 
+TArray<int32> ATutorialTaskManager::GetTeachingOrderFoodIDs(int32 Day) const
+{
+	if (!bEnable || !TaskTable || TaskTable->GetRowStruct() != FTutorialTaskRow::StaticStruct())
+	{
+		return {};
+	}
+	TArray<FTutorialTaskRow*> Rows;
+	TaskTable->GetAllRows<FTutorialTaskRow>(TEXT("Tutorial.TeachingOrders"), Rows);
+	for (const FTutorialTaskRow* Row : Rows)
+	{
+		if (Row && Row->Day == Day && Row->TaskType == ETutorialTaskType::OpenBusiness
+			&& !Row->TeachingOrderFoodIDs.IsEmpty())
+		{
+			return Row->TeachingOrderFoodIDs;
+		}
+	}
+	return {};
+}
+
 bool ATutorialTaskManager::IsDayTwoServiceLesson() const
 {
-	return bEnable && AppliedDay == 2 && GetCurrentDay() == 2 && !ActiveTasks.IsEmpty()
-		&& UGameplayStatics::GetCurrentLevelName(this) == TEXT("Kitchen_New");
+	return GetRemainingDayTwoBills() > 0;
+}
+
+int32 ATutorialTaskManager::GetRemainingDayTwoBills() const
+{
+	if (!bEnable || AppliedDay != 2 || GetCurrentDay() != 2 || !ShopGrowth::IsKitchen(this)) return 0;
+	const FActiveTask* Bills = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
+	{
+		return Task.Row.TaskType == ETutorialTaskType::CollectBill;
+	});
+	return Bills ? FMath::Max(0, Bills->Row.TargetCount - Bills->Progress) : 0;
 }
 
 bool ATutorialTaskManager::CanAdmitDayTwoGuest(int32 UnservedGuests) const
 {
-	if (AppliedDay == 2 && ShopGrowth::IsKitchen(this)) return UnservedGuests < 2;
+	if (AppliedDay == 2 && ShopGrowth::IsKitchen(this))
+	{
+		const int32 Remaining = GetRemainingDayTwoBills();
+		return Remaining == 0 || UnservedGuests < FMath::Min(2, Remaining);
+	}
 	if (UsesDiscoveryLesson()) return UnservedGuests < 2;
 	const FActiveTask* Service = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
 	{
@@ -75,6 +107,15 @@ int32 ATutorialTaskManager::GetSupplyRequirement(int32 ItemID) const
 	const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
 	int32 Required = 0;
 	if (!GI || !GI->foodSystem) return 0;
+	if (ShopGrowth::IsKitchen(this))
+	{
+		const int32 Remaining = GetRemainingDayTwoBills();
+		if (Sequence.IsEmpty()) return 0;
+		const int32 Start = (Sequence.Num() - Remaining % Sequence.Num()) % Sequence.Num();
+		for (int32 Index = 0; Index < Remaining; ++Index)
+			Required += GI->foodSystem->GetMenuData(Sequence[(Start + Index) % Sequence.Num()]).MenuItems.FindRef(ItemID);
+		return Required;
+	}
 	for (int32 Index = FMath::Clamp(GetServedToday(), 0, Sequence.Num()); Index < Sequence.Num(); ++Index)
 		Required += GI->foodSystem->GetMenuData(Sequence[Index]).MenuItems.FindRef(ItemID);
 	if (!GI->IsRecipeUnlocked(1003))
@@ -183,50 +224,44 @@ bool ATutorialTaskManager::CanOpenForTutorial(FText& OutReason)
 		{
 			if (Task.Row.TaskType == ETutorialTaskType::CleanTable && !Task.bDone)
 			{
-				OutReason = FText::FromString(TEXT("先擦完 3 张餐桌的脏迹，店门会自动开启营业。"));
+				OutReason = NSLOCTEXT("Tutorial", "FinishCleaningBeforeOpening", "先擦完餐桌上的脏迹，再开门营业。");
 				return false;
 			}
 		}
 	}
-	if (AppliedDay == 2 && ShopGrowth::IsKitchen(this))
+	if (AppliedDay >= 2 && AppliedDay <= 4 && ShopGrowth::IsKitchen(this))
 	{
 		UpdateProgress();
+		const FActiveTask* Opening = ActiveTasks.FindByPredicate([](const FActiveTask& Task)
+		{
+			return Task.Row.TaskType == ETutorialTaskType::OpenBusiness;
+		});
+		if (!Opening) return true;
 		for (const FActiveTask& Task : ActiveTasks)
 		{
-			if (Task.Row.StepOrder >= -29) break;
+			if (&Task == Opening) break;
 			if (!Task.bDone)
 			{
-				OutReason = FText::Format(NSLOCTEXT("Tutorial", "Day2FinishPrep", "先完成：{0}。"), Task.Row.Description);
+				OutReason = FText::Format(NSLOCTEXT("Tutorial", "FinishPrepBeforeOpening", "先完成：{0}。"), Task.Row.Description);
 				return false;
 			}
 		}
-		return true;
-	}
-	if (AppliedDay == 3 && ShopGrowth::IsKitchen(this))
-	{
-		UpdateProgress();
-		for (const FActiveTask& Task : ActiveTasks)
+		const ABaseLevelBP* Level = GetLevelBP();
+		const AOrderSystem* Orders = Level ? Level->orderSystem.Get() : nullptr;
+		if (AppliedDay == 2 && Orders && Orders->GetDailyMenu().IsEmpty())
 		{
-			if (Task.Row.StepOrder >= -32) break;
-			if (!Task.bDone)
-			{
-				OutReason = FText::Format(NSLOCTEXT("Tutorial", "Day3FinishPrep", "先完成备货：{0}。"), Task.Row.Description);
-				return false;
-			}
+			OutReason = NSLOCTEXT("Tutorial", "ListDishBeforeOpening", "先在今日菜单上架一道菜，再开门营业。");
+			return false;
 		}
-		return true;
-	}
-	if (AppliedDay == 4 && ShopGrowth::IsKitchen(this))
-	{
-		UpdateProgress();
-		for (const FActiveTask& Task : ActiveTasks)
+		const int32 RemainingBills = GetRemainingDayTwoBills();
+		if (RemainingBills > 0)
 		{
-			if (Task.Row.StepOrder >= -42) break;
-			if (!Task.bDone)
+			if (!Orders)
 			{
-				OutReason = FText::Format(NSLOCTEXT("Tutorial", "Day4FinishPrep", "先完成今日菜单：{0}。"), Task.Row.Description);
+				OutReason = NSLOCTEXT("Tutorial", "WaitForOrderSystem", "订单系统正在准备，请稍后开门。");
 				return false;
 			}
+			return Orders->CanPrepareTeachingOrders(Opening->Row.TeachingOrderFoodIDs, RemainingBills, OutReason);
 		}
 		return true;
 	}

@@ -34,7 +34,6 @@
 #include "Components/StaticMeshComponent.h"
 #include "Sound/SoundBase.h"
 #include "Materials/MaterialInterface.h"
-#include "Materials/MaterialInstanceDynamic.h"
 
 AGuestCharacter::AGuestCharacter()
 {
@@ -68,21 +67,6 @@ AGuestCharacter::AGuestCharacter()
 		Page->SetVisibility(false);
 		MenuPages.Add(Page);
 	}
-
-	// 新手引导高亮光圈（脚下金色薄片，和餐桌脏迹高亮同一套基础材质）
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> TintMaterial(
-		TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-	TutorialHighlightComp = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TutorialHighlightComp"));
-	TutorialHighlightComp->SetupAttachment(RootComponent);
-	TutorialHighlightComp->SetStaticMesh(PageMesh.Object);
-	if (TintMaterial.Succeeded()) TutorialHighlightComp->SetMaterial(0, TintMaterial.Object);
-	TutorialHighlightComp->SetRelativeLocation(FVector(0.f, 0.f, -86.f));
-	TutorialHighlightComp->SetRelativeScale3D(FVector(1.1f, 1.1f, 0.006f));
-	TutorialHighlightComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	TutorialHighlightComp->SetGenerateOverlapEvents(false);
-	TutorialHighlightComp->SetCastShadow(false);
-	TutorialHighlightComp->SetCanEverAffectNavigation(false);
-	TutorialHighlightComp->SetVisibility(false);
 
 	HappyNiagaraComponent = CreateDefaultSubobject<UNiagaraComponent>(TEXT("HappyNiagaraComponent"));
 	HappyNiagaraComponent->SetupAttachment(RootComponent);
@@ -531,21 +515,6 @@ void AGuestCharacter::SetSeatedPinned(bool bPinned)
 	}
 }
 
-void AGuestCharacter::SetTutorialHighlight(bool bEnable, float Pulse)
-{
-	if (!TutorialHighlightComp) return;
-	TutorialHighlightComp->SetVisibility(bEnable);
-	if (!bEnable) return;
-	TutorialHighlightComp->SetRelativeScale3D(FVector(1.1f, 1.1f, 0.006f) * FMath::Max(0.5f, Pulse));
-	UMaterialInstanceDynamic* MID = Cast<UMaterialInstanceDynamic>(TutorialHighlightComp->GetMaterial(0));
-	if (!MID) MID = TutorialHighlightComp->CreateAndSetMaterialInstanceDynamic(0);
-	if (MID)
-	{
-		MID->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, 0.78f, 0.22f));
-		MID->SetScalarParameterValue(TEXT("Roughness"), 0.3f);
-	}
-}
-
 void AGuestCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
@@ -659,7 +628,7 @@ bool AGuestCharacter::PlaceOrder()
 		return false;
 	}
 
-	if (!OS->CanAcceptNewOrder())
+	if (!OS->CanAcceptOrderForGuest(this))
 	{
 		return false;
 	}
@@ -725,7 +694,7 @@ bool AGuestCharacter::CanAcceptOrderByPlayer() const
 
 	const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
 	const AOrderSystem* OS = GI && GI->curLevelBP ? GI->curLevelBP->orderSystem.Get() : nullptr;
-	return OS && OS->CanAcceptNewOrder();
+	return OS && OS->CanAcceptOrderForGuest(this);
 }
 
 bool AGuestCharacter::TakeOrderAtTable(AShootCharacter* Player)

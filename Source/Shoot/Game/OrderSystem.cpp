@@ -388,6 +388,7 @@ void AOrderSystem::RebuildOrderPool()
 
 	if (OrderPool.Num() == 0)
 	{
+		if (orderCfg && orderCfg->bEnableDailyMenu && StartsWithEmptyDailyMenu(Today)) return;
 		UE_LOG(LogTemp, Error, TEXT("[OrderSystem] 订单池为空：菜品表里没有可出的菜（检查 Probabilitys>0、菜谱解锁、食材来源），也没有自定义套餐（ULevelOrderCfg::Orders）"));
 		if (GEngine)
 		{
@@ -410,7 +411,7 @@ void AOrderSystem::HandleRecipesUnlocked(const TArray<int32>& UnlockedFoodIDs)
 {
 	UE_LOG(LogTemp, Log, TEXT("[OrderSystem] 菜谱解锁 %d 个，重建订单池"), UnlockedFoodIDs.Num());
 	RebuildOrderPool();
-	if (orderCfg && orderCfg->bEnableDailyMenu)
+	if (orderCfg && orderCfg->bEnableDailyMenu && !StartsWithEmptyDailyMenu(GetCurrentBusinessDay()))
 	{
 		const TArray<int32> Available = GetAvailableDailyDishes();
 		for (const int32 ID : UnlockedFoodIDs)
@@ -427,6 +428,16 @@ void AOrderSystem::HandleRecipesUnlocked(const TArray<int32>& UnlockedFoodIDs)
 		SaveDailyMenu();
 		RebuildOrderPool();
 	}
+}
+
+bool AOrderSystem::IsDailyMenuDishVisible(int32 FoodID) const
+{
+	const auto* GI = GetGameInstance<UBaseGameInstance>();
+	if (!GI || !GI->foodSystem || !GI->IsRecipeUnlocked(FoodID)) return false;
+	const FMenuData Dish = GI->foodSystem->GetMenuData(FoodID);
+	if (Dish.UnlockDay > GetCurrentBusinessDay() || !Dish.CookedActorClass || Dish.MenuItems.IsEmpty()) return false;
+	FString Reason;
+	return Dish.MachineID != EconomyShopItemIDs::Juicer || IsMenuMachinePresent(FoodID, CachedAvailableMachineIDs, Reason);
 }
 
 TArray<int32> AOrderSystem::GetAvailableDailyDishes() const
@@ -479,8 +490,57 @@ FString AOrderSystem::PreparationIssue(int32 FoodID) const
 	return {};
 }
 
+bool AOrderSystem::CanPrepareTeachingOrders(const TArray<int32>& FoodIDs, int32 Count, FText& OutReason) const
+{
+	const auto* GI = GetGameInstance<UBaseGameInstance>();
+	if (!IsStarted || !GI || !GI->foodSystem)
+	{
+		OutReason = NSLOCTEXT("Tutorial", "OrderSystemPreparing", "订单系统正在准备，请稍后开门。");
+		return false;
+	}
+	if (FoodIDs.IsEmpty())
+	{
+		OutReason = NSLOCTEXT("Tutorial", "NoTeachingOrdersConfigured", "今日引导尚未配置教学订单。");
+		return false;
+	}
+
+	FDailyMenuSupply Supply = GetUnpromisedSupply();
+	TSet<int32> AvailableMachines;
+	CollectAvailableMachineIDs(AvailableMachines);
+	const int32 FirstIndex = (FoodIDs.Num() - Count % FoodIDs.Num()) % FoodIDs.Num();
+	for (int32 Index = 0; Index < Count; ++Index)
+	{
+		const int32 FoodID = FoodIDs[(FirstIndex + Index) % FoodIDs.Num()];
+		const FMenuData Dish = GI->foodSystem->GetMenuData(FoodID);
+		FString Reason;
+		if (!IsMenuServable(FoodID, CachedSuppliedItemIDs, Reason, false)
+			|| !IsMenuMachinePresent(FoodID, AvailableMachines, Reason))
+		{
+			OutReason = FText::Format(NSLOCTEXT("Tutorial", "TeachingDishUnavailable", "教学菜品「{0}」暂不可用：{1}。"),
+				FText::FromString(Dish.FoodName), FText::FromString(Reason));
+			return false;
+		}
+		if (Supply.RemainingServings(FoodID, Dish.MenuItems) <= 0)
+		{
+			OutReason = FText::Format(NSLOCTEXT("Tutorial", "TeachingDishNeedsStock", "请先备齐「{0}」教学订单所需的食材。"),
+				FText::FromString(Dish.FoodName));
+			return false;
+		}
+		Supply.ReserveDish(FoodID, Dish.MenuItems);
+	}
+	return true;
+}
+
 TArray<int32> AOrderSystem::GetTeachingOrderFoodIDs(int32 Day) const
 {
+	if (ShopGrowth::IsKitchen(this))
+	{
+		for (TActorIterator<ATutorialTaskManager> It(GetWorld()); It; ++It)
+		{
+			TArray<int32> FoodIDs = It->GetTeachingOrderFoodIDs(Day);
+			if (!FoodIDs.IsEmpty() || (Day == 2 && It->IsDayTwoServiceLesson())) return FoodIDs;
+		}
+	}
 	const FOrderData* Sequence = orderCfg ? orderCfg->DayFoodSequences.Find(Day) : nullptr;
 	return Sequence ? Sequence->FoodIDs : TArray<int32>();
 }
@@ -489,8 +549,9 @@ bool AOrderSystem::IsDailyMenuEditable() const
 {
 	const UBaseGameInstance* GI = GetWorld() ? Cast<UBaseGameInstance>(GetWorld()->GetGameInstance()) : nullptr;
 	const UTimeSystem* TS = GI && GI->businessSimulation ? GI->businessSimulation->TimeSystem.Get() : nullptr;
+	// 固定教学期的最后一天（第二天）默认空菜单，允许玩家自己上架第一道菜后再开门
 	return orderCfg && orderCfg->bEnableDailyMenu && TS && !TS->IsBusinessOpen()
-		&& GetCurrentBusinessDay() > orderCfg->FixedTutorialThroughDay;
+		&& GetCurrentBusinessDay() >= FMath::Max(1, orderCfg->FixedTutorialThroughDay);
 }
 
 bool AOrderSystem::CanEditDish(int32 FoodID) const
@@ -663,6 +724,7 @@ void AOrderSystem::SaveDailyMenu() const
 		if (GI->curSaveGameData)
 		{
 			GI->curSaveGameData->DailyMenuFoodIDs = DailyMenuIDs;
+			GI->curSaveGameData->DailyMenuSavedDay = GetCurrentBusinessDay();
 			GI->curSaveGameData->DailyMenuChefPickID = DailyMenuIDs.Contains(ChefPickID) ? ChefPickID : INDEX_NONE;
 			GI->curSaveGameData->DailyMenuSystemPickID = SystemPickID;
 			GI->curSaveGameData->DailyMenuSystemPickDay = SystemPickDay;
@@ -671,15 +733,33 @@ void AOrderSystem::SaveDailyMenu() const
 	}
 }
 
+bool AOrderSystem::StartsWithEmptyDailyMenu(int32 Day) const
+{
+	return Day == 2 && Day <= orderCfg->FixedTutorialThroughDay && ShopGrowth::IsKitchen(this);
+}
+
 void AOrderSystem::RefreshDailyMenu()
 {
 	if (!orderCfg || !orderCfg->bEnableDailyMenu) return;
 	const TArray<int32> Available = GetAvailableDailyDishes();
 	UBaseGameInstance* GI = GetWorld() ? Cast<UBaseGameInstance>(GetWorld()->GetGameInstance()) : nullptr;
-	if (DailyMenuIDs.IsEmpty() && GI && GI->curSaveGameData)
+	const int32 Today = GetCurrentBusinessDay();
+	const bool bStartsEmpty = StartsWithEmptyDailyMenu(Today);
+	const auto* Save = GI ? GI->curSaveGameData.Get() : nullptr;
+	if (bStartsEmpty && DailyMenuInitializedDay != Today)
 	{
-		DailyMenuIDs = GI->curSaveGameData->DailyMenuFoodIDs;
-		ChefPickID = GI->curSaveGameData->DailyMenuChefPickID;
+		DailyMenuIDs.Reset();
+		ChefPickID = INDEX_NONE;
+		if (Save && Save->DailyMenuSavedDay == Today)
+		{
+			DailyMenuIDs = Save->DailyMenuFoodIDs;
+			ChefPickID = Save->DailyMenuChefPickID;
+		}
+	}
+	else if (!bStartsEmpty && DailyMenuIDs.IsEmpty() && Save)
+	{
+		DailyMenuIDs = Save->DailyMenuFoodIDs;
+		ChefPickID = Save->DailyMenuChefPickID;
 	}
 	DailyMenuIDs.RemoveAll([&](int32 ID) { return !Available.Contains(ID); });
 	const int32 Capacity = FMath::Max(1, orderCfg->DailyMenuCapacity);
@@ -687,15 +767,15 @@ void AOrderSystem::RefreshDailyMenu()
 	const bool bNeedsDefault = DailyMenuIDs.IsEmpty();
 	for (int32 ID : Available)
 	{
-		if (DailyMenuIDs.Num() >= Capacity) break;
+		if (bStartsEmpty || DailyMenuIDs.Num() >= Capacity) break;
 		if (GI && GI->foodSystem && GI->foodSystem->GetMenuData(ID).MachineID == EconomyShopItemIDs::Juicer) continue;
 		if (IsResearchedMenuDish(ID)) continue;
-		if (bNeedsDefault || (bDailyMenuInitialized && !KnownAvailableDishes.Contains(ID)))
+		if (bNeedsDefault || (DailyMenuInitializedDay != INDEX_NONE && !KnownAvailableDishes.Contains(ID)))
 			DailyMenuIDs.AddUnique(ID);
 	}
 	KnownAvailableDishes = TSet<int32>(Available);
 	if (!DailyMenuIDs.Contains(ChefPickID)) ChefPickID = INDEX_NONE;
-	bDailyMenuInitialized = true;
+	DailyMenuInitializedDay = Today;
 	RefreshSystemRecommendation();
 }
 
@@ -1297,8 +1377,22 @@ bool AOrderSystem::TryBuildWildOrder(FOrderData& OutOrder, const TSet<int32>& Su
 
 bool AOrderSystem::CanAcceptNewOrder() const
 {
+	return CanAcceptOrderForGuest(nullptr);
+}
+
+bool AOrderSystem::CanAcceptOrderForGuest(const AGuestCharacter* Guest) const
+{
 	const int32 MaxOrders = orderCfg ? FMath::Max(1, orderCfg->MaxWaitOrderNum) : 4;
-	return IsStarted && waitList.Num() < MaxOrders;
+	if (!IsStarted || waitList.Num() >= MaxOrders) return false;
+
+	const auto* GI = GetGameInstance<UBaseGameInstance>();
+	const auto* Time = GI && GI->businessSimulation ? GI->businessSimulation->TimeSystem.Get() : nullptr;
+	if (Time && Time->IsWaitingForCheckout())
+	{
+		return Time->IsBusinessOpen() && IsValid(Guest) && Guest->GuestState == EGuestState::WaitingOrder
+			&& !Guest->CurrentOrder && IsValid(Guest->SeatActor) && Guest->SeatActor->Occupant == Guest;
+	}
+	return !ShopGrowth::IsKitchen(this) || (Time && Time->IsBusinessOpen() && !Time->IsEndOfDayReached());
 }
 
 int32 AOrderSystem::GetFirstDayServiceTarget() const
@@ -1322,8 +1416,8 @@ int32 AOrderSystem::GetRemainingFirstDayEggOrders() const
 		return 0;
 	}
 
-	const FOrderData* Sequence = orderCfg->DayFoodSequences.Find(1);
-	if (!Sequence || Sequence->FoodIDs.IsEmpty()) return 0;
+	const TArray<int32> Sequence = GetTeachingOrderFoodIDs(1);
+	if (Sequence.IsEmpty()) return 0;
 	int32 PendingEggs = 0;
 	int32 PendingOrders = 0;
 	for (const UOrderHandle* Order : waitList)
@@ -1337,7 +1431,7 @@ int32 AOrderSystem::GetRemainingFirstDayEggOrders() const
 	const int32 Next = TutorialSeqDay == 1 ? TutorialSeqCursor : 0;
 	for (int32 Offset = 0; Offset < Remaining - PendingOrders; ++Offset)
 	{
-		if (Sequence->FoodIDs[(Next + Offset) % Sequence->FoodIDs.Num()] == 1001) ++PendingEggs;
+		if (Sequence[(Next + Offset) % Sequence.Num()] == 1001) ++PendingEggs;
 	}
 	return PendingEggs;
 }
@@ -1372,7 +1466,7 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 		}
 	}
 
-	if (!CanAcceptNewOrder())
+	if (!CanAcceptOrderForGuest(Guest))
 	{
 		return nullptr;
 	}
@@ -1413,10 +1507,38 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 	// 新手引导按天覆盖的前 N 单顺序（ULevelOrderCfg::DayFoodSequences）：
 	// 优先于常规出单逻辑，依次发放；序列发完后当天剩余订单走随机池（该天不再用配置顺序单）
 	const auto* GI = GetGameInstance<UBaseGameInstance>();
-	const bool bDiscoveryDay = Today == 2 && GI && GI->curSaveGameData && GI->curSaveGameData->bDiscoveryLessonStarted;
+	const ATutorialTaskManager* DayTwoLesson = nullptr;
+	if (Today == 2 && ShopGrowth::IsKitchen(this))
+	{
+		for (TActorIterator<ATutorialTaskManager> It(GetWorld()); It; ++It)
+		{
+			if (!It->IsDayTwoServiceLesson()) continue;
+			DayTwoLesson = *It;
+			break;
+		}
+	}
+	const bool bDiscoveryDay = !DayTwoLesson && Today == 2 && GI && GI->curSaveGameData && GI->curSaveGameData->bDiscoveryLessonStarted;
 	bool bGuideTasting = false;
 	bool bTutorialOrder = false;
-	if (Today >= 2 && GI && GI->curSaveGameData && GI->curSaveGameData->bDiscoveryLessonStarted
+	const TArray<int32> TeachingFoodIDs = DayTwoLesson ? DayTwoLesson->GetTeachingOrderFoodIDs(2) : GetTeachingOrderFoodIDs(Today);
+	if (DayTwoLesson)
+	{
+		if (TeachingFoodIDs.IsEmpty()) return nullptr;
+		int32 UnpaidOrders = 0;
+		for (TActorIterator<AGuestCharacter> It(GetWorld()); It; ++It)
+		{
+			if (It->HasUnpaidBill() || IsValid(It->CurrentOrder)) ++UnpaidOrders;
+		}
+		const int32 RemainingBills = DayTwoLesson->GetRemainingDayTwoBills();
+		if (UnpaidOrders >= RemainingBills) return nullptr;
+		const int32 FirstIndex = (TeachingFoodIDs.Num() - RemainingBills % TeachingFoodIDs.Num()) % TeachingFoodIDs.Num();
+		const int32 Index = (FirstIndex + UnpaidOrders) % TeachingFoodIDs.Num();
+		OrderData.FoodIDs = {TeachingFoodIDs[Index]};
+		FString Reason;
+		if (!IsOrderServableToday(OrderData, Reason, false)) return nullptr;
+		bTutorialOrder = true;
+	}
+	if (!DayTwoLesson && Today >= 2 && GI && GI->curSaveGameData && GI->curSaveGameData->bDiscoveryLessonStarted
 		&& !GI->curSaveGameData->bServedDiscoveryDish && ShopGrowth::IsKitchen(this))
 	{
 		const int32 Dish = GetDiscoveryDish(true);
@@ -1429,8 +1551,7 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 	}
 	if (!bTutorialOrder && !(Today == 1 && GetRemainingFirstDayEggOrders() > 0))
 		bTutorialOrder = TryBuildTastingOrder(OrderData, true);
-	const FOrderData* DaySeq = orderCfg ? orderCfg->DayFoodSequences.Find(Today) : nullptr;
-	if (DaySeq && !bTutorialOrder && !bDiscoveryDay)
+	if (!TeachingFoodIDs.IsEmpty() && !bTutorialOrder && !bDiscoveryDay)
 	{
 		// The first-day lesson replenishes lost ingredients until all three plates are served.
 		const bool bFirstDayEggLesson = GetRemainingFirstDayEggOrders() > 0;
@@ -1440,22 +1561,22 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 			TutorialSeqCursor = 0;
 			if ((Today == 2 || Today == 3) && GI && GI->curSaveGameData)
 						if (const FTutorialDaySave* Saved = GI->curSaveGameData->TutorialDays.Find(Today))
-							TutorialSeqCursor = FMath::Clamp(Saved->Served, 0, DaySeq->FoodIDs.Num());
+							TutorialSeqCursor = FMath::Clamp(Saved->Served, 0, TeachingFoodIDs.Num());
 		}
 		// Repeat the teaching dish while the first-day lesson still needs servings.
-		if (GetFirstDayOrdersServed() < GetFirstDayServiceTarget() && TutorialSeqCursor >= DaySeq->FoodIDs.Num())
+		if (GetFirstDayOrdersServed() < GetFirstDayServiceTarget() && TutorialSeqCursor >= TeachingFoodIDs.Num())
 		{
 			TutorialSeqCursor = 0;
 		}
 		// 序列里今天还发不了的菜（未到 UnlockDay / 缺食材）跳过，避免引导单绕过当天过滤
-		while (TutorialSeqCursor < DaySeq->FoodIDs.Num())
+		while (TutorialSeqCursor < TeachingFoodIDs.Num())
 		{
 			FOrderData Candidate;
-			Candidate.FoodIDs = { DaySeq->FoodIDs[TutorialSeqCursor] };
+			Candidate.FoodIDs = { TeachingFoodIDs[TutorialSeqCursor] };
 
 			FString Reason;
 			// In regular service this sequence suggests opening dishes from the player's menu.
-			const bool bMenuOpener = orderCfg->bEnableDailyMenu && Today > orderCfg->FixedTutorialThroughDay;
+			const bool bMenuOpener = orderCfg && orderCfg->bEnableDailyMenu && Today > orderCfg->FixedTutorialThroughDay;
 			if (bMenuOpener && !DailyMenuIDs.Contains(Candidate.FoodIDs[0]))
 			{
 				++TutorialSeqCursor;
@@ -1464,8 +1585,8 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 			const bool bRestockedEgg = bFirstDayEggLesson && Candidate.FoodIDs[0] == 1001;
 			if (!IsOrderServableToday(Candidate, Reason, !bRestockedEgg))
 			{
-				// Keep the promised teaching dish at the front until it is available.
-				if (!bMenuOpener && (bRestockedEgg || Today == 2 || Today == 3))
+				// Keep the mandatory cooking exercises at the front until they are available.
+				if (!bMenuOpener && (bRestockedEgg || Today == 3))
 				{
 					UE_LOG(LogTemp, Warning, TEXT("[OrderSystem] 第 %d 天教学单 %d 暂不可接：%s"),
 						Today, TutorialSeqCursor + 1, *Reason);
@@ -1480,7 +1601,7 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 			++TutorialSeqCursor;
 			bTutorialOrder = true;
 			UE_LOG(LogTemp, Log, TEXT("[OrderSystem] 新手引导顺序出单：第 %d/%d 单（第 %d 天）"),
-				TutorialSeqCursor, DaySeq->FoodIDs.Num(), Today);
+				TutorialSeqCursor, TeachingFoodIDs.Num(), Today);
 			break;
 		}
 	}
@@ -1511,7 +1632,7 @@ UOrderHandle* AOrderSystem::RequestOrderForGuest(AGuestCharacter* Guest)
 		{
 			bUseRandomPool = false;
 		}
-		else if (!DaySeq && bUseConfigOrderSequence && orderCfg && orderCfg->Orders.Num() > 0
+		else if (TeachingFoodIDs.IsEmpty() && bUseConfigOrderSequence && orderCfg && orderCfg->Orders.Num() > 0
 			&& (!orderCfg->bEnableDailyMenu || Today <= orderCfg->FixedTutorialThroughDay))
 		{
 			bool bNoneServable = false;

@@ -82,6 +82,10 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial")
 	TArray<int32> NoMessesDays = { 1, 2, 3 };
 
+	/** 直接试玩 Kitchen_New 时从这一营业日开始。1 表示完整引导。 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "Shoot|Tutorial|Debug", meta = (DisplayName = "调试起始日", ClampMin = "1"))
+	int32 DebugStartDay = 1;
+
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Tutorial")
 	TArray<FTutorialChecklistEntry> GetChecklistEntries() const;
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Tutorial")
@@ -89,21 +93,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Tutorial")
 	bool CanOpenForTutorial(FText& OutReason);
+	TArray<int32> GetTeachingOrderFoodIDs(int32 Day) const;
 
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Tutorial")
 	void CaptureTutorialState();
-
-	/** 调试：立刻跳过全部新手引导（清任务、隐藏任务卡、释放引导暂停的时钟） */
-	UFUNCTION(BlueprintCallable, Category = "Shoot|Tutorial|Debug")
-	void SkipTutorial();
-
-	/** 调试：跳过教程并从第 3 天开始（时钟/存档/赛季一起跳）。蓝图里直接调用，或勾选下方开关 PIE 自动执行 */
-	UFUNCTION(BlueprintCallable, Category = "Shoot|Tutorial|Debug")
-	void DebugStartFromDay3();
-
-	/** 勾选后 PIE 开始时自动跳过教程并从第 3 天开始（放在 TutorialTaskManager 蓝图 Class Defaults 上调） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Tutorial|Debug")
-	bool bAutoStartDay3 = false;
 
 	/** 当前引导箭头应指向的文本；无指引返回空 */
 	UFUNCTION(BlueprintCallable, BlueprintPure, Category = "Shoot|Tutorial")
@@ -134,6 +127,7 @@ public:
 	bool IsFirstServiceTutorialActive() const;
 	bool IsFirstDayPlateLessonActive() const;
 	bool IsDayTwoServiceLesson() const;
+	int32 GetRemainingDayTwoBills() const;
 	bool CanAdmitDayTwoGuest(int32 UnservedGuests) const;
 
 private:
@@ -165,9 +159,8 @@ private:
 
 	float PollAccum = 0.f;
 	float InitDelay = 0.4f;
-	bool bDebugJumpPending = false;
-	/** 第一天擦完 3 张桌子后自动开门营业，只触发一次（手动打烊后不重复自动开） */
-	bool bFirstDayAutoOpened = false;
+	/** 第一天擦完桌子后记录首次开门，手动打烊后不重复开门。 */
+	bool bFirstDayOpenedAfterCleaning = false;
 	/** 第四天「清理2处污迹」的两处散落物只在开门营业后刷一次 */
 	bool bDay4MessesSpawned = false;
 	TWeakObjectPtr<class UMySaveGame> AppliedSave;

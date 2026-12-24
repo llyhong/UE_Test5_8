@@ -325,9 +325,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Guest|Order")
 	void OnOrderFailed();
 
-	/** 新手引导：脚下金色高亮光圈（用于“安排高亮的顾客入座”），Pulse 为脉动缩放 */
-	void SetTutorialHighlight(bool bEnable, float Pulse = 1.f);
-
 	/** 由 AI 控制器在座位寻路彻底失败时调用：让客人直接离场，避免卡在原地 */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|Guest")
 	void GiveUpAndLeave();
@@ -384,10 +381,6 @@ protected:
 	float BestWaypointDistance = BIG_NUMBER;
 	bool bFollowingDeparture = false;
 	void RequestSeatOnArrival();
-	/** 新手引导高亮光圈：仅当前引导目标顾客显示 */
-	UPROPERTY()
-	TObjectPtr<UStaticMeshComponent> TutorialHighlightComp;
-
 	UPROPERTY()
 	TObjectPtr<class USeatingLabelComponent> SeatSpeech;
 	FTimerHandle SeatReplyTimer;
@@ -397,6 +390,7 @@ protected:
 	UPROPERTY(EditDefaultsOnly, Category="Shoot|Guest|Anim")
 	TObjectPtr<UAnimSequence> EatingAnimation;
 	void FinishReadingMenu();
+	friend class FDayTwoKitchenOrdersTest;
 	bool bTakingTableOrder = false;
 	void SetMenuOpening(float Fraction);
 	UPROPERTY()
