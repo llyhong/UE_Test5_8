@@ -1317,6 +1317,7 @@ void AGuestCharacter::StartLeaving()
 		RouteDistance = 0.f;
 		RouteStalledTime = 0.f;
 		BestWaypointDistance = BIG_NUMBER;
+		CachedGoalRouteDistance = -1.f;
 		MovementCheck = 0.f;
 		SetActorTickEnabled(true);
 		return;

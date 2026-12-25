@@ -218,9 +218,9 @@ TSharedRef<SWidget> UPlayerMenuWidget::RebuildWidget()
 	UScaleBox* ScreenFit = WidgetTree->ConstructWidget<UScaleBox>();
 	ScreenFit->SetStretch(EStretch::ScaleToFit);
 	ScreenFit->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
+	// 统一界面外壳（页签条 / 箭头 / 关闭 / 图鉴）收进居中窗口，不再铺满整屏
 	UCanvasPanelSlot* FitSlot = Root->AddChildToCanvas(ScreenFit);
-	FitSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
-	FitSlot->SetOffsets(FMargin(0.f));
+	MenuNavigation::SetMenuWindow(FitSlot);
 	USizeBox* DesignSize = WidgetTree->ConstructWidget<USizeBox>();
 	DesignSize->SetWidthOverride(FieldCatalog::PageSize.X);
 	DesignSize->SetHeightOverride(FieldCatalog::PageSize.Y);
@@ -232,9 +232,9 @@ TSharedRef<SWidget> UPlayerMenuWidget::RebuildWidget()
 	DesignSize->SetContent(Design);
 
 	GuidePaper = FieldCatalog::Paper(WidgetTree);
+	// 图鉴页的纸背景与外壳同尺寸、同居中窗口，窗口外仍是关卡与 HUD 任务列表
 	auto* PaperSlot = Root->AddChildToCanvas(GuidePaper);
-	PaperSlot->SetAnchors(FAnchors(0,0,1,1));
-	PaperSlot->SetOffsets(FMargin(0));
+	MenuNavigation::SetMenuWindow(PaperSlot);
 	PaperSlot->SetZOrder(-1);
 	GuidePaper->SetVisibility(ESlateVisibility::Collapsed);
 	Guide = CreateWidget<UFieldCatalogWidget>(GetOwningPlayer());
@@ -452,8 +452,9 @@ void UPlayerMenuWidget::EnsurePages()
 		if (GrowthPage)
 		{
 			// 两个页签必须同一层级：成长簿原来由关卡蓝图挂在 100，
-			// 会把 HUD 的每日任务卡片（ZOrder 60）盖住，而商城页在 20 时卡片浮在上面，
-			// 切页签就出现“任务卡片不一样”。这里统一压到和商城同一个层级。
+			// 会把旧的 HUD 内每日任务卡片（ZOrder 60）盖住，而商城页在 20 时卡片浮在上面，
+			// 切页签就出现"任务卡片不一样"。这里统一压到和商城同一个层级；
+			// 清单现在独立挂 EWidgetZOrder::TaskList(3000)，始终在最上面。
 			if (GrowthPage->IsInViewport())
 			{
 				GrowthPage->RemoveFromParent();

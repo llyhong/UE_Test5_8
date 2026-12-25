@@ -379,6 +379,9 @@ protected:
 	float RouteDistance = 0.f;
 	float RouteStalledTime = 0.f;
 	float BestWaypointDistance = BIG_NUMBER;
+	/** 当前路径点投影到 NavMesh 后的目标：切换路径点时才重算，避免每帧投影抖动与重复寻路 */
+	FVector RouteGoal = FVector::ZeroVector;
+	float CachedGoalRouteDistance = -1.f;
 	bool bFollowingDeparture = false;
 	void RequestSeatOnArrival();
 	UPROPERTY()

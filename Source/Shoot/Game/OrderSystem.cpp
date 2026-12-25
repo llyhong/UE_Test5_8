@@ -549,7 +549,7 @@ bool AOrderSystem::IsDailyMenuEditable() const
 {
 	const UBaseGameInstance* GI = GetWorld() ? Cast<UBaseGameInstance>(GetWorld()->GetGameInstance()) : nullptr;
 	const UTimeSystem* TS = GI && GI->businessSimulation ? GI->businessSimulation->TimeSystem.Get() : nullptr;
-	// 固定教学期的最后一天（第二天）默认空菜单，允许玩家自己上架第一道菜后再开门
+	// 自选菜单期每天默认空菜单，允许玩家在开门前自己上架当天的菜
 	return orderCfg && orderCfg->bEnableDailyMenu && TS && !TS->IsBusinessOpen()
 		&& GetCurrentBusinessDay() >= FMath::Max(1, orderCfg->FixedTutorialThroughDay);
 }
@@ -735,7 +735,10 @@ void AOrderSystem::SaveDailyMenu() const
 
 bool AOrderSystem::StartsWithEmptyDailyMenu(int32 Day) const
 {
-	return Day == 2 && Day <= orderCfg->FixedTutorialThroughDay && ShopGrowth::IsKitchen(this);
+	// 自选菜单期每天都从 0 道菜开始，上架完全由玩家决定：
+	// 不自动补默认菜、不在解锁菜谱时自动上架、不跨天继承，只恢复同一营业日已保存的玩家选择。
+	return orderCfg && orderCfg->bEnableDailyMenu
+		&& Day >= FMath::Max(1, orderCfg->FixedTutorialThroughDay);
 }
 
 void AOrderSystem::RefreshDailyMenu()
@@ -784,7 +787,7 @@ bool AOrderSystem::ToggleDailyMenuDish(int32 FoodID)
 	if (!CanEditDish(FoodID)) return false;
 	if (DailyMenuIDs.Contains(FoodID))
 	{
-		if (DailyMenuIDs.Num() <= 1) return false;
+		// 允许下架到最后一道：默认空菜单由玩家自己决定上不上架。
 		DailyMenuIDs.Remove(FoodID);
 	}
 	else

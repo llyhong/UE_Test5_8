@@ -36,6 +36,7 @@ void AGuestCharacter::AwaitReception()
 	RouteDistance = 0.f;
 	BestWaypointDistance = BIG_NUMBER;
 	RouteStalledTime = 0.f;
+	CachedGoalRouteDistance = -1.f;
 	ReceptionFront = GetActorLocation();
 	ReceptionYaw = GetActorRotation().Yaw;
 	if (IsValid(Manager) && Manager->GetArrivalRoute())
@@ -154,37 +155,50 @@ bool AGuestCharacter::FollowRoute(USplineComponent* Route, float EndDistance, fl
 	if (Route)
 		ReceptionSpot = Route->GetLocationAtDistanceAlongSpline(RouteDistance, ESplineCoordinateSpace::World);
 
-	// MoveTo projects onto navigation. Near a curb, compare against that reachable point as well.
-	float Remaining = FVector::Dist2D(GetActorLocation(), ReceptionSpot);
-	if (Remaining > 10.f && MovementCheck <= 0.f && AI->GetMoveStatus() == EPathFollowingStatus::Idle)
+	// 样条点可能埋在起伏地形下：只在切换路径点时投影一次到可行走面并缓存。
+	// 每帧投影既浪费，又会让目标点随 NavMesh 抖动，导致走路一顿一顿。
+	auto RefreshGoal = [&]()
 	{
-		FNavLocation Projected;
-		auto* Nav = UNavigationSystemV1::GetCurrent(GetWorld());
-		if (Nav && Nav->ProjectPointToNavigation(ReceptionSpot, Projected, FVector(50, 50, 250)))
-			Remaining = FMath::Min(Remaining, float(FVector::Dist2D(GetActorLocation(), Projected.Location)));
-	}
+		RouteGoal = ReceptionSpot;
+		if (UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(GetWorld()))
+		{
+			FNavLocation Projected;
+			if (Nav->ProjectPointToNavigation(ReceptionSpot, Projected, FVector(150.f, 150.f, 500.f)))
+				RouteGoal = Projected.Location;
+		}
+		CachedGoalRouteDistance = RouteDistance;
+		BestWaypointDistance = BIG_NUMBER;
+		MovementCheck = 0.f;
+	};
+	if (RouteDistance != CachedGoalRouteDistance) RefreshGoal();
+
+	const float Remaining = FVector::Dist2D(GetActorLocation(), RouteGoal);
 	if (Remaining < BestWaypointDistance - 2.f)
 	{
 		BestWaypointDistance = Remaining;
 		RouteStalledTime = 0.f;
 	}
-	if (Remaining <= (RouteDistance < EndDistance ? 24.f : 10.f))
+	const bool bAtEnd = !Route || RouteDistance >= EndDistance;
+	if (Remaining <= (bAtEnd ? 12.f : 24.f))
 	{
-		if (!Route || RouteDistance >= EndDistance)
+		if (bAtEnd)
 		{
 			if (AI->GetMoveStatus() != EPathFollowingStatus::Idle) AI->StopMovement();
 			return true;
 		}
 		RouteDistance = FMath::Min(RouteDistance + 65.f, EndDistance);
 		ReceptionSpot = Route->GetLocationAtDistanceAlongSpline(RouteDistance, ESplineCoordinateSpace::World);
-		BestWaypointDistance = BIG_NUMBER;
+		RefreshGoal();
 		RouteStalledTime = 0.f;
-		MovementCheck = 0.f;
 	}
-	if (MovementCheck <= 0.f)
+	// 只在路径已结束或长时间没有接近目标时重新寻路。
+	// 每秒无条件 MoveToLocation 会 AbortMove 并重置路径，让客人在路上周期性顿挫；
+	// 接受半径保持 4（小于 24 的推进阈值），这样切换路径点时客人仍在行走中，不会停稳再起步。
+	if (MovementCheck <= 0.f && (AI->GetMoveStatus() == EPathFollowingStatus::Idle || RouteStalledTime >= 2.f))
 	{
-		AI->MoveToLocation(ReceptionSpot, 4.f, false, true, true, false, nullptr, false);
+		AI->MoveToLocation(RouteGoal, 4.f, false, true, true, false, nullptr, true);
 		MovementCheck = 1.f;
+		if (RouteStalledTime >= 2.f) RouteStalledTime = 0.f;
 	}
 	return false;
 }

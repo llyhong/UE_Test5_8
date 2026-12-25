@@ -55,7 +55,6 @@ namespace
 	struct FTutorialGuideBinding
 	{
 		TWeakObjectPtr<UTutorialGuideWidget> Guide;
-		bool bInsideHud = false;
 	};
 
 	TMap<UHUDWidget*, FTutorialGuideBinding> GTutorialGuides;
@@ -82,36 +81,10 @@ void UHUDWidget::EnsureTutorialGuide(ATutorialTaskManager* InManager)
 		}
 		Guide->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 
-		// 优先并入 WBP_HUD 自己的控件树，让每日任务和常驻 HUD 共用同一层、同一生命周期；
-		// 分屏时 HUD 只有一份，任务面板也就只显示一次。
-		Binding.bInsideHud = false;
-		if (UWidgetTree* Tree = WidgetTree)
-		{
-			if (UCanvasPanel* Canvas = Cast<UCanvasPanel>(Tree->RootWidget))
-			{
-				if (UCanvasPanelSlot* GuideSlot = Canvas->AddChildToCanvas(Guide))
-				{
-					GuideSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
-					GuideSlot->SetOffsets(FMargin(0.f));
-					GuideSlot->SetAlignment(FVector2D(0.f, 0.f));
-					// 画布内压在本 HUD 其它元素之上，但仍低于订单/赛季等独立面板
-					GuideSlot->SetZOrder(60);
-					Binding.bInsideHud = true;
-				}
-			}
-			else if (UOverlay* Overlay = Cast<UOverlay>(Tree->RootWidget))
-			{
-				if (UOverlaySlot* GuideSlot = Overlay->AddChildToOverlay(Guide))
-				{
-					GuideSlot->SetHorizontalAlignment(HAlign_Fill);
-					GuideSlot->SetVerticalAlignment(VAlign_Fill);
-					Binding.bInsideHud = true;
-				}
-			}
-		}
-
-		// 根控件不是画布/Overlay 时（例如蓝图结构被改动）退回主玩家屏幕，保证功能不丢。
-		if (!Binding.bInsideHud && !Guide->AddToPlayerScreen(60))
+		// 独立挂到玩家屏幕最上层，不再并入 WBP_HUD 的画布：HUD 在 ZOrder 0，
+		// 菜单窗口在 20/120/300，窗口放大后会盖住左上清单。TaskList 层保证任务列表永远在最上面。
+		// 生命周期仍由本 HUD 的 GTutorialGuides 管理，分屏时 HUD 只有一份，清单也只显示一次。
+		if (!Guide->AddToPlayerScreen(static_cast<int32>(EWidgetZOrder::TaskList)))
 		{
 			Guide->RemoveFromParent();
 			GTutorialGuides.Remove(this);

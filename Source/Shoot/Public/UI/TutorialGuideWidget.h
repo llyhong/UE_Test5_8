@@ -21,7 +21,7 @@ class UTexture2D;
  * 每日任务引导 HUD（C++ 构建，无需单独 WBP）：
  *  - 屏幕左侧任务清单（标题 + 每步完成状态与进度）；
  *  - 可见目标上方显示向下浮动的箭头，画面外目标使用方向引导；
- *  - 整局只保留一份实例，挂在 WBP_HUD 内；分屏时不复制给每个本地玩家。
+ *  - 整局只保留一份实例，独立挂在玩家屏幕最上层（EWidgetZOrder::TaskList）；分屏时不复制给每个本地玩家。
  */
 UCLASS()
 class SHOOT_API UTutorialGuideWidget : public UUserWidget

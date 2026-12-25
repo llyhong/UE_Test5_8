@@ -1348,22 +1348,34 @@ AActor* AAnimalCharacter::LayEggOnGround()
 		if (Eggs.ContainsByPredicate([&Spot](const AActor* Egg)
 			{ return IsValid(Egg) && !Egg->GetAttachParentActor() && FVector::DistSquared2D(Spot, Egg->GetActorLocation()) < FMath::Square(20.f); }))
 			continue;
-		FHitResult Floor;
-		if (!World->LineTraceSingleByObjectType(Floor, Spot, Spot - FVector(0,0,240),
-			FCollisionObjectQueryParams(ECC_WorldStatic), Params) || Floor.ImpactNormal.Z < 0.7f)
-			continue;
+		// 对象查询不查通道响应，会命中关卡里巨大的 PCGVolume / 相机区域 Volume 笔刷碰撞。
+		// 射线从体积内部出发时 Chaos 返回距离为 0 的穿透命中（ImpactPoint 就是起点），
+		// 用 Single 会把它当成地面，蛋就生成在母鸡胶囊中心高度而不是地上。
+		TArray<FHitResult> Hits;
+		World->LineTraceMultiByObjectType(Hits, Spot, Spot - FVector(0,0,240),
+			FCollisionObjectQueryParams(ECC_WorldStatic), Params);
+		const FHitResult* Floor = nullptr;
+		for (const FHitResult& Hit : Hits)
+		{
+			if (!Hit.bStartPenetrating && Hit.ImpactNormal.Z >= 0.7f
+				&& (!Floor || Hit.Distance < Floor->Distance))
+			{
+				Floor = &Hit;
+			}
+		}
+		if (!Floor) continue;
 
 		FActorSpawnParameters SpawnParams;
 		SpawnParams.Owner = this;
 		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		AActor* Egg = World->SpawnActor<AActor>(ClassToSpawn, Floor.ImpactPoint, GetActorRotation(), SpawnParams);
+		AActor* Egg = World->SpawnActor<AActor>(ClassToSpawn, Floor->ImpactPoint, GetActorRotation(), SpawnParams);
 		if (!Egg) return nullptr;
 		if (UPrimitiveComponent* Body = Cast<UPrimitiveComponent>(Egg->GetRootComponent()))
 		{
 			Body->SetSimulatePhysics(false);
 			Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			const float Bottom = Body->Bounds.Origin.Z - Body->Bounds.BoxExtent.Z;
-			Egg->AddActorWorldOffset(FVector(0, 0, Floor.ImpactPoint.Z - Bottom), false, nullptr, ETeleportType::TeleportPhysics);
+			Egg->AddActorWorldOffset(FVector(0, 0, Floor->ImpactPoint.Z - Bottom), false, nullptr, ETeleportType::TeleportPhysics);
 		}
 		++SpawnedCount;
 		return Egg;

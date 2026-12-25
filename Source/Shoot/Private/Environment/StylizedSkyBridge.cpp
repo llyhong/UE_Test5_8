@@ -40,12 +40,6 @@ namespace
 		Property->SetFloatingPointPropertyValue(Property->ContainerPtrToValuePtr<void>(Object), Value);
 	}
 
-	bool ReadBool(const UObject* Object, FName Name)
-	{
-		const FBoolProperty* Property = FindFProperty<FBoolProperty>(Object->GetClass(), Name);
-		return Property ? Property->GetPropertyValue_InContainer(Object) : false;
-	}
-
 	void UpdateVillageNightLighting(UWorld* World, bool bNight)
 	{
 		static TMap<TWeakObjectPtr<UWorld>, bool> NightStates;
@@ -160,9 +154,8 @@ void UStylizedSkyBridge::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 		{
 			if (GI->businessSimulation && GI->businessSimulation->TimeSystem)
 			{
-				UTimeSystem& Time = *GI->businessSimulation->TimeSystem;
-				// 昼夜蓝图开关同步给 TimeSystem：萤火虫等依赖常亮白天的系统保持一致
-				Time.bAlwaysDaylight = !ReadBool(GetOwner(), TEXT("DayCycleEnabled?"));
+				const UTimeSystem& Time = *GI->businessSimulation->TimeSystem;
+				// 昼夜开关唯一入口是 BP_TimeSystem 的 Always Daylight；不再被天空蓝图 DayCycleEnabled? 覆盖。
 				UpdateVisuals(Time, DeltaTime);
 			}
 		}
@@ -199,9 +192,9 @@ void UStylizedSkyBridge::UpdateVisuals(const UTimeSystem& Time, float DeltaTime)
 		return;
 	}
 	UpdateLightingWeatherBlend(Time, DeltaTime);
-	// 昼夜蓝图自带的 DayCycleEnabled? 开关：开启时按经营时钟平滑走过昼夜（太阳角度/天色随之变化），
-	// 关闭时保持原有常亮白天。
-	const bool bDayCycleEnabled = ReadBool(Owner, TEXT("DayCycleEnabled?"));
+	// 昼夜开关由 BP_TimeSystem 的 Always Daylight 决定：关闭常亮白天就按经营时钟平滑走过昼夜
+	// （太阳角度/天色随之变化），开启则固定在上午。天空蓝图自身的 DayCycleEnabled? 不再作为入口。
+	const bool bDayCycleEnabled = !Time.bAlwaysDaylight;
 	const double HourSinceSunrise = FMath::Fmod(Time.GetCurrentHour() - Time.SunriseHour + 24.0, 24.0);
 	if (Time.bDriveSun)
 	{

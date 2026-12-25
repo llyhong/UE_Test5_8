@@ -4,6 +4,7 @@
 #include "UI/ShopGrowthWidget.h"
 
 #include "Game/TutorialTaskManager.h"
+#include "Game/BaseLevelBP.h"
 #include "NPC/ChairSeat.h"
 #include "Blueprint/WidgetTree.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
@@ -34,7 +35,7 @@
 
 namespace
 {
-	/** 每日任务面板整局唯一：挂在主 HUD 内，分屏不按玩家复制 */
+	/** 每日任务面板整局唯一：独立挂在玩家屏幕最上层（EWidgetZOrder::TaskList），分屏不按玩家复制 */
 	TWeakObjectPtr<UTutorialGuideWidget> GSharedGuide;
 
 	FLinearColor TutorialColor(const TCHAR* Hex)
@@ -100,7 +101,7 @@ void UTutorialGuideWidget::EnsureForPlayer(APlayerController* PC, ATutorialTaskM
 	}
 	Guide->SetManager(InManager);
 	Guide->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-	if (Guide->AddToPlayerScreen(60))
+	if (Guide->AddToPlayerScreen(static_cast<int32>(EWidgetZOrder::TaskList)))
 	{
 		GSharedGuide = Guide;
 	}

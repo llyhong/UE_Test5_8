@@ -3309,7 +3309,7 @@ void AShootCharacter::DoLook(float Yaw, float Pitch)
 		AddControllerYawInput(Yaw);
 		// 俯视 / 进入过渡期间禁用俯仰；已不在区域内（含退出过渡）立刻响应，
 		// 否则退出时俯仰会被丢掉两三秒，手感发木
-		if (bRotationPicth && !bUseTopDownCamera)
+		if (bRotationPicth && !bTopDownCameraActive)
 		{
 			AddControllerPitchInput(Pitch);
 		}
@@ -3319,8 +3319,17 @@ void AShootCharacter::DoLook(float Yaw, float Pitch)
 
 void AShootCharacter::UpdateCameraAreaState()
 {
+	// 总开关关闭时彻底禁用俯视，区域 Volume 不再覆盖 bUseTopDownCamera
+	if (!bUseTopDownCamera)
+	{
+		bInsideCameraArea = false;
+		bTopDownCameraActive = false;
+		return;
+	}
 	if (!bAutoSwitchCameraByAreaVolume || GetWorld() == nullptr)
 	{
+		bInsideCameraArea = false;
+		bTopDownCameraActive = bUseTopDownCamera;
 		return;
 	}
 
@@ -3340,7 +3349,7 @@ void AShootCharacter::UpdateCameraAreaState()
 	}
 
 	bInsideCameraArea = bInside;
-	bUseTopDownCamera = bInside;
+	bTopDownCameraActive = bInside;
 }
 
 void AShootCharacter::UpdateCameraView()
@@ -3350,10 +3359,10 @@ void AShootCharacter::UpdateCameraView()
 		return;
 	}
 
-	const bool bWasTopDown = bUseTopDownCamera;
+	const bool bWasTopDown = bTopDownCameraActive;
 	UpdateCameraAreaState();
 
-	if (!bUseTopDownCamera && (bWasTopDown || !bCameraViewInitialized))
+	if (!bTopDownCameraActive && (bWasTopDown || !bCameraViewInitialized))
 	{
 		if (AController* CameraController = GetController())
 		{
@@ -3364,7 +3373,7 @@ void AShootCharacter::UpdateCameraView()
 	}
 
 	const float DeltaTime = GetWorld() ? GetWorld()->GetDeltaSeconds() : 0.016f;
-	const float TargetAlpha = bUseTopDownCamera ? 1.0f : 0.0f;
+	const float TargetAlpha = bTopDownCameraActive ? 1.0f : 0.0f;
 
 	if (!bCameraViewInitialized)
 	{

@@ -26,6 +26,8 @@ enum class EWidgetZOrder : int32
 	HUD = 0,
 	Order = 10,
 	SeasonCard = 20,
+	/** 每日任务清单专属最上层：高于菜单窗口(20/120/300)、菜谱(300)、照片剧情(2000)，保证任何界面打开时都浮在最上面 */
+	TaskList = 3000,
 };
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FSocceEvent,float,s);

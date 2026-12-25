@@ -1,5 +1,6 @@
 #include "UI/KitchenFridgeWidget.h"
 #include "UI/ModalHudMask.h"
+#include "UI/TutorialGuideWidget.h"
 #include "Components/WidgetComponent.h"
 #include "Engine/GameViewportClient.h"
 #include "GameFramework/PlayerController.h"
@@ -96,11 +97,28 @@ void ModalHud::Update(const TSharedPtr<FFridgeHudMask>& HudMask)
 	auto Host = HudMask ? HudMask->FridgeHost.Pin() : nullptr;
 	auto PlayerLayer = Host ? Host->GetParentWidget() : nullptr;
 	if (!PlayerLayer) return;
+
+	// 每日任务清单挂 EWidgetZOrder::TaskList，任何界面打开时都要留在最上面；
+	// 折叠其它视口层时跳过清单所在的层，否则菜谱册 / 冰箱界面会把它一起隐藏。
+	TSharedPtr<SWidget> GuideSlate;
+	for (TObjectIterator<UTutorialGuideWidget> It; It; ++It)
+	{
+		if (IsValid(*It) && It->IsInViewport())
+		{
+			GuideSlate = It->GetCachedWidget();
+			break;
+		}
+	}
+	const TSharedPtr<SWidget> GuideHost = GuideSlate.IsValid() ? GuideSlate->GetParentWidget() : nullptr;
+
 	auto* Children = PlayerLayer->GetChildren();
 	for (int32 I = 0; I < Children->Num(); ++I)
 	{
 		auto Child = Children->GetChildAt(I);
-		if (Child != Host && Child->GetVisibility().IsVisible())
+		if (Child == Host) continue;
+		if (GuideSlate.IsValid() && (&Child.Get() == GuideSlate.Get()
+			|| (GuideHost.IsValid() && &Child.Get() == GuideHost.Get()))) continue;
+		if (Child->GetVisibility().IsVisible())
 			HudMask->PlayerHosts.Add(MakeUnique<FHiddenHost>(Child));
 	}
 }

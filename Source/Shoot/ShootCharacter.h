@@ -993,13 +993,13 @@ public:
 	/** Returns FollowCamera subobject **/
 	FORCEINLINE class UCameraComponent* GetFollowCamera() const { return FollowCamera; }
 
-	/** 按 bUseTopDownCamera 同步相机臂参数与朝向，每帧调用以支持运行时切换 */
+	/** 按 bTopDownCameraActive 同步相机臂参数与朝向，每帧调用以支持运行时切换 */
 	void UpdateCameraView();
 
-	/** 按关卡里的相机区域 Volume 更新 bInsideCameraArea / bUseTopDownCamera（带进出回差） */
+	/** 按关卡里的相机区域 Volume 更新 bInsideCameraArea / bTopDownCameraActive（带进出回差） */
 	void UpdateCameraAreaState();
 
-	/** 是否使用俯视（Topdown）相机；关闭即恢复原来的第三人称跟随视角 */
+	/** 是否允许俯视（Topdown）相机（总开关）：关闭后永远第三人称，相机区域自动切换也不生效 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Camera")
 	bool bUseTopDownCamera = true;
 
@@ -1029,6 +1029,10 @@ public:
 	/** 是否按关卡里摆放的 CameraAreaVolume 自动切换俯视 / 第三人称；关闭后视角完全由 bUseTopDownCamera 控制 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Camera|Area")
 	bool bAutoSwitchCameraByAreaVolume = true;
+
+	/** 当前是否真的使用俯视镜头（运行时）：bUseTopDownCamera 总开关 + 区域自动切换的结果 */
+	UPROPERTY(BlueprintReadOnly, Category = "Shoot|Camera|Area")
+	bool bTopDownCameraActive = false;
 
 	/** 进出判定回差（cm）：已在区域内时查询半径向外扩张，避免站在边界上视角来回闪 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Camera|Area", meta = (ClampMin = "0.0"))

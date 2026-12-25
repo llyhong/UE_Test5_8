@@ -261,17 +261,16 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	Blur->SetVerticalAlignment(VAlign_Fill);
 	// 默认关闭：本控件在关卡开始就被挂进视口，未打开界面时不能留下任何可见层
 	Blur->SetVisibility(ESlateVisibility::Collapsed);
+	// 与商城 / 统一菜单同款居中窗口：模糊、薄纱、内容都不铺满整屏
 	auto* BlurSlot = Root->AddChildToCanvas(Blur);
-	BlurSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
-	BlurSlot->SetOffsets(FMargin(0.f));
+	MenuNavigation::SetMenuWindow(BlurSlot);
 
 	Backdrop = WidgetTree->ConstructWidget<UBorder>();
 	Backdrop->SetPadding(FMargin(0));
 	Backdrop->SetContent(FieldCatalog::Paper(WidgetTree));
 	Backdrop->SetVisibility(ESlateVisibility::Collapsed);
 	auto* BackdropSlot = Root->AddChildToCanvas(Backdrop);
-	BackdropSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
-	BackdropSlot->SetOffsets(FMargin(0.f));
+	MenuNavigation::SetMenuWindow(BackdropSlot);
 
 	StampPanel = WidgetTree->ConstructWidget<UBorder>();
 	StampPanel->SetBrush(FSlateRoundedBoxBrush(Clay, 10.f, Gold, 2.f));
@@ -289,8 +288,7 @@ TSharedRef<SWidget> UShopGrowthWidget::RebuildWidget()
 	auto* ScreenFit = WidgetTree->ConstructWidget<UScaleBox>();
 	ScreenFit->SetStretch(EStretch::ScaleToFit);
 	auto* FitSlot = Root->AddChildToCanvas(ScreenFit);
-	FitSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
-	FitSlot->SetOffsets(FMargin(0.f));
+	MenuNavigation::SetMenuWindow(FitSlot);
 	auto* DesignSize = WidgetTree->ConstructWidget<USizeBox>();
 	DesignSize->SetWidthOverride(1600.f);
 	DesignSize->SetHeightOverride(900.f);

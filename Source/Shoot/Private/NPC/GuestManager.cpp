@@ -1051,6 +1051,16 @@ AGuestCharacter* AGuestManager::SpawnGuestById(FName GuestProfileId)
 		const int32 Index = GetReceptionIndex(nullptr, Ahead);
 		if (Index * FMath::Max(1.f, QueueSpacing) > Route->GetSplineLength()) return nullptr;
 		Loc = Route->GetLocationAtDistanceAlongSpline(0.f, ESplineCoordinateSpace::World);
+		// 样条起点可能低于起伏地形：先投影到可行走导航面，再抬高胶囊半高，
+		// 否则客人会生成在地面以下被地形卡住，无法沿样条走到门口。
+		if (UNavigationSystemV1* Nav = UNavigationSystemV1::GetCurrent(World))
+		{
+			FNavLocation Projected;
+			if (Nav->ProjectPointToNavigation(Loc, Projected, FVector(200.f, 200.f, 500.f)))
+			{
+				Loc = Projected.Location;
+			}
+		}
 		Loc.Z += GuestClass.GetDefaultObject()->GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.f;
 		Rot = Route->GetDirectionAtDistanceAlongSpline(0.f, ESplineCoordinateSpace::World).GetSafeNormal2D().Rotation();
 	}

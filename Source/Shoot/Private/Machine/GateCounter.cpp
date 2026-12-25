@@ -2,7 +2,6 @@
 #include "UI/MenuNavigation.h"
 #include "UI/FieldCatalogWidget.h"
 #include "UI/RecipeBookWidget.h"
-#include "UI/ModalHudMask.h"
 #include "Blueprint/WidgetTree.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Components/Border.h"
@@ -353,13 +352,13 @@ TSharedRef<SWidget> UGateMenuWidget::RebuildWidget()
 	if (WidgetTree->RootWidget) return Super::RebuildWidget();
 	auto* Root = WidgetTree->ConstructWidget<UCanvasPanel>();
 	WidgetTree->RootWidget = Root;
+	// 今日菜单不再是整屏页面：纸背景与内容一起收进居中窗口，
+	// 窗口外仍能看到 HUD 左上角的每日任务清单和右侧订单卡片
 	auto* Background = Root->AddChildToCanvas(FieldCatalog::Paper(WidgetTree));
-	Background->SetAnchors(FAnchors(0,0,1,1));
-	Background->SetOffsets(FMargin(0));
+	MenuNavigation::SetMenuWindow(Background);
 	auto* Scale = WidgetTree->ConstructWidget<UScaleBox>();
 	auto* Fit = Root->AddChildToCanvas(Scale);
-	Fit->SetAnchors(FAnchors(0,0,1,1));
-	Fit->SetOffsets(FMargin(0));
+	MenuNavigation::SetMenuWindow(Fit);
 	Scale->SetStretch(EStretch::ScaleToFit);
 	auto* Size = WidgetTree->ConstructWidget<USizeBox>();
 	Size->SetWidthOverride(FieldCatalog::PageSize.X);
@@ -412,7 +411,7 @@ bool UGateMenuWidget::Open(AGateCounter* Entrance, AOrderSystem* System)
 	Clock->OnBusinessOpenChanged.AddDynamic(this,&UGateMenuWidget::OnBusinessChanged);
 	OnBusinessChanged(Clock->IsBusinessOpen());
 	ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::ViewDailyMenu, -1);
-	HudMask = ModalHud::Hide(*this);
+	// 不再隐藏整个 HUD：菜单已收进居中窗口，窗口外的每日任务清单需要保持可见。
 	System->OnDailyMenuRefreshed.AddUObject(this,&UGateMenuWidget::Refresh);
 	GetWorld()->GetTimerManager().SetTimer(SupplyRefreshTimer,this,&UGateMenuWidget::Refresh,.5f,true);
 	Refresh();
@@ -476,7 +475,6 @@ void UGateMenuWidget::Refresh()
 		Row.Action = bListed ? TEXT("下架") : TEXT("上架");
 		FString DisabledReason;
 		if (!Orders->CanEditDish(ID)) DisabledReason = TEXT("当前菜单已锁定");
-		else if (bListed && Listed.Num() <= 1) DisabledReason = TEXT("至少保留一道菜");
 		else if (!bListed)
 		{
 			DisabledReason = Orders->PreparationIssue(ID);

@@ -295,24 +295,22 @@ TSharedRef<SWidget> UShopScreenWidget::RebuildWidget()
 	BackdropBlur->SetHorizontalAlignment(HAlign_Fill);
 	BackdropBlur->SetVerticalAlignment(VAlign_Fill);
 	BackdropBlur->SetVisibility(ESlateVisibility::HitTestInvisible);
+	// 模糊 / 薄纱 / 内容统一收进居中窗口，窗口外露出关卡与 HUD 的每日任务、订单列表
 	UCanvasPanelSlot* BlurSlot = Root->AddChildToCanvas(BackdropBlur);
-	BlurSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
-	BlurSlot->SetOffsets(FMargin(0.f));
+	MenuNavigation::SetMenuWindow(BlurSlot);
 
 	UBorder* Veil = WidgetTree->ConstructWidget<UBorder>();
 	Veil->SetPadding(FMargin(0));
 	Veil->SetContent(FieldCatalog::Paper(WidgetTree));
 	Veil->SetVisibility(ESlateVisibility::HitTestInvisible);
 	UCanvasPanelSlot* VeilSlot = Root->AddChildToCanvas(Veil);
-	VeilSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
-	VeilSlot->SetOffsets(FMargin(0.f));
+	MenuNavigation::SetMenuWindow(VeilSlot);
 
 	// 固定 1600x900 设计尺寸整体等比缩放
 	UScaleBox* ScreenFit = WidgetTree->ConstructWidget<UScaleBox>();
 	ScreenFit->SetStretch(EStretch::ScaleToFit);
 	UCanvasPanelSlot* FitSlot = Root->AddChildToCanvas(ScreenFit);
-	FitSlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 1.f));
-	FitSlot->SetOffsets(FMargin(0.f));
+	MenuNavigation::SetMenuWindow(FitSlot);
 	USizeBox* DesignSize = WidgetTree->ConstructWidget<USizeBox>();
 	DesignSize->SetWidthOverride(1600.f);
 	DesignSize->SetHeightOverride(900.f);

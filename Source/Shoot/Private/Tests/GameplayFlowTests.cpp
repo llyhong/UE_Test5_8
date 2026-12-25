@@ -1231,7 +1231,7 @@ bool FDayTwoKitchenOrdersTest::RunTest(const FString&)
 	TestEqual(TEXT("The listed fried egg stays on the menu after three lessons"), Orders->GetDailyMenu(), TArray<int32>{1001});
 	Time->Day = 3;
 	Orders->RebuildOrderPool();
-	TestTrue(TEXT("Day three still populates the regular menu"), Orders->GetDailyMenu().Contains(1001));
+	TestTrue(TEXT("Day three starts with an empty menu again"), Orders->GetDailyMenu().IsEmpty());
 	Time->Day = 5;
 	Book->Refresh();
 	TestTrue(TEXT("Roast corn becomes learned on day five"), BookShows(TEXT("烤玉米")));
@@ -1772,6 +1772,9 @@ bool FForestTrialTest::RunTest(const FString&)
 	TestTrue(TEXT("One apple lets the cook list the dish"),Orders->ToggleDailyMenuDish(1014));
 	Time->Day = 3;
 	Orders->StartSystem();
+	Orders->RebuildOrderPool();
+	TestTrue(TEXT("A new day clears the previous listing"),Orders->GetDailyMenu().IsEmpty());
+	TestTrue(TEXT("The cook relists the baked apple on day three"),Orders->ToggleDailyMenuDish(1014));
 	UClass* GuestType = LoadClass<AGuestCharacter>(nullptr,TEXT("/Game/_Demo/Blueprints/Guest/BP_Guest.BP_Guest_C"));
 	auto* Guest = Fixture.World->SpawnActor<AGuestCharacter>(GuestType);
 	const auto* Order = Orders->RequestOrderForGuest(Guest);
@@ -1834,6 +1837,9 @@ bool FDiscoveryLessonTest::RunTest(const FString&)
 	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::ViewDailyMenu, -1);
 	TestTrue(TEXT("Reviewing the menu permits opening with no cable connected"), Guide->CanOpenForTutorial(Reason));
 	Time->Day = 2;
+	Orders->RebuildOrderPool();
+	TestTrue(TEXT("Day two also starts with an empty menu"), Orders->GetDailyMenu().IsEmpty());
+	TestTrue(TEXT("The cook lists a dish before opening"), Orders->ToggleDailyMenuDish(1001));
 	// A legacy save may contain the old day-two harvest/research checklist.
 	for (int32 Step : {1, 2, 3, 4, 5, 101, 102, 103, 104, 105})
 		GI->curSaveGameData->TutorialDays.FindOrAdd(2).Steps.Add(Step, 1);
@@ -2003,7 +2009,10 @@ bool FDailyMenuRecommendationsTest::RunTest(const FString&)
 	Config->bEnableDailyMenu = true;
 	Config->FixedTutorialThroughDay = 1;
 	Orders->InitCfg(Config);
-	if (!TestEqual(TEXT("Both stocked dishes are listed"),Orders->GetDailyMenu().Num(),2)) return false;
+	if (!TestTrue(TEXT("No dish is listed by default"),Orders->GetDailyMenu().IsEmpty())) return false;
+	if (!TestTrue(TEXT("The player lists the first dish"),Orders->ToggleDailyMenuDish(1001))) return false;
+	if (!TestTrue(TEXT("The player lists the second dish"),Orders->ToggleDailyMenuDish(1002))) return false;
+	if (!TestEqual(TEXT("Both player-listed dishes are on the menu"),Orders->GetDailyMenu().Num(),2)) return false;
 	const int32 Pick = Orders->GetSystemRecommendation();
 	if (!TestTrue(TEXT("The daily system pick is listed"),Orders->GetDailyMenu().Contains(Pick))) return false;
 	const int32 Other = Pick == 1001 ? 1002 : 1001;
@@ -2047,6 +2056,10 @@ bool FDailyMenuRecommendationsTest::RunTest(const FString&)
 	Orders->StopSystem();
 	Time->Day = 5;
 	Orders->TickActor(.01f,LEVELTICK_All,Orders->PrimaryActorTick);
+	TestEqual(TEXT("A new day starts without a recommendation until the player lists dishes"),Orders->GetSystemRecommendation(),int32(INDEX_NONE));
+	const int32 NextDayFirst = Pick == 1001 ? 1002 : 1001;
+	TestTrue(TEXT("The player lists the first dish for the new day"),Orders->ToggleDailyMenuDish(NextDayFirst));
+	TestTrue(TEXT("The player lists the second dish for the new day"),Orders->ToggleDailyMenuDish(Pick));
 	TestTrue(TEXT("Preparation updates the next day's recommendation before business opens"),Orders->GetSystemRecommendation() != INDEX_NONE);
 	TestNotEqual(TEXT("The next day recommends a different dish when possible"),Orders->GetSystemRecommendation(),Pick);
 	TestEqual(TEXT("Yesterday's special returns to normal price"),Orders->GetDishPrice(Pick),Base);
@@ -2117,7 +2130,7 @@ bool FDailyMenuRecommendationsTest::RunTest(const FString&)
 	TestTrue(TEXT("A stocked dish can be listed again through the menu"),ClickMenuAction(TEXT("上架")));
 	TestTrue(TEXT("The chef recommendation button remains usable"),ClickMenuAction(TEXT("设为主厨推荐")));
 	TestEqual(TEXT("The button updates the chef pick immediately"),Orders->GetChefRecommendation(),1001);
-	TestTrue(TEXT("Overlapping recommendations remain visible"),Shows(TEXT("系统推荐 · 主厨")));
+	TestTrue(TEXT("System and chef recommendations stay visible after the player relists"),Shows(TEXT("系统推荐")) && Shows(TEXT("主厨推荐")));
 	if (FApp::CanEverRender() && !FParse::Param(FCommandLine::Get(),TEXT("nullrhi")))
 		TestTrue(TEXT("Full menu renders at a smaller viewport"),SaveTestWidget(Menu,FVector2D(1280,720),TEXT("DailyMenu_Recommendations.png"),8));
 	Box->RemainingCount = 0;

@@ -7,6 +7,7 @@
 | `AGuestManager` | [GuestManager.cpp](../../Source/Shoot/Private/NPC/GuestManager.cpp) 的 `PrepareArrivalSchedule`、`TickArrivalSchedule`、`ChooseGuestProfile` 负责读表、排程和抽选。 |
 | `BP_GuestManger` | `/Game/_Demo/Blueprints/Guest/BP_GuestManger`，继承 C++ `AGuestManager`，类默认值绑定排程、顾客档案表和顾客蓝图。 |
 | `BP_Guest` | `/Game/_Demo/Blueprints/Guest/BP_Guest`，继承 C++ `AGuestCharacter`，由管理器的 `GuestClass` 生成，顾客档案提供具体角色外观等信息。 |
+| 进店生成与寻路 | `AGuestManager::SpawnGuestById` 把 `ArrivalSpline` 起点先投影到可行走导航面再加胶囊半高；`AGuestCharacter::FollowRoute` 在切换路径点时才把样条目标点投影到导航面并缓存为 `RouteGoal`，以 65cm 步进推进、接受半径 4cm，路径结束或停滞 2s 才重新寻路，保证行走连续不顿挫。 |
 
 到 `BP_TimeSystem.CloseHour` 时显示打烊牌。若还有已接待的客人，时钟进入收尾，`AGuestManager::IsAdmissionStopped` 停止进新客。`bStopAdmissionBeforeClose` 控制到点前的提前停客窗口。正在带位的客人可以继续入座，日结等到店内客人离店后触发。
 
@@ -43,3 +44,5 @@
 | 2026-12-24 | 补建系统说明，记录排程、顾客抽选与现有调参入口。 | 记录 `DT_GuestArrivalSchedule`、`DT_GuestProfiles` 与顾客蓝图的接入方式。 | 查阅代码并在编辑器中只读核对了排程行和蓝图类默认值。关卡实例与实际客流待 PIE 验证。 |
 | 2026-12-24 | 打烊收尾时停止进新客，已经接待的客人可继续入座和点单。 | 沿用 `CloseHour`、`bStopAdmissionBeforeClose` 和现有顾客蓝图。 | `DayTwoKitchenOrders` 验证打烊停止进客，已接待客人仍可入座、点单、上菜和收款。 |
 | 2026-12-24 | 缩短第 2 天引导三单完成后到打烊前的来客间隔。 | `DT_GuestArrivalSchedule.D2_04` `ArrivalIntervalSeconds` 由 `88.823` 改 `6`；`D2_05`~`D2_10` 由 `12.115/12.116/84.808/24.23/12.116/12.115` 改 `8`。`D2_01`~`D2_03` 保持 `0.1/4/4`，引导 3 组不变。 | 重开进程读表复核 245 行、仅 D2_04~D2_10 变化；`Shoot.Gameplay.DayTwoKitchenOrders` 通过。PIE 实机客流待验证。 |
+| 2026-12-25 | 修复进店样条点低于起伏地形时客人生成在地面以下、走不到门口的问题。 | `GuestManager.cpp`（生成点投影 + 胶囊半高）与 `GuestReception.cpp::FollowRoute`（目标点投影、接受半径 4→24、`bAllowPartialPath` false→true）；沿用 `ArrivalSpline` 与场景 NavMesh，无资产或配置表改动。 | Live Coding 编译成功；`Shoot.Gameplay.OpeningSignGuestArrival` 通过。PIE 实机进门动线待验证。 |
+| 2026-12-25 | 修复客人沿进店/离场样条行走时周期性顿挫的问题：接受半径 24→4（小于 24 的 waypoint 推进阈值，切换时不再停稳再起步）；导航投影由每帧改为仅在切换路径点时执行一次并缓存 `RouteGoal`；`MoveToLocation` 由每秒无条件重发改为仅在路径结束或停滞 2s 时重发；终点到达半径 10→12。 | `GuestCharacter.h`（新增 `RouteGoal`、`CachedGoalRouteDistance`），`GuestReception.cpp`（`AwaitReception`/`FollowRoute`），`GuestCharacter.cpp`（`StartLeaving` 重置缓存）；沿用 `ArrivalSpline`/`DepartureSpline` 与场景 NavMesh，无资产或配置表改动。 | UBT 启动编译器进程异常（退出码 9666/5），按 UBT 生成的响应文件手动编译 16 个源文件并链接 `UnrealEditor-Shoot.dll` 通过；`Shoot.Gameplay.DayTwoKitchenOrders`、`Shoot.Gameplay.OpeningSignGuestArrival` 均通过。PIE 实机进门/离场动线待验证。 |
