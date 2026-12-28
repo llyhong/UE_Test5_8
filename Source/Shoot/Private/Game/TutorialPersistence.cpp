@@ -43,7 +43,7 @@ void ATutorialTaskManager::CaptureTutorialState()
 	UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
 	if (bRestoring || !GI || !GI->curSaveGameData || AppliedSave.Get() != GI->curSaveGameData) return;
 	const int32 CurrentDay = GetCurrentDay();
-	const bool bSaveTutorial = AppliedDay == CurrentDay && AppliedDay >= 2 && AppliedDay <= 4 && !ActiveTasks.IsEmpty();
+	const bool bSaveTutorial = AppliedDay == CurrentDay && AppliedDay >= 2 && AppliedDay <= 5 && !ActiveTasks.IsEmpty();
 	if (!bSaveTutorial && !ShopGrowth::IsKitchen(this)) return;
 	if (bSaveTutorial)
 	{

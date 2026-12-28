@@ -8,6 +8,9 @@
 #include "MySaveGame.h"
 #include "Game/BaseGameInstance.h"
 #include "Environment/PowerConnectionPoint.h"
+#include "Dining/DiningHygieneManager.h"
+#include "Dining/DiningMessActor.h"
+#include "Game/TutorialTaskManager.h"
 #include "Kismet/GameplayStatics.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPrepDeadlineTest, "Shoot.Gameplay.PrepDeadlineNeverShrinks",
@@ -490,6 +493,7 @@ bool FDailyFinancialCountersSaveTest::RunTest(const FString&)
 #include "UI/SeatingLabelComponent.h"
 #include "Game/BaseLevelBP.h"
 #include "NPC/GuestCharacter.h"
+#include "NPC/NPC.h"
 #include "NPC/UpgradeNPC.h"
 #include "Dialogue/DialogueComponent.h"
 #include "UI/DialogueWidget.h"
@@ -576,7 +580,12 @@ namespace
 				.CreateAISystem(false).ShouldSimulatePhysics(false).CreateFXSystem(false).SetTransactional(false);
 			UPackage* WorldPackage = WorldName.IsNone() ? nullptr
 				: CreatePackage(*FString::Printf(TEXT("/Temp/%s"), *WorldName.ToString()));
-			World = UWorld::CreateWorld(EWorldType::Game, false, WorldName.IsNone() ? FName(TEXT("FinancialUiAutomation")) : WorldName,
+			// 关卡名（GetCurrentLevelName）取自包名，因此包名保持 Kitchen_New 不变；
+			// UWorld 对象名加序号，避免同一进程内连续创建 Kitchen_New 世界时复用包内旧 PersistentLevel。
+			static int32 UniqueWorldIndex = 0;
+			const FName UniqueWorldName = WorldName.IsNone() ? FName(TEXT("FinancialUiAutomation"))
+				: FName(*FString::Printf(TEXT("%s_%d"), *WorldName.ToString(), ++UniqueWorldIndex));
+			World = UWorld::CreateWorld(EWorldType::Game, false, UniqueWorldName,
 				WorldPackage, true, ERHIFeatureLevel::Num, &Values);
 			Instance = NewObject<UBaseGameInstance>(GEngine);
 			Instance->AddToRoot();
@@ -1142,7 +1151,7 @@ bool FDayTwoKitchenOrdersTest::RunTest(const FString&)
 		});
 		return bFound;
 	};
-	TestTrue(TEXT("Day two recipe book only knows the starter dish"), BookShows(TEXT("已学会  1 / 14")));
+	TestTrue(TEXT("Day two recipe book only knows the starter dish"), BookShows(TEXT("已学会  1 / 15")));
 	TestFalse(TEXT("Roast corn stays undiscovered during the tutorial"), BookShows(TEXT("烤玉米")));
 	TestFalse(TEXT("Lettuce salad stays undiscovered during the tutorial"), BookShows(TEXT("生菜沙拉")));
 	TestFalse(TEXT("Juices stay undiscovered before the juicer"), BookShows(TEXT("番茄汁")));
@@ -1234,8 +1243,17 @@ bool FDayTwoKitchenOrdersTest::RunTest(const FString&)
 	TestTrue(TEXT("Day three starts with an empty menu again"), Orders->GetDailyMenu().IsEmpty());
 	Time->Day = 5;
 	Book->Refresh();
-	TestTrue(TEXT("Roast corn becomes learned on day five"), BookShows(TEXT("烤玉米")));
-	TestTrue(TEXT("Lettuce salad becomes learned on day five"), BookShows(TEXT("生菜沙拉")));
+	// 烤玉米 / 生菜沙拉改为需研究解锁：第 5 天仍待探索，且不得出现在今日菜单
+	TestFalse(TEXT("Roast corn stays undiscovered on day five"), BookShows(TEXT("烤玉米")));
+	TestFalse(TEXT("Lettuce salad stays undiscovered on day five"), BookShows(TEXT("生菜沙拉")));
+	Orders->RebuildOrderPool();
+	for (const int32 LockedID : {1007, 1010})
+	{
+		TestFalse(FString::Printf(TEXT("Locked dish %d is hidden from the daily menu"), LockedID),
+			Orders->IsDailyMenuDishVisible(LockedID));
+		TestFalse(FString::Printf(TEXT("Locked dish %d cannot be supplied"), LockedID),
+			Orders->GetAvailableDailyDishes().Contains(LockedID));
+	}
 	TestFalse(TEXT("Juices still wait for the juicer"), BookShows(TEXT("番茄汁")));
 	GI->economySystem->AddMoney(1000, EMoneySource::Debug);
 	if (TestTrue(TEXT("Juicer can be purchased"), GI->economySystem->BuyItem(EconomyShopItemIDs::Juicer, EconomyShopItemIDs::JuicerPrice)))
@@ -3250,6 +3268,200 @@ static FAutoConsoleCommand ValidatePlateUiCommand(
 		}
 		UE_LOG(LogTemp, Display, TEXT("[PlateUIValidation] Success=%d Errors=%d"), bSuccess, Info.GetErrorTotal());
 	}));
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDayFourDiningMessTest, "Shoot.Gameplay.DayFourDiningMess",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FDayFourDiningMessTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture(TEXT("Kitchen_New"));
+	auto* GI = Fixture.Instance;
+	GI->bUseTemporaryKitchenProgress = true;
+	GI->curSaveGameData = NewObject<UMySaveGame>(GI);
+	GI->economySystem = NewObject<UEconomySystem>(GI);
+	GI->economySystem->Init();
+	GI->businessSimulation = NewObject<UBusinessSimulation>(GI);
+	GI->businessSimulation->Init(GI->economySystem);
+	auto* Time = GI->businessSimulation->TimeSystem.Get();
+	Time->SetTickableTickType(ETickableTickType::Never);
+	Time->bAutoOpenBusiness = false;
+	Time->CloseBusiness();
+	Time->Day = 4;
+
+	auto* Level = Fixture.World->SpawnActor<ABaseLevelBP>();
+	GI->curLevelBP = Level;
+	auto* Guide = Fixture.World->SpawnActor<ATutorialTaskManager>();
+	Guide->TaskTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialTasks"));
+	if (!TestTrue(TEXT("Tutorial task table"), Guide->TaskTable != nullptr)) return false;
+	auto* Hygiene = Fixture.World->SpawnActor<ADiningHygieneManager>();
+	Hygiene->bAutoSpawn = true;
+	Hygiene->SpawnIntervalMin = 8.f;
+	Hygiene->SpawnIntervalMax = 12.f;
+	Hygiene->bShowDebugInfo = false;
+	Fixture.World->BeginPlay();
+	Guide->Tick(0.5f);
+	Guide->Tick(0.25f);
+
+	TestTrue(TEXT("Day four enables timed automatic mess spawning"), Hygiene->bAutoSpawn);
+	TestEqual(TEXT("Guaranteed mess count matches the CleanTrash target"), Hygiene->GuaranteedSpawnCount, 2);
+	TestEqual(TEXT("Day four does not spawn messes before opening"), Hygiene->GetActiveMessCount(), 0);
+
+	// 直接置营业态，跳过引导开门前置（本测试只验证营业期撒点与保底）
+	Time->bIsBusinessOpen = true;
+	Time->DayProgress = (Time->OpenHour - Time->DayStartHour) / FMath::Max(0.01f, Time->DayEndHour - Time->DayStartHour);
+	Hygiene->Tick(0.25f);
+	TestEqual(TEXT("Opening does not immediately place two messes"), Hygiene->GetActiveMessCount(), 0);
+
+	auto Advance = [&](float Seconds)
+	{
+		constexpr float Step = 0.25f;
+		for (float Elapsed = 0.f; Elapsed < Seconds; Elapsed += Step)
+		{
+			Fixture.World->Tick(LEVELTICK_TimeOnly, Step);
+			Hygiene->Tick(Step);
+		}
+	};
+	Advance(2.f);
+	TestEqual(TEXT("Opening does not immediately place two messes"), Hygiene->GetActiveMessCount(), 0);
+	Advance(10.f);
+	TestTrue(TEXT("Messes start appearing one by one during business"), Hygiene->SpawnedToday >= 1);
+
+	// 推进到打烊前保底窗口，确认随机间隔漏掉时也一定补足 2 处
+	Hygiene->ClearAllMesses();
+	Hygiene->SpawnedToday = 0;
+	Time->DayProgress = (Time->CloseHour - Hygiene->GuaranteedSpawnBeforeCloseHours - Time->DayStartHour)
+		/ FMath::Max(0.01f, Time->DayEndHour - Time->DayStartHour);
+	Advance(3.f);
+	TestTrue(TEXT("Guaranteed minimum of two messes is reached before closing"), Hygiene->SpawnedToday >= 2);
+	TestTrue(TEXT("Both messes exist in the dining area"), Hygiene->GetActiveMessCount() >= 2);
+
+	const auto PlayerClass = LoadClass<AShootCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Character/BP_RobotCharacter.BP_RobotCharacter_C"));
+	auto* Player = Fixture.World->SpawnActor<AShootCharacter>(PlayerClass);
+	if (!TestNotNull(TEXT("A player is available to clean"), Player)) return false;
+	const TArray<TObjectPtr<ADiningMessActor>> ToClean = Hygiene->ActiveMesses;
+	int32 Cleaned = 0;
+	for (ADiningMessActor* Mess : ToClean)
+	{
+		if (Cleaned >= 2) break;
+		if (Mess && Mess->TryClean(Player)) ++Cleaned;
+	}
+	TestEqual(TEXT("Two messes can be cleaned"), Cleaned, 2);
+	TestEqual(TEXT("Manager counts two cleaned messes"), Hygiene->GetTotalCleanedCount(), 2);
+	GI->businessSimulation->Shutdown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDayFiveTutorialTest, "Shoot.Gameplay.DayFiveTutorial",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FDayFiveTutorialTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture(TEXT("Kitchen_New"));
+	auto* GI = Fixture.Instance;
+	GI->bUseTemporaryKitchenProgress = true;
+	GI->curSaveGameData = NewObject<UMySaveGame>(GI);
+	GI->economySystem = NewObject<UEconomySystem>(GI);
+	GI->economySystem->Init();
+	GI->foodSystem = NewObject<UFoodSystem>(GI);
+	GI->foodSystem->InitMenuData(LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Menu/DT_Menu")));
+	GI->businessSimulation = NewObject<UBusinessSimulation>(GI);
+	GI->businessSimulation->Init(GI->economySystem);
+	auto* Time = GI->businessSimulation->TimeSystem.Get();
+	Time->SetTickableTickType(ETickableTickType::Never);
+	Time->bAutoOpenBusiness = false;
+	Time->CloseBusiness();
+	Time->Day = 5;
+
+	auto* Level = Fixture.World->SpawnActor<ABaseLevelBP>();
+	GI->curLevelBP = Level;
+	auto* AppleTree = Fixture.World->SpawnActor<APlant>();
+	AppleTree->PlantInfoRow.DataTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Plants/DT_PlantInfo"));
+	AppleTree->PlantInfoRow.RowName = TEXT("apple_tree");
+	auto* Merchant = Fixture.World->SpawnActor<ANPC>();
+	Merchant->NPCProfile.DataTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/DT_NPCProfiles"));
+	Merchant->NPCProfile.RowName = TEXT("Shopkeeper");
+	auto* Stove = Fixture.World->SpawnActor<AResearchStove>();
+	auto* Gate = Fixture.World->SpawnActor<AGateCounter>();
+	auto* Guide = Fixture.World->SpawnActor<ATutorialTaskManager>();
+	Guide->TaskTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialTasks"));
+	if (!TestNotNull(TEXT("Tutorial task table"), Guide->TaskTable.Get())) return false;
+	Fixture.World->BeginPlay();
+	Guide->Tick(0.5f);
+
+	const TArray<FTutorialChecklistEntry> Entries = Guide->GetVisibleChecklistEntries();
+	TestEqual(TEXT("Day five lists five tutorial tasks"), Entries.Num(), 5);
+	TestEqual(TEXT("Starting title is stocking up"), Guide->GetDayTitle().ToString(), FString(TEXT("备货")));
+	TestTrue(TEXT("Navigation points at the apple tree"), Guide->GetFocusActor() == AppleTree);
+	FText Reason;
+	TestTrue(TEXT("Day five never blocks opening for business"), Guide->CanOpenForTutorial(Reason));
+	TestTrue(TEXT("Time system allows opening while prep tasks are pending"), Time->OpenBusiness());
+	Time->CloseBusiness();
+
+	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::HarvestQuest, 10, nullptr, 3);
+	Guide->Tick(0.5f);
+	TestEqual(TEXT("Title moves to equipment purchase"), Guide->GetDayTitle().ToString(), FString(TEXT("采购设备")));
+	TestTrue(TEXT("Navigation points at the shopkeeper"), Guide->GetFocusActor() == Merchant);
+
+	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::BuyEquipment, 2005);
+	Guide->Tick(0.5f);
+	TestEqual(TEXT("Title moves to recipe research"), Guide->GetDayTitle().ToString(), FString(TEXT("研发菜式")));
+	TestTrue(TEXT("Navigation points at the research stove"), Guide->GetFocusActor() == Stove);
+
+	GI->UnlockRecipes({1017});
+	Guide->Tick(0.5f);
+	TestEqual(TEXT("Title moves to business"), Guide->GetDayTitle().ToString(), FString(TEXT("营业")));
+	TestTrue(TEXT("Navigation points at the entrance gate"), Guide->GetFocusActor() == Gate);
+
+	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::AddDishToMenu, 1017);
+	Guide->Tick(0.5f);
+	TestEqual(TEXT("Opening step keeps the business title"), Guide->GetDayTitle().ToString(), FString(TEXT("营业")));
+	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::OpenBusiness, INDEX_NONE);
+	Guide->Tick(0.5f);
+	TestEqual(TEXT("All five steps are in the checklist"), Guide->GetChecklistEntries().Num(), 5);
+	TestEqual(TEXT("Finished day keeps the last title"), Guide->GetDayTitle().ToString(), FString(TEXT("营业")));
+
+	// 读档兜底：新存档里已拥有榨汁机时，购买设备步骤由已购数量补齐
+	GI->curSaveGameData = NewObject<UMySaveGame>(GI);
+	GI->economySystem->AddMoney(EconomyShopItemIDs::JuicerPrice);
+	TestTrue(TEXT("Juicer can be bought with 600 coins"),
+		GI->economySystem->BuyItem(EconomyShopItemIDs::Juicer, EconomyShopItemIDs::JuicerPrice));
+	auto* FallbackGuide = Fixture.World->SpawnActor<ATutorialTaskManager>();
+	FallbackGuide->TaskTable = Guide->TaskTable;
+	FallbackGuide->Tick(0.5f);
+	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::HarvestQuest, 10, nullptr, 3);
+	FallbackGuide->Tick(0.5f);
+	const TArray<FTutorialChecklistEntry> Restored = FallbackGuide->GetChecklistEntries();
+	TestTrue(TEXT("Owned juicer completes the BuyEquipment step"), Restored.Num() >= 2 && Restored[1].bCompleted);
+	GI->businessSimulation->Shutdown();
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNewPlayerStartingCoinTest, "Shoot.Gameplay.NewPlayerStartingCoin",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FNewPlayerStartingCoinTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture;
+	auto* GI = Fixture.Instance;
+	GI->bUseTemporaryKitchenProgress = true;
+	GI->economySystem = NewObject<UEconomySystem>(GI);
+	GI->economySystem->Init();
+	TestEqual(TEXT("Blueprint default starting coin is 5000"), GI->NewGameStartingCoin, 5000);
+	GI->NewGameData();
+	if (!TestNotNull(TEXT("A new game has save data"), GI->curSaveGameData.Get())) return false;
+	TestEqual(TEXT("A new game gifts 5000 coins to the player"), GI->economySystem->GetMoney(), 5000);
+	TestEqual(TEXT("The gift is written to the save"), GI->curSaveGameData->Money, 5000);
+	TestEqual(TEXT("The legacy player info coin is in sync"), GI->playerInfo.Coin, 5000);
+
+	GI->economySystem->AddMoney(300, EMoneySource::Debug);
+	TestEqual(TEXT("Daily earnings accumulate on top of the gift"), GI->economySystem->GetMoney(), 5300);
+
+	GI->NewGameStartingCoin = 1234;
+	GI->NewGameData();
+	TestEqual(TEXT("A changed blueprint starting coin applies to a new game"), GI->economySystem->GetMoney(), 1234);
+
+	GI->curSaveGameData->Money = 77;
+	GI->economySystem->Load();
+	TestEqual(TEXT("Loading a save keeps its own balance"), GI->economySystem->GetMoney(), 77);
+	return true;
+}
 #endif
 
 #endif

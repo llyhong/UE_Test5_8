@@ -263,35 +263,14 @@ void ATutorialTaskManager::Tick(float DeltaSeconds)
 			}
 		}
 	}
-	// 第四天：开门营业后刷出 2 处污迹/洒落物，并在首次出现时弹右下角提示
+	// 第四天：营业期间由卫生管理器不定时撒点（保底 2 处），首次出现时弹右下角提示
 	if (AppliedDay == 4 && ShopGrowth::IsKitchen(this))
 	{
-		bool bCleanStepReached = false;
-		bool bPriorStepsDone = true;
-		for (const FActiveTask& Task : ActiveTasks)
-		{
-			if (Task.Row.TaskType == ETutorialTaskType::CleanTrash) { bCleanStepReached = true; break; }
-			if (!Task.bDone) { bPriorStepsDone = false; break; }
-		}
-		if (bCleanStepReached && bPriorStepsDone && !bDay4MessesSpawned)
-		{
-			if (const UTimeSystem* TS = GetTimeSystem())
-			{
-				if (TS->IsBusinessOpen())
-				{
-					if (ADiningHygieneManager* Hygiene = FindHygieneManager())
-					{
-						bDay4MessesSpawned = true;
-						Hygiene->SpawnMessInArea(EDiningMessType::Trash);
-						Hygiene->SpawnMessInArea(EDiningMessType::Puddle);
-					}
-				}
-			}
-		}
 		if (CurrentSave && !CurrentSave->bDay4MessTipShown)
 		{
+			const UTimeSystem* TS = GetTimeSystem();
 			const ADiningHygieneManager* Hygiene = FindHygieneManager();
-			if (Hygiene && Hygiene->GetActiveMessCount() > 0)
+			if (TS && TS->IsBusinessOpen() && Hygiene && Hygiene->GetActiveMessCount() > 0)
 			{
 				const ABaseLevelBP* Level = GetLevelBP();
 				if (UHUDWidget* HUD = Level ? Level->GetHUDWidget() : nullptr)
@@ -360,11 +339,11 @@ void ATutorialTaskManager::Tick(float DeltaSeconds)
 	ShowContextualKitchenTips();
 	RefreshWidgets();
 	SnapshotAccum += PollInterval;
-	if (bSavePending || (AppliedDay >= 2 && AppliedDay <= 4 && SnapshotAccum >= 2.f))
+	if (bSavePending || (AppliedDay >= 2 && AppliedDay <= 5 && SnapshotAccum >= 2.f))
 	{
 		SnapshotAccum = 0.f;
 		bSavePending = false;
-		if (AppliedDay >= 1 && AppliedDay <= 4)
+		if (AppliedDay >= 1 && AppliedDay <= 5)
 			if (UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance())) GI->SaveGameData();
 	}
 
@@ -427,7 +406,7 @@ void ATutorialTaskManager::NotifyAction(UWorld* World, ETutorialTaskType Type, i
 				|| Type == ETutorialTaskType::ResearchItem || Type == ETutorialTaskType::ViewDailyMenu
 				|| Type == ETutorialTaskType::OpenShop || Type == ETutorialTaskType::BuyIngredient
 				|| Type == ETutorialTaskType::PickupSupplyBox || Type == ETutorialTaskType::StoreSupplyBox
-				|| Type == ETutorialTaskType::AddDishToMenu;
+				|| Type == ETutorialTaskType::AddDishToMenu || Type == ETutorialTaskType::BuyEquipment;
 			// Guests already in the restaurant can still pay during closing.
 			if (!bPreparation && Type != ETutorialTaskType::ServeGuests && Type != ETutorialTaskType::CollectBill
 				&& (!TS || !TS->IsBusinessOpen())) continue;
@@ -489,9 +468,9 @@ bool ATutorialTaskManager::NeedsOpeningGuidance() const
 	{
 		return bHasTableCleaning && !bFirstDayOpenedAfterCleaning && ShopGrowth::IsKitchen(this);
 	}
-	if ((AppliedDay == 2 || AppliedDay == 3 || AppliedDay == 4) && ShopGrowth::IsKitchen(this))
+	if ((AppliedDay == 2 || AppliedDay == 3 || AppliedDay == 4 || AppliedDay == 5) && ShopGrowth::IsKitchen(this))
 	{
-		// 第二/三/四天用任务清单自身显示引导，不再被「准备开门」覆盖
+		// 第 2~5 天用任务清单自身显示引导，不再被「准备开门」覆盖
 		return false;
 	}
 	if (AppliedDay == 2)
@@ -538,7 +517,6 @@ void ATutorialTaskManager::ResetRuntimeState()
 	TrashBaseline = 0;
 	MoneyBaseline = 0;
 	bFirstDayOpenedAfterCleaning = false;
-	bDay4MessesSpawned = false;
 }
 
 void ATutorialTaskManager::ApplyDay(int32 Day)
@@ -558,7 +536,8 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 	const bool bDay2Kitchen = Day == 2 && ShopGrowth::IsKitchen(this) && GI && GI->curSaveGameData;
 	const bool bDay3Kitchen = Day == 3 && ShopGrowth::IsKitchen(this) && GI && GI->curSaveGameData;
 	const bool bDay4Kitchen = Day == 4 && ShopGrowth::IsKitchen(this) && GI && GI->curSaveGameData;
-	const bool bKitchenLesson = (Day == 1 || bDay2Kitchen || bDay3Kitchen || bDay4Kitchen) && ShopGrowth::IsKitchen(this);
+	const bool bDay5Kitchen = Day == 5 && ShopGrowth::IsKitchen(this) && GI && GI->curSaveGameData;
+	const bool bKitchenLesson = (Day == 1 || bDay2Kitchen || bDay3Kitchen || bDay4Kitchen || bDay5Kitchen) && ShopGrowth::IsKitchen(this);
 	const bool bAutoBasket = UGameplayStatics::GetActorOfClass(this, AHarvestBasketArea::StaticClass()) != nullptr;
 	TaskTable->GetAllRows<FTutorialTaskRow>(TEXT("TutorialTaskManager"), Rows);
 	for (FTutorialTaskRow* Row : Rows)
@@ -625,7 +604,7 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 		Row.Description = FText::FromString(Title);
 	};
 	// 第 2~4 天厨房引导不走「发现新菜」课程；所有步骤及文案均来自 DT_TutorialTasks
-	if ((bDay2Kitchen || bDay3Kitchen || bDay4Kitchen) && GI && GI->curSaveGameData)
+	if ((bDay2Kitchen || bDay3Kitchen || bDay4Kitchen || bDay5Kitchen) && GI && GI->curSaveGameData)
 		GI->curSaveGameData->bDiscoveryLessonStarted = false;
 	if (!bKitchenLesson && UsesDiscoveryLesson())
 	{
@@ -695,7 +674,7 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 				}
 	}
 
-	if ((Day == 2 || (Day == 3 && bDay3Kitchen) || (Day == 4 && bDay4Kitchen)) && GI && GI->curSaveGameData)
+	if ((Day == 2 || (Day == 3 && bDay3Kitchen) || (Day == 4 && bDay4Kitchen) || (Day == 5 && bDay5Kitchen)) && GI && GI->curSaveGameData)
 		if (const FTutorialDaySave* Saved = GI->curSaveGameData->TutorialDays.Find(Day))
 			for (FActiveTask& Task : ActiveTasks)
 			{
@@ -732,7 +711,7 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 	ServeBaseline = GetLevelBP() ? GetLevelBP()->GuestsServedThisLevel : 0;
 	MoneyBaseline = GetLevelBP() ? GetLevelBP()->MoneyEarnedThisLevel : 0;
 
-	// 当天有“清理垃圾”任务：接管就餐区卫生，只刷配置数量并暂停自动撒点
+	// 当天有“清理垃圾”任务：第 4 天营业期随机撒点 + 保底，其余教学日固定刷配置数量并暂停自动撒点
 	int32 RequiredTrash = 0;
 	for (const FActiveTask& Task : ActiveTasks)
 	{
@@ -747,28 +726,37 @@ void ATutorialTaskManager::ApplyDay(int32 Day)
 		TrashBaseline = Hygiene->GetTotalCleanedCount();
 		if (RequiredTrash > 0)
 		{
-			Hygiene->SetAutoSpawnEnabled(false);
 			Hygiene->ClearAllMesses();
-			bHygieneAutoSpawnOverridden = true;
-			// 第四天要等「开门营业」后地上才出现污迹（Tick 里刷 2 处并弹提示）
-			if (!bDay4Kitchen)
+			if (bDay4Kitchen)
 			{
+				// 第四天：营业期间按随机间隔不定时出现污迹，打烊前保底生成 RequiredTrash 处
+				Hygiene->SetAutoSpawnEnabled(true);
+				Hygiene->SetGuaranteedSpawnCount(RequiredTrash);
+				bHygieneAutoSpawnOverridden = false;
+			}
+			else
+			{
+				Hygiene->SetAutoSpawnEnabled(false);
+				Hygiene->SetGuaranteedSpawnCount(0);
 				for (int32 Index = 0; Index < RequiredTrash; ++Index)
 				{
 					Hygiene->SpawnMessInArea(EDiningMessType::Trash);
 				}
+				bHygieneAutoSpawnOverridden = true;
 			}
 		}
 		else if (NoMessesDays.Contains(Day))
 		{
-		// 前三天及额外配置的无垃圾日：暂停自动撒点并清空现有散落物
+			// 前三天及额外配置的无垃圾日：暂停自动撒点并清空现有散落物
 			Hygiene->SetAutoSpawnEnabled(false);
+			Hygiene->SetGuaranteedSpawnCount(0);
 			Hygiene->ClearAllMesses();
 			bHygieneAutoSpawnOverridden = true;
 		}
 		else if (bHygieneAutoSpawnOverridden)
 		{
 			Hygiene->SetAutoSpawnEnabled(true);
+			Hygiene->SetGuaranteedSpawnCount(0);
 			bHygieneAutoSpawnOverridden = false;
 		}
 	}
@@ -987,6 +975,17 @@ void ATutorialTaskManager::UpdateProgress()
 			}
 			break;
 		}
+		case ETutorialTaskType::BuyEquipment:
+		{
+			// 读档或购买事件漏掉时，用已购设备数量兜底推进
+			const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
+			if (GI && GI->economySystem && Task.Row.TargetItemID >= 0
+				&& GI->economySystem->GetOwnedItemCount(Task.Row.TargetItemID) >= Task.Row.TargetCount)
+			{
+				Task.Progress = Task.Row.TargetCount;
+			}
+			break;
+		}
 		case ETutorialTaskType::CleanTable:
 		{
 			int32 Cleaned = 0;
@@ -1127,7 +1126,7 @@ void ATutorialTaskManager::SaveCompletedTask(const FActiveTask& Task)
 		{
 			if (AppliedDay == 1 && Task.bDone)
 				GI->curSaveGameData->FirstDayTutorialCompletedSteps.AddUnique(GetFirstDaySaveKey(Task.Row));
-			if (AppliedDay >= 2 && AppliedDay <= 4)
+			if (AppliedDay >= 2 && AppliedDay <= 5)
 				GI->curSaveGameData->TutorialDays.FindOrAdd(AppliedDay).Steps.Add(Task.Row.StepOrder, Task.Progress);
 			bSavePending = true;
 		}
@@ -1294,6 +1293,7 @@ AActor* ATutorialTaskManager::FindTargetActor(const FActiveTask& Task) const
 	}
 	case ETutorialTaskType::OpenShop:
 	case ETutorialTaskType::BuyIngredient:
+	case ETutorialTaskType::BuyEquipment:
 	{
 		for (TActorIterator<ANPC> It(World); It; ++It)
 		{
@@ -1473,7 +1473,7 @@ void ATutorialTaskManager::UpdateFocusTarget()
 	FocusHint = FText::GetEmpty();
 	const auto* Current = ActiveTasks.FindByPredicate([](const FActiveTask& T){ return !T.bDone; });
 	FocusStepOrder = Current ? Current->Row.StepOrder : INDEX_NONE;
-	if (!((AppliedDay == 2 || AppliedDay == 3 || AppliedDay == 4) && ShopGrowth::IsKitchen(this))
+	if (!((AppliedDay == 2 || AppliedDay == 3 || AppliedDay == 4 || AppliedDay == 5) && ShopGrowth::IsKitchen(this))
 		&& ((AppliedDay == 2 && UsesDiscoveryLesson())
 			|| (Current && Current->Row.TaskType >= ETutorialTaskType::ViewDailyMenu
 				&& Current->Row.TaskType != ETutorialTaskType::CleanTable
@@ -1731,7 +1731,7 @@ int32 ATutorialTaskManager::GetDay2KitchenPhase() const
 TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetChecklistEntries() const
 {
 	TArray<FTutorialChecklistEntry> Entries;
-	if ((AppliedDay == 3 || AppliedDay == 4) && ShopGrowth::IsKitchen(this))
+	if ((AppliedDay == 3 || AppliedDay == 4 || AppliedDay == 5) && ShopGrowth::IsKitchen(this))
 	{
 		for (const FActiveTask& Task : ActiveTasks)
 		{
@@ -1795,8 +1795,16 @@ TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetChecklistEntries() cons
 FText ATutorialTaskManager::GetDayTitle() const
 {
 	// 厨房引导的面板题目统一由 DT_TutorialTasks 的 DayTitle 字段配置
-	if (ShopGrowth::IsKitchen(this) && AppliedDay >= 1 && AppliedDay <= 4)
+	if (ShopGrowth::IsKitchen(this) && AppliedDay >= 1 && AppliedDay <= 5)
 	{
+		// 第 5 天每一步有自己的题目：取当前步骤（或之前最近一段）的题目，做完时沿用最后一段。
+		if (AppliedDay == 5 && !ActiveTasks.IsEmpty())
+		{
+			int32 CurrentIndex = ActiveTasks.IndexOfByPredicate([](const FActiveTask& Task) { return !Task.bDone; });
+			if (CurrentIndex == INDEX_NONE) CurrentIndex = ActiveTasks.Num() - 1;
+			for (int32 I = CurrentIndex; I >= 0; --I)
+				if (!ActiveTasks[I].Row.DayTitle.IsEmpty()) return ActiveTasks[I].Row.DayTitle;
+		}
 		const int32 Phase = AppliedDay == 2 ? GetDay2KitchenPhase() : 0;
 		for (const FActiveTask& Task : ActiveTasks)
 		{

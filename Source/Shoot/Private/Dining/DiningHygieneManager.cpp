@@ -95,14 +95,22 @@ void ADiningHygieneManager::Tick(float DeltaSeconds)
 			const UBaseGameInstance* GI = Cast<UBaseGameInstance>(GetGameInstance());
 			bHasShownHygieneIntro |= GI && GI->curSaveGameData && GI->curSaveGameData->bHasSeenDiningHygiene;
 			NextSpawnWorldTime = Now + (bHasShownHygieneIntro ? Rand.FRandRange(SpawnIntervalMin, SpawnIntervalMax) : 20.f);
+			SpawnedToday = 0;
+			NextGuaranteeCheckTime = Now;
 			bWasBusinessOpen = true;
 		}
 	}
 
+	// 保底：打烊前若本轮营业生成数不足，逐个补足（不受首次教学宽限阻塞）
+	const bool bGuaranteeDue = GuaranteedSpawnCount > 0
+		&& SpawnedToday < GuaranteedSpawnCount
+		&& Now >= NextGuaranteeCheckTime
+		&& BoundTimeSystem
+		&& BoundTimeSystem->GetCurrentHour() >= FMath::Max(0.f, BoundTimeSystem->CloseHour - GuaranteedSpawnBeforeCloseHours);
+
 	if (bAutoSpawn && IsSpawningAllowed()
 		&& ActiveMesses.Num() < MaxActiveMesses
-		&& Now >= NextSpawnWorldTime
-		&& !HasIntroGrace(IntroMess.Get()))
+		&& (bGuaranteeDue || (Now >= NextSpawnWorldTime && !HasIntroGrace(IntroMess.Get()))))
 	{
 		if (bKitchenHygiene && !bHasShownHygieneIntro)
 		{
@@ -113,6 +121,7 @@ void ADiningHygieneManager::Tick(float DeltaSeconds)
 			SpawnRandomMess();
 		}
 		NextSpawnWorldTime = Now + Rand.FRandRange(SpawnIntervalMin, SpawnIntervalMax);
+		NextGuaranteeCheckTime = Now + 1.f;
 	}
 
 	if (IntroMess.IsValid() && !bHasShownHygieneIntro) ShowFirstMessHint();
@@ -305,6 +314,7 @@ ADiningMessActor* ADiningHygieneManager::SpawnMess(EDiningMessType Type, FVector
 	Mess->bShowDebugInfo = bShowDebugInfo && !bKitchenHygiene;
 	Mess->OnCleaned.AddDynamic(this, &ADiningHygieneManager::HandleMessCleaned);
 	ActiveMesses.Add(Mess);
+	++SpawnedToday;
 
 	if (bShowDebugInfo)
 	{
@@ -541,6 +551,11 @@ void ADiningHygieneManager::SetAutoSpawnEnabled(bool bEnabled)
 		// 重新开启时从当前时刻重新计时，避免立刻补刷一堆
 		NextSpawnWorldTime = World->GetTimeSeconds() + Rand.FRandRange(SpawnIntervalMin, SpawnIntervalMax);
 	}
+}
+
+void ADiningHygieneManager::SetGuaranteedSpawnCount(int32 InCount)
+{
+	GuaranteedSpawnCount = FMath::Max(0, InCount);
 }
 
 void ADiningHygieneManager::ClearAllMesses()

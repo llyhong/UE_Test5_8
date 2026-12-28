@@ -203,7 +203,7 @@ FPlayerInfo UBaseGameInstance::CreateDefaultPlayerInfo()
 	o.Name = TEXT("LiliHong");
 	o.ModelID = 0;
 	o.UserID = 0;
-	o.Coin = 0;
+	o.Coin = FMath::Max(0, NewGameStartingCoin);
 	return o;
 }
 
@@ -395,6 +395,9 @@ void UBaseGameInstance::InitializeNewGame(int32 StartDay)
 	{
 		TGuardValue<bool> Initializing(bInitializingNewGame, true);
 		curSaveGameData = NewObject<UMySaveGame>(this);
+		// 玩家第一次新建游戏（不走存档）赠送的起始金币，数值来自 DemoGameInstance 蓝图类默认值。
+		// 只在此处写入新存档；LoadGameData 读旧档时不会重复发放，营业收益通过 economySystem 在此基础上累加。
+		curSaveGameData->Money = FMath::Max(0, NewGameStartingCoin);
 		SelectedRoleID = StarterRoleID;
 		playerInfo = CreateDefaultPlayerInfo();
 		playerInfo.ModelID = SelectedRoleID;
@@ -852,6 +855,19 @@ bool UBaseGameInstance::IsRecipeUnlocked(int32 FoodID) const
 	}
 	// 菜品表里没勾“需要研究”的菜，开局就可用（旧数据缺这一列时也是这个行为）
 	return foodSystem ? foodSystem->IsRecipeDefaultUnlocked(FoodID) : true;
+}
+
+FString UBaseGameInstance::GetRecipeLockReason(int32 FoodID) const
+{
+	if (!IsRecipeUnlocked(FoodID)) return TEXT("尚未研究出这道菜");
+	const FMenuData Recipe = foodSystem ? foodSystem->GetMenuData(FoodID) : FMenuData();
+	const UTimeSystem* TS = businessSimulation ? businessSimulation->TimeSystem.Get() : nullptr;
+	if (TS && Recipe.UnlockDay > TS->GetBusinessDayNumber())
+		return FString::Printf(TEXT("第 %d 天开放"), Recipe.UnlockDay);
+	if (Recipe.MachineID == EconomyShopItemIDs::Juicer
+		&& (!economySystem || !economySystem->GetOwnedItemCount(EconomyShopItemIDs::Juicer)))
+		return TEXT("需要榨汁机");
+	return FString();
 }
 
 void UBaseGameInstance::UnlockRecipes(const TArray<int32>& FoodIDs)

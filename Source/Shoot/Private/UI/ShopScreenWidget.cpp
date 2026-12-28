@@ -39,6 +39,7 @@
 #include "Machine/CookingMachine.h"
 #include "Game/ShopGrowth.h"
 #include "Game/TutorialTaskManager.h"
+#include "Game/TutorialTaskManager.h"
 #include "Misc/PackageName.h"
 #include "ShootCharacter.h"
 #include "Sound/SoundBase.h"
@@ -663,6 +664,7 @@ void UShopScreenWidget::BuyEquipment(int32 ItemID)
 	}
 
 	ApplyEquipmentEffect(ItemID);
+	ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::BuyEquipment, ItemID);
 	ShowToast(FString::Printf(TEXT("购买成功：%s"), Offer->Name), true);
 	Refresh();
 }

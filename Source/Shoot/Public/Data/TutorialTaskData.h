@@ -59,6 +59,8 @@ enum class ETutorialTaskType : uint8
 	StoreSupplyBox UMETA(DisplayName = "搬运货物箱入库"),
 	/** 将指定菜品（TargetItemID）加入今日菜单 */
 	AddDishToMenu UMETA(DisplayName = "加入菜单"),
+	/** 在商城购买指定设备（TargetItemID = EconomyShopItemIDs，如 2005 榨汁机）；枚举值只能末尾追加 */
+	BuyEquipment UMETA(DisplayName = "购买设备"),
 };
 
 /**

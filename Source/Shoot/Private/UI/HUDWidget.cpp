@@ -81,10 +81,12 @@ void UHUDWidget::EnsureTutorialGuide(ATutorialTaskManager* InManager)
 		}
 		Guide->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
 
-		// 独立挂到玩家屏幕最上层，不再并入 WBP_HUD 的画布：HUD 在 ZOrder 0，
-		// 菜单窗口在 20/120/300，窗口放大后会盖住左上清单。TaskList 层保证任务列表永远在最上面。
+		// 独立挂到视口层最上层，不再并入 WBP_HUD 的画布：SGameLayerManager 中 Player(100)
+		// 层永远在 Viewport(200) 层之下，AddToPlayerScreen(3000) 仍会被 AddToViewport(20/120)
+		// 的商城 / 菜单盖住；必须同样走 AddToViewport 并给 TaskList(3000) 才真正浮在最上面。
 		// 生命周期仍由本 HUD 的 GTutorialGuides 管理，分屏时 HUD 只有一份，清单也只显示一次。
-		if (!Guide->AddToPlayerScreen(static_cast<int32>(EWidgetZOrder::TaskList)))
+		Guide->AddToViewport(static_cast<int32>(EWidgetZOrder::TaskList));
+		if (!Guide->IsInViewport())
 		{
 			Guide->RemoveFromParent();
 			GTutorialGuides.Remove(this);

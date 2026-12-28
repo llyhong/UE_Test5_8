@@ -46,6 +46,17 @@ class SHOOT_API UBaseGameInstance : public UGameInstance
 public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Gameplay")
 	FPlayerInfo playerInfo;
+
+	/** 玩家第一次新建游戏（没有使用存档）时游戏赠送的起始金币。
+	 *  编辑入口：DemoGameInstance 蓝图「类默认值 → Shoot|PlayerInfo → New Game Starting Coin」。
+	 *  只在 NewGameData / InitializeNewGame 写入新存档；读档不重复发放，营业收益在此基础上累加。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|PlayerInfo", meta = (ClampMin = "0", UIMin = "0"))
+	int32 NewGameStartingCoin = 5000;
+
+	/** 玩家是否已学会某道菜的统一判定（菜谱册与今日菜单共用）：
+	 *  空字符串 = 已学会；否则返回「尚未研究出这道菜」/「第 N 天开放」/「需要榨汁机」等待探索原因。 */
+	FString GetRecipeLockReason(int32 FoodID) const;
+
 	void Init() override;
 	void Shutdown() override;
 	FPlayerInfo CreateDefaultPlayerInfo();

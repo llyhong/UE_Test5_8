@@ -70,6 +70,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|DiningHygiene|Spawn")
 	bool bOnlyWhenBusinessOpen = true;
 
+	/** 营业期内至少生成的散落物总数（新手第 4 天由引导按清理任务目标数设置；0 = 不保底） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|DiningHygiene|Spawn", meta = (ClampMin = "0"))
+	int32 GuaranteedSpawnCount = 0;
+
+	/** 距离打烊多少游戏小时前必须补足保底数量（给玩家留出清理时间，默认 2 小时） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|DiningHygiene|Spawn", meta = (ClampMin = "0.0"))
+	float GuaranteedSpawnBeforeCloseHours = 2.f;
+
 	/** 开局先撒几个，保证一进门就能看到（便于测试与传达玩法） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|DiningHygiene|Spawn")
 	bool bSpawnInitialMesses = true;
@@ -128,6 +136,10 @@ public:
 	UPROPERTY(BlueprintReadOnly, Category = "Shoot|DiningHygiene|Runtime")
 	TArray<TObjectPtr<ADiningMessActor>> ActiveMesses;
 
+	/** 本次营业已生成的散落物数量（每次开门重置，用于保底判定） */
+	UPROPERTY(BlueprintReadOnly, Category = "Shoot|DiningHygiene|Runtime")
+	int32 SpawnedToday = 0;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|DiningHygiene|Debug")
 	bool bShowDebugInfo = true;
 
@@ -149,6 +161,10 @@ public:
 	/** 运行时开关自动撒点（新手第一天只刷固定数量垃圾时关闭） */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|DiningHygiene")
 	void SetAutoSpawnEnabled(bool bEnabled);
+
+	/** 运行时设置营业期保底生成数量（新手第 4 天按清理任务目标数设置） */
+	UFUNCTION(BlueprintCallable, Category = "Shoot|DiningHygiene")
+	void SetGuaranteedSpawnCount(int32 InCount);
 
 	/** 清空场上所有散落物（不广播清理奖励/惩罚） */
 	UFUNCTION(BlueprintCallable, Category = "Shoot|DiningHygiene")
@@ -175,6 +191,9 @@ protected:
 
 	/** 下次自动生成的绝对时间 */
 	float NextSpawnWorldTime = 0.f;
+
+	/** 保底补刷的下次检查时间（每秒最多补 1 个，避免同帧叠刷） */
+	float NextGuaranteeCheckTime = 0.f;
 
 	/** 距离下次摔倒判定的剩余时间 */
 	float SlipCheckCountdown = 0.f;

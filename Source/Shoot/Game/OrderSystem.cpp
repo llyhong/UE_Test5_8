@@ -433,7 +433,8 @@ void AOrderSystem::HandleRecipesUnlocked(const TArray<int32>& UnlockedFoodIDs)
 bool AOrderSystem::IsDailyMenuDishVisible(int32 FoodID) const
 {
 	const auto* GI = GetGameInstance<UBaseGameInstance>();
-	if (!GI || !GI->foodSystem || !GI->IsRecipeUnlocked(FoodID)) return false;
+	// 与菜谱册「已学会」共用同一判定：未研究 / 未到开放日 / 缺少榨汁机的菜都不出现在今日菜单
+	if (!GI || !GI->foodSystem || !GI->GetRecipeLockReason(FoodID).IsEmpty()) return false;
 	const FMenuData Dish = GI->foodSystem->GetMenuData(FoodID);
 	if (Dish.UnlockDay > GetCurrentBusinessDay() || !Dish.CookedActorClass || Dish.MenuItems.IsEmpty()) return false;
 	FString Reason;
@@ -475,9 +476,10 @@ bool AOrderSystem::CanPrepareDishToday(int32 FoodID) const
 FString AOrderSystem::PreparationIssue(int32 FoodID) const
 {
 	auto* GI = GetGameInstance<UBaseGameInstance>();
-	if (!GI || !GI->foodSystem || !GI->IsRecipeUnlocked(FoodID)) return TEXT("尚未解锁菜谱");
+	if (!GI || !GI->foodSystem) return TEXT("尚未解锁菜谱");
+	const FString LockReason = GI->GetRecipeLockReason(FoodID);
+	if (!LockReason.IsEmpty()) return LockReason;
 	const FMenuData Menu = GI->foodSystem->GetMenuData(FoodID);
-	if (Menu.UnlockDay > GetCurrentBusinessDay()) return FString::Printf(TEXT("第 %d 天开放"), Menu.UnlockDay);
 	FString Reason;
 	if (!IsMenuMachinePresent(FoodID, CachedAvailableMachineIDs, Reason)) return Reason;
 	if (CachedPreparedFoodIDs.Contains(FoodID)) return {};
@@ -987,15 +989,10 @@ bool AOrderSystem::IsMenuServable(int32 FoodID, const TSet<int32>& SuppliedItemI
 		OutReason = TEXT("菜品行无效");
 		return false;
 	}
-	if (!GI->IsRecipeUnlocked(FoodID))
+	const FString LockReason = GI->GetRecipeLockReason(FoodID);
+	if (!LockReason.IsEmpty())
 	{
-		OutReason = TEXT("菜谱未解锁（需研究炉研究）");
-		return false;
-	}
-	// 菜品配置的最早营业日：例如番茄类菜设为第 2 天，新手第一天的订单里就不会出现
-	if (Menu.UnlockDay > 0 && GetCurrentBusinessDay() < Menu.UnlockDay)
-	{
-		OutReason = FString::Printf(TEXT("未到可点天数（第 %d 天开放）"), Menu.UnlockDay);
+		OutReason = LockReason;
 		return false;
 	}
 	if (CachedPreparedFoodIDs.Contains(FoodID)) return true;

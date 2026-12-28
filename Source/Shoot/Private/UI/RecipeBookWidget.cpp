@@ -148,19 +148,10 @@ namespace
 		return Disc;
 	}
 
-	// 菜谱册的「已学会」需与玩法可用状态一致：除研究解锁外，未到开放日或缺少专用设备的菜也保持待探索
+	// 菜谱册与今日菜单共用 UBaseGameInstance::GetRecipeLockReason 的「已学会」判定
 	FString RecipeBookLockReason(const UBaseGameInstance* GI, int32 FoodID)
 	{
-		if (!GI) return TEXT("尚未解锁菜谱");
-		if (!GI->IsRecipeUnlocked(FoodID)) return TEXT("尚未研究出这道菜");
-		const FMenuData Recipe = GI->foodSystem ? GI->foodSystem->GetMenuData(FoodID) : FMenuData();
-		const UTimeSystem* TS = GI->businessSimulation ? GI->businessSimulation->TimeSystem.Get() : nullptr;
-		if (TS && Recipe.UnlockDay > TS->GetBusinessDayNumber())
-			return FString::Printf(TEXT("第 %d 天开放"), Recipe.UnlockDay);
-		if (Recipe.MachineID == EconomyShopItemIDs::Juicer
-			&& (!GI->economySystem || !GI->economySystem->GetOwnedItemCount(EconomyShopItemIDs::Juicer)))
-			return TEXT("需要榨汁机");
-		return FString();
+		return GI ? GI->GetRecipeLockReason(FoodID) : FString(TEXT("尚未解锁菜谱"));
 	}
 }
 

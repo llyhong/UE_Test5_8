@@ -161,8 +161,6 @@ private:
 	float InitDelay = 0.4f;
 	/** 第一天擦完桌子后记录首次开门，手动打烊后不重复开门。 */
 	bool bFirstDayOpenedAfterCleaning = false;
-	/** 第四天「清理2处污迹」的两处散落物只在开门营业后刷一次 */
-	bool bDay4MessesSpawned = false;
 	TWeakObjectPtr<class UMySaveGame> AppliedSave;
 
 	/** 每个角色上一帧手持物品的 ItemID，用于统计“新采到手上”的次数 */

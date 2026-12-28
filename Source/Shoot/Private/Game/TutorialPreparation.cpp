@@ -229,6 +229,9 @@ bool ATutorialTaskManager::CanOpenForTutorial(FText& OutReason)
 			}
 		}
 	}
+	// 第 5 天起引导不阻碍营业：前 4 天没赚够购买榨汁机的 600 金币时，
+	// 玩家可以照常开门/继续营业赚钱，任务清单只做指引，不做开门前置校验。
+	if (AppliedDay >= 5 && ShopGrowth::IsKitchen(this)) return true;
 	if (AppliedDay >= 2 && AppliedDay <= 4 && ShopGrowth::IsKitchen(this))
 	{
 		UpdateProgress();
@@ -433,7 +436,7 @@ FText ATutorialTaskManager::FormatObjectiveProgress(const FActiveTask& Task) con
 TArray<FTutorialChecklistEntry> ATutorialTaskManager::GetVisibleChecklistEntries() const
 {
 	TArray<FTutorialChecklistEntry> Entries;
-	if ((AppliedDay == 2 || AppliedDay == 3 || AppliedDay == 4) && ShopGrowth::IsKitchen(this)) return GetChecklistEntries();
+	if ((AppliedDay == 2 || AppliedDay == 3 || AppliedDay == 4 || AppliedDay == 5) && ShopGrowth::IsKitchen(this)) return GetChecklistEntries();
 	if (AppliedDay == 2 && UsesDiscoveryLesson())
 	{
 		for (const auto& Task : ActiveTasks)

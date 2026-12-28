@@ -32,6 +32,7 @@
 #include "UnrealClient.h"
 #include "Styling/CoreStyle.h"
 #include "UObject/ConstructorHelpers.h"
+#include "Input/CommonUIActionRouterBase.h"
 
 namespace
 {
@@ -74,6 +75,19 @@ namespace
 		return Dot;
 	}
 
+	/** 有菜单 / 模态界面打开时，导航游标（HUD 层）必须让位，不能浮在窗口之上 */
+	bool IsUIOpenForGuide(const APlayerController* PC, const UUserWidget& Context)
+	{
+		if (!PC) return true;
+		if (PC->bShowMouseCursor) return true;
+		if (const auto* Router = UCommonUIActionRouterBase::Get(Context);
+			Router && Router->GetActiveInputMode() == ECommonInputMode::Menu)
+		{
+			return true;
+		}
+		return UShopGrowthWidget::IsOpenForPlayer(PC);
+	}
+
 }
 
 void UTutorialGuideWidget::EnsureForPlayer(APlayerController* PC, ATutorialTaskManager* InManager)
@@ -101,7 +115,11 @@ void UTutorialGuideWidget::EnsureForPlayer(APlayerController* PC, ATutorialTaskM
 	}
 	Guide->SetManager(InManager);
 	Guide->SetVisibility(ESlateVisibility::SelfHitTestInvisible);
-	if (Guide->AddToPlayerScreen(static_cast<int32>(EWidgetZOrder::TaskList)))
+	// 与商城 / 菜单同为 AddToViewport（SGameLayerManager 的 Viewport 层），
+	// 用 TaskList(3000) 压在窗口 20/120/300 与照片剧情 2000 之上；
+	// 若走 AddToPlayerScreen，即使 ZOrder=3000 也仍在 Player(100) 层被 Viewport(200) 层盖住。
+	Guide->AddToViewport(static_cast<int32>(EWidgetZOrder::TaskList));
+	if (Guide->IsInViewport())
 	{
 		GSharedGuide = Guide;
 	}
@@ -268,7 +286,7 @@ void UTutorialGuideWidget::NativeTick(const FGeometry& MyGeometry, float InDelta
 	APlayerController* PC = OwnerController.Get();
 	FVector TargetLocation;
 	const APawn* Pawn = PC ? PC->GetPawn() : nullptr;
-	if (!Pawn || UShopGrowthWidget::IsOpenForPlayer(PC) || !M->GetFocusTargetLocation(TargetLocation))
+	if (!Pawn || IsUIOpenForGuide(PC, *this) || !M->GetFocusTargetLocation(TargetLocation))
 	{
 		Waypoint->SetVisibility(ESlateVisibility::Collapsed);
 		return;
