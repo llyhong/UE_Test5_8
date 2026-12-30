@@ -35,5 +35,5 @@ private:
 	TSharedPtr<SVerticalBox> Rows;
 	FString Notice;
 	void Refresh();
-	FReply Cook(bool bBoil);
+	FReply Cook(ETrialMethod Method);
 };

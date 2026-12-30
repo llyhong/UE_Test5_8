@@ -830,6 +830,58 @@ bool FNPCInteractionTest::RunTest(const FString&)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FShopkeeperCameraTest, "Shoot.Gameplay.ShopkeeperCamera",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FShopkeeperCameraTest::RunTest(const FString&)
+{
+	FIsolatedUiWorld Fixture(TEXT("Kitchen_New"));
+	auto* PC = Fixture.AddPlayer();
+	auto* PlayerClass = LoadClass<AShootCharacter>(nullptr, TEXT("/Game/_Demo/Blueprints/Character/BP_RobotCharacter.BP_RobotCharacter_C"));
+	if (!TestNotNull(TEXT("Concrete player blueprint"), PlayerClass)) return false;
+	auto* Player = Fixture.World->SpawnActor<AShootCharacter>(PlayerClass);
+	auto* Shop = Fixture.World->SpawnActor<ANPC>(FVector(75, 0, 0), FRotator(0, 180, 0));
+	auto* OriginalView = Fixture.World->SpawnActor<ACameraActor>();
+	if (!PC || !PC->PlayerCameraManager || !Player || !Shop || !OriginalView) return false;
+	PC->Possess(Player);
+	PC->SetViewTarget(OriginalView);
+	PC->PlayerCameraManager->UpdateCamera(0.f);
+	const FVector Start = PC->PlayerCameraManager->GetCameraLocation();
+
+	auto* Profiles = NewObject<UDataTable>();
+	Profiles->RowStruct = FNPCProfileRow::StaticStruct();
+	FNPCProfileRow Profile;
+	Profile.NPCType = ENPCType::Shopkeeper;
+	Profiles->AddRow(TEXT("Shopkeeper"), Profile);
+	Shop->NPCProfile.DataTable = Profiles;
+	Shop->NPCProfile.RowName = TEXT("Shopkeeper");
+	Shop->DialogueComponent->StartDialogue(Player);
+	if (!TestTrue(TEXT("Merchant interaction opens the shop directly"), UPlayerMenuWidget::IsOpenForPlayer(PC))) return false;
+	TestFalse(TEXT("No dialogue inserted before the shop"), Shop->DialogueComponent->IsDialogueOpen());
+	AActor* Shot = PC->GetViewTarget();
+	if (!TestTrue(TEXT("Merchant supplies a temporary camera"), Shot != OriginalView && Cast<ACameraActor>(Shot))) return false;
+	PC->PlayerCameraManager->UpdateCamera(.16f);
+	const FVector Mid = PC->PlayerCameraManager->GetCameraLocation();
+	TestFalse(TEXT("Camera has moved by halfway"), Mid.Equals(Start, 1.f));
+	TestFalse(TEXT("Camera has not cut straight to the final view"), Mid.Equals(Shot->GetActorLocation(), 1.f));
+	PC->PlayerCameraManager->UpdateCamera(.2f);
+	TestTrue(TEXT("Camera settles at the merchant shot"), PC->PlayerCameraManager->GetCameraLocation().Equals(Shot->GetActorLocation(), 1.f));
+	Shop->OpenNPCPage(Player);
+	TestTrue(TEXT("Opening the same shop does not restart the move"), PC->GetViewTarget() == Shot);
+
+	UPlayerMenuWidget::OpenForPlayer(PC, Player, static_cast<int32>(EPlayerMenuTab::Roles));
+	TestTrue(TEXT("Other tabs return to the prior view"), PC->GetViewTarget() == OriginalView);
+	PC->PlayerCameraManager->UpdateCamera(.4f);
+	UPlayerMenuWidget::OpenForPlayer(PC, Player, static_cast<int32>(EPlayerMenuTab::Shop));
+	TestTrue(TEXT("The merchant shot returns on the shop tab"), PC->GetViewTarget() != OriginalView);
+	UPlayerMenuWidget::CloseForPlayer(PC);
+	TestTrue(TEXT("Closing during the move restores the prior view"), PC->GetViewTarget() == OriginalView);
+	PC->PlayerCameraManager->UpdateCamera(.4f);
+	UPlayerMenuWidget::ToggleForPlayer(PC, Player, static_cast<int32>(EPlayerMenuTab::Shop));
+	TestTrue(TEXT("Opening the generic menu leaves the gameplay camera alone"), PC->GetViewTarget() == OriginalView);
+	UPlayerMenuWidget::CloseForPlayer(PC);
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTutorialSpotlightTest, "Shoot.Gameplay.TutorialSpotlight",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FTutorialSpotlightTest::RunTest(const FString&)
@@ -1155,6 +1207,13 @@ bool FDayTwoKitchenOrdersTest::RunTest(const FString&)
 	TestFalse(TEXT("Roast corn stays undiscovered during the tutorial"), BookShows(TEXT("烤玉米")));
 	TestFalse(TEXT("Lettuce salad stays undiscovered during the tutorial"), BookShows(TEXT("生菜沙拉")));
 	TestFalse(TEXT("Juices stay undiscovered before the juicer"), BookShows(TEXT("番茄汁")));
+	TestTrue(TEXT("Day two starts by checking the fridge inventory"),
+		Guide->GetChecklistEntries()[0].Text.ToString().Contains(TEXT("打开冰箱查看库存")));
+	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::ViewFridgeInventory, INDEX_NONE, nullptr);
+	TestTrue(TEXT("Checking the fridge completes the first step"), Guide->GetChecklistEntries()[0].bCompleted);
+	TestTrue(TEXT("Checking the fridge advances to the daily menu"),
+		Guide->GetChecklistEntries()[1].Text.ToString().Contains(TEXT("打开菜单")));
+	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::ViewDailyMenu, -1);
 	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::HarvestQuest, 0, nullptr, 6);
 	TestFalse(TEXT("Tomatoes do not fulfill the egg preparation step"), Time->OpenBusiness());
 	TestTrue(TEXT("Six eggs picked into the backpack count"), Player->AddItemsToInventory(Fixture.World->SpawnActor<AItemActor>(EggClass), 6));
@@ -1255,11 +1314,39 @@ bool FDayTwoKitchenOrdersTest::RunTest(const FString&)
 			Orders->GetAvailableDailyDishes().Contains(LockedID));
 	}
 	TestFalse(TEXT("Juices still wait for the juicer"), BookShows(TEXT("番茄汁")));
+	auto* Juicer = Fixture.World->SpawnActor<ACookingMachine>();
+	Juicer->MachineID = Juicer->RequiredShopItemID = EconomyShopItemIDs::Juicer;
+	Juicer->DispatchBeginPlay();
+	TestFalse(TEXT("An unpurchased juicer rejects ingredients"), Juicer->CanAddFoodMateral(0));
 	GI->economySystem->AddMoney(1000, EMoneySource::Debug);
 	if (TestTrue(TEXT("Juicer can be purchased"), GI->economySystem->BuyItem(EconomyShopItemIDs::Juicer, EconomyShopItemIDs::JuicerPrice)))
 	{
 		Book->Refresh();
-		TestTrue(TEXT("Juices become learned after buying the juicer"), BookShows(TEXT("番茄汁")));
+		Orders->RebuildOrderPool();
+		auto* ResearchStove = Fixture.World->SpawnActor<AResearchStove>();
+		ResearchStove->Tags.Add(TEXT("ForestTrial"));
+		ResearchStove->DispatchBeginPlay();
+		for (const int32 JuiceID : {1011, 1012, 1013})
+		{
+			const auto Juice = GI->foodSystem->GetMenuData(JuiceID);
+			TestFalse(TEXT("Buying the juicer leaves the unresearched juice hidden in the recipe book"), BookShows(Juice.FoodName));
+			TestFalse(TEXT("An unresearched juice cannot be listed"), Orders->IsDailyMenuDishVisible(JuiceID));
+			TestFalse(TEXT("An unresearched juice cannot be supplied"), Orders->GetAvailableDailyDishes().Contains(JuiceID));
+			TestFalse(TEXT("The research stove has no juicer recipe"), ResearchStove->Recipes.ContainsByPredicate(
+				[JuiceID](const FResearchRecipe& Recipe) { return Recipe.UnlockFoodID == JuiceID; }));
+			for (const auto& Item : Juice.MenuItems)
+				for (int32 Count = 0; Count < Item.Value; ++Count)
+					TestTrue(TEXT("The juicer accepts the ingredient for a locked recipe"), Juicer->AddFoodMateral(Item.Key));
+			const float Duration = Juicer->GetRequiredCookTime();
+			Juicer->TickActor(Duration * 0.5f, LEVELTICK_All, Juicer->PrimaryActorTick);
+			TestFalse(TEXT("An unfinished batch does not unlock the recipe"), GI->IsRecipeUnlocked(JuiceID));
+			Juicer->TickActor(Duration * 0.5f, LEVELTICK_All, Juicer->PrimaryActorTick);
+			TestTrue(TEXT("The research unlock is recorded in the save"), GI->curSaveGameData->UnlockedRecipes.Contains(JuiceID));
+			TestEqual(TEXT("The first batch can be served"), Juicer->GetMenuFood(), JuiceID);
+			Book->Refresh();
+			TestTrue(TEXT("A researched juice is named in the recipe book"), BookShows(Juice.FoodName));
+			TestTrue(TEXT("A researched juice appears in today's menu"), Orders->IsDailyMenuDishVisible(JuiceID));
+		}
 	}
 	Book->RemoveFromParent();
 	GI->businessSimulation->Shutdown();
@@ -2398,8 +2485,10 @@ bool FMenuShoppingTest::RunTest(const FString&)
 	TestEqual(TEXT("Later soup uses normal cost once"), Economy->GetMoney() - After, NextSale - 10);
 	TestTrue(TEXT("Purchase the juicer"), Economy->BuyItem(EconomyShopItemIDs::Juicer, EconomyShopItemIDs::JuicerPrice));
 	Orders->RebuildOrderPool();
-	TestTrue(TEXT("The purchased juicer is available immediately"), Orders->GetAvailableDailyDishes().Contains(1013));
-	TestTrue(TEXT("Buying the juicer reveals its unlocked dishes"), Orders->IsDailyMenuDishVisible(1013));
+	TestFalse(TEXT("Buying the juicer does not unlock corn juice"), Orders->IsDailyMenuDishVisible(1013));
+	GI->UnlockRecipes({1013});
+	Orders->RebuildOrderPool();
+	TestTrue(TEXT("Researched corn juice can be supplied with the juicer"), Orders->GetAvailableDailyDishes().Contains(1013));
 	Time->Day = 4;
 	Orders->RebuildOrderPool();
 	TestTrue(TEXT("Juice available tomorrow"), Orders->GetAvailableDailyDishes().Contains(1013));
@@ -3378,7 +3467,11 @@ bool FDayFiveTutorialTest::RunTest(const FString&)
 	auto* Merchant = Fixture.World->SpawnActor<ANPC>();
 	Merchant->NPCProfile.DataTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/DT_NPCProfiles"));
 	Merchant->NPCProfile.RowName = TEXT("Shopkeeper");
-	auto* Stove = Fixture.World->SpawnActor<AResearchStove>();
+	auto* Juicer = Fixture.World->SpawnActor<ACookingMachine>();
+	Juicer->MachineID = Juicer->RequiredShopItemID = EconomyShopItemIDs::Juicer;
+	auto* ResearchStove = Fixture.World->SpawnActor<AResearchStove>();
+	ResearchStove->Tags.Add(TEXT("ForestTrial"));
+	ResearchStove->DispatchBeginPlay();
 	auto* Gate = Fixture.World->SpawnActor<AGateCounter>();
 	auto* Guide = Fixture.World->SpawnActor<ATutorialTaskManager>();
 	Guide->TaskTable = LoadObject<UDataTable>(nullptr, TEXT("/Game/_Demo/Data/Tutorial/DT_TutorialTasks"));
@@ -3400,12 +3493,19 @@ bool FDayFiveTutorialTest::RunTest(const FString&)
 	TestEqual(TEXT("Title moves to equipment purchase"), Guide->GetDayTitle().ToString(), FString(TEXT("采购设备")));
 	TestTrue(TEXT("Navigation points at the shopkeeper"), Guide->GetFocusActor() == Merchant);
 
-	ATutorialTaskManager::NotifyAction(Fixture.World, ETutorialTaskType::BuyEquipment, 2005);
+	GI->economySystem->AddMoney(EconomyShopItemIDs::JuicerPrice);
+	TestTrue(TEXT("Juicer can be bought with 600 coins"),
+		GI->economySystem->BuyItem(EconomyShopItemIDs::Juicer, EconomyShopItemIDs::JuicerPrice));
+	Juicer->RefreshShopLock();
 	Guide->Tick(0.5f);
 	TestEqual(TEXT("Title moves to recipe research"), Guide->GetDayTitle().ToString(), FString(TEXT("研发菜式")));
-	TestTrue(TEXT("Navigation points at the research stove"), Guide->GetFocusActor() == Stove);
+	TestTrue(TEXT("Navigation points at the research station"), Guide->GetFocusActor() == ResearchStove);
 
-	GI->UnlockRecipes({1017});
+	ResearchStove->Method = ETrialMethod::Juice;
+	ResearchStove->StoredItemIDs = {10};
+	TestTrue(TEXT("An apple starts the juice research at the station"), ResearchStove->TryStartMatchingResearch());
+	ResearchStove->TickActor(3.1f, LEVELTICK_All, ResearchStove->PrimaryActorTick);
+	TestTrue(TEXT("Finishing the station research learns apple juice"), GI->IsRecipeUnlocked(1017));
 	Guide->Tick(0.5f);
 	TestEqual(TEXT("Title moves to business"), Guide->GetDayTitle().ToString(), FString(TEXT("营业")));
 	TestTrue(TEXT("Navigation points at the entrance gate"), Guide->GetFocusActor() == Gate);
@@ -3420,9 +3520,6 @@ bool FDayFiveTutorialTest::RunTest(const FString&)
 
 	// 读档兜底：新存档里已拥有榨汁机时，购买设备步骤由已购数量补齐
 	GI->curSaveGameData = NewObject<UMySaveGame>(GI);
-	GI->economySystem->AddMoney(EconomyShopItemIDs::JuicerPrice);
-	TestTrue(TEXT("Juicer can be bought with 600 coins"),
-		GI->economySystem->BuyItem(EconomyShopItemIDs::Juicer, EconomyShopItemIDs::JuicerPrice));
 	auto* FallbackGuide = Fixture.World->SpawnActor<ATutorialTaskManager>();
 	FallbackGuide->TaskTable = Guide->TaskTable;
 	FallbackGuide->Tick(0.5f);

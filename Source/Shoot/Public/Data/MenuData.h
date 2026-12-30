@@ -6,6 +6,7 @@
 #include "Engine/Texture2D.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/DataTable.h"
+#include "Data/TrialMethod.h"
 #include "MenuData.generated.h"
 
 class AActor;
@@ -43,6 +44,14 @@ USTRUCT(BlueprintType)
 	 *  用“需要研究”而不是“默认解锁”是为了让旧数据表缺这一列时按 false 加载，保持原行为。 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Recipe")
 	bool bRequiresResearch = false;
+
+	/** 首次在本行 MachineID 对应设备上做成菜品时解锁菜谱。需要填写明确的设备 ID。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Recipe", meta = (EditCondition = "bRequiresResearch"))
+	bool bResearchOnCookingMachine = false;
+
+	/** ForestTrial 研究台从本行 MenuItems 读取试菜材料。选择 Use Existing Recipe 则沿用原有配方入口。 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Shoot|Recipe", meta = (EditCondition = "bRequiresResearch && !bResearchOnCookingMachine"))
+	ETrialMethod TrialResearchMethod = ETrialMethod::None;
 
 	/** 研究线索：菜谱图鉴里未解锁菜品显示的文字（不直接写出食材配方，只给方向，如"闻起来像鸡肉和蘑菇"）。
 	 *  留空时图鉴显示默认提示，不影响研究本身（研究炉仍按 FResearchRecipe 的 RequiredItems 匹配）。 */
@@ -120,6 +129,11 @@ USTRUCT(BlueprintType)
 	/** 次品：额外声誉（可设为负数表示扣声誉） */
 	UPROPERTY(EditAnywhere,BlueprintReadWrite, Category = "Shoot|Quality")
 	int32 InferiorBonusReputation = 0;
+
+	bool UsesMachineResearch() const
+	{
+		return bRequiresResearch && bResearchOnCookingMachine && MachineID > 0;
+	}
 
 	int GetNumOfItems() const
 	{

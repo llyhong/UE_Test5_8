@@ -61,6 +61,8 @@ enum class ETutorialTaskType : uint8
 	AddDishToMenu UMETA(DisplayName = "加入菜单"),
 	/** 在商城购买指定设备（TargetItemID = EconomyShopItemIDs，如 2005 榨汁机）；枚举值只能末尾追加 */
 	BuyEquipment UMETA(DisplayName = "购买设备"),
+	/** 打开冰箱界面查看库存：由 AShootCharacter::OpenFridge 成功打开时推进；枚举值只能末尾追加 */
+	ViewFridgeInventory UMETA(DisplayName = "查看冰箱库存"),
 };
 
 /**

@@ -1,6 +1,7 @@
 // Fill out your copyright notice in the Description page of Project Settings.
 
 #include "Machine/ResearchStove.h"
+#include "Algo/AllOf.h"
 #include "Machine/ResearchCartVisual.h"
 #include "UI/TrialKitchenWidget.h"
 #include "UI/RecipeBookWidget.h"
@@ -93,15 +94,46 @@ void AResearchStove::ApplyInteractionScale()
 void AResearchStove::BeginPlay()
 {
 	Super::BeginPlay();
+	const auto* GI = GetGameInstance<UBaseGameInstance>();
+	UFoodSystem* FoodSystem = GI ? GI->foodSystem.Get() : nullptr;
+	if (FoodSystem)
+	{
+		Recipes.RemoveAll([FoodSystem](const FResearchRecipe& Recipe)
+		{
+			return FoodSystem->GetMenuData(Recipe.UnlockFoodID).UsesMachineResearch();
+		});
+	}
 	if (ActorHasTag(TEXT("ForestTrial")))
 	{
 		StoveMesh->SetVisibility(false,false);
 		CartVisual = NewObject<UResearchCartVisual>(this);
 		CartVisual->Setup(this,GetActorTransform(),false);
-		if (auto* GI = GetGameInstance<UBaseGameInstance>(); GI && GI->foodSystem)
-			for (int32 DishID : GI->foodSystem->GetAllFoodIDs())
+		if (FoodSystem)
+			for (int32 DishID : FoodSystem->GetAllFoodIDs())
 			{
-				const auto Menu = GI->foodSystem->GetMenuData(DishID);
+				const auto Menu = FoodSystem->GetMenuData(DishID);
+				if (Menu.UsesMachineResearch()) continue;
+				if (Menu.TrialResearchMethod != ETrialMethod::None)
+				{
+					if (!Menu.bRequiresResearch) continue;
+					const bool bValidIngredients = !Menu.MenuItems.IsEmpty() && Menu.MenuItems.Num() <= TrayCapacity
+						&& Algo::AllOf(Menu.MenuItems, [](const TPair<int32, int32>& Item)
+						{
+							return Item.Key >= 0 && Item.Value > 0 && Item.Value <= TrayCapacity;
+						}) && Menu.GetNumOfItems() <= TrayCapacity;
+					if (!bValidIngredients)
+					{
+						UE_LOG(LogTemp, Warning, TEXT("[ResearchStove] DT_Menu row %d has invalid trial ingredients"), DishID);
+						continue;
+					}
+					Recipes.RemoveAll([DishID](const FResearchRecipe& Existing) { return Existing.UnlockFoodID == DishID; });
+					auto& Recipe = Recipes.AddDefaulted_GetRef();
+					Recipe.RequiredItems = Menu.MenuItems;
+					Recipe.UnlockFoodID = DishID;
+					Recipe.Method = Menu.TrialResearchMethod;
+					Recipe.RecipeName = Menu.FoodName;
+					continue;
+				}
 				const bool bPan = Menu.MachineID == 1001 && DishID != 1014;
 				if ((!bPan && DishID != 1014 && DishID != 1015 && DishID != 1016) || Menu.MenuItems.IsEmpty()) continue;
 				auto& Recipe = Recipes.AddDefaulted_GetRef();
@@ -476,8 +508,11 @@ void AResearchStove::FinishResearch()
 		{
 			Reason = TEXT("WrongMethod");
 			const auto Better = Recipes[Match.OtherMethod].Method;
-			const TCHAR* Verb = Better == ETrialMethod::Roast ? TEXT("烤") : Better == ETrialMethod::Fry ? TEXT("煎") : TEXT("煮");
-			Observation = FString::Printf(TEXT("%s直接%s，似乎更能激发香味。"), Counts.Num() == 1 ? TEXT("这种食材") : TEXT("这些食材"), Verb);
+			const TCHAR* Subject = Counts.Num() == 1 ? TEXT("这种食材") : TEXT("这些食材");
+			Observation = Better == ETrialMethod::Juice
+				? FString::Printf(TEXT("%s更适合放进榨汁机榨成果汁。"), Subject)
+				: FString::Printf(TEXT("%s直接%s，似乎更能激发香味。"), Subject,
+					Better == ETrialMethod::Roast ? TEXT("烤") : Better == ETrialMethod::Fry ? TEXT("煎") : TEXT("煮"));
 		}
 		else if (Match.MissingItem != INDEX_NONE)
 		{

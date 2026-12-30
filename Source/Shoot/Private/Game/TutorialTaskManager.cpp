@@ -406,7 +406,8 @@ void ATutorialTaskManager::NotifyAction(UWorld* World, ETutorialTaskType Type, i
 				|| Type == ETutorialTaskType::ResearchItem || Type == ETutorialTaskType::ViewDailyMenu
 				|| Type == ETutorialTaskType::OpenShop || Type == ETutorialTaskType::BuyIngredient
 				|| Type == ETutorialTaskType::PickupSupplyBox || Type == ETutorialTaskType::StoreSupplyBox
-				|| Type == ETutorialTaskType::AddDishToMenu || Type == ETutorialTaskType::BuyEquipment;
+				|| Type == ETutorialTaskType::AddDishToMenu || Type == ETutorialTaskType::BuyEquipment
+				|| Type == ETutorialTaskType::ViewFridgeInventory;
 			// Guests already in the restaurant can still pay during closing.
 			if (!bPreparation && Type != ETutorialTaskType::ServeGuests && Type != ETutorialTaskType::CollectBill
 				&& (!TS || !TS->IsBusinessOpen())) continue;
@@ -1395,6 +1396,18 @@ AActor* ATutorialTaskManager::FindTargetActor(const FActiveTask& Task) const
 	case ETutorialTaskType::ResearchItem:
 	case ETutorialTaskType::ResearchRecipe:
 	{
+		const auto* GI = Cast<UBaseGameInstance>(GetGameInstance());
+		if (Task.Row.TaskType == ETutorialTaskType::ResearchRecipe && GI && GI->foodSystem)
+		{
+			const FMenuData Recipe = GI->foodSystem->GetMenuData(Task.Row.TargetItemID);
+			if (Recipe.UsesMachineResearch())
+			{
+				for (TActorIterator<ACookingMachine> It(World); It; ++It)
+					if (It->MachineID == Recipe.MachineID && It->IsShopUnlocked() && (Tag.IsNone() || It->ActorHasTag(Tag)))
+						Best = Better(Best, *It);
+				break;
+			}
+		}
 		for (TActorIterator<AResearchStove> It(World); It; ++It)
 		{
 			if (It->IsJournalOnly()) continue;
@@ -1405,6 +1418,7 @@ AActor* ATutorialTaskManager::FindTargetActor(const FActiveTask& Task) const
 		}
 		break;
 	}
+	case ETutorialTaskType::ViewFridgeInventory:
 	case ETutorialTaskType::StoreToWarehouse:
 	{
 		for (TActorIterator<AStorageWarehouse> It(World); It; ++It)
@@ -1478,7 +1492,8 @@ void ATutorialTaskManager::UpdateFocusTarget()
 			|| (Current && Current->Row.TaskType >= ETutorialTaskType::ViewDailyMenu
 				&& Current->Row.TaskType != ETutorialTaskType::CleanTable
 				&& Current->Row.TaskType != ETutorialTaskType::SeatGuest
-				&& Current->Row.TaskType != ETutorialTaskType::CollectBill)))
+				&& Current->Row.TaskType != ETutorialTaskType::CollectBill
+				&& Current->Row.TaskType != ETutorialTaskType::ViewFridgeInventory)))
 	{
 		UpdateDiscoveryGuidance();
 		return;

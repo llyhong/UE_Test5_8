@@ -23,7 +23,7 @@ namespace MenuNavigation
 		// 左右各留 13%、上下各留 9%：窗口居中且不全屏（74% × 82%，接近参考的大面板）。
 		// 任务清单由 HUD 独立挂到最上层，不受这里留白变化影响。
 		// 改这里的比例即可统一调整所有菜单窗口大小。
-		Slot->SetAnchors(FAnchors(.13f, .09f, .87f, .91f));
+		Slot->SetAnchors(FAnchors(1.f - MenuWindowRight, .09f, MenuWindowRight, .91f));
 		Slot->SetOffsets(FMargin(0.f));
 		Slot->SetAlignment(FVector2D::ZeroVector);
 		Slot->SetAutoSize(false);

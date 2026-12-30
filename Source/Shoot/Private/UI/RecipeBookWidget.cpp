@@ -380,6 +380,7 @@ void URecipeBookWidget::RefreshDetail()
 	RecipePlace(Layer,RecipePanel(WidgetTree,FLinearColor(FColor(232,218,180)),15),513,126,249,56);
 	const FString LockReason = RecipeBookLockReason(GI, SelectedID);
 	const bool bKnown = SelectedID != INDEX_NONE && LockReason.IsEmpty();
+	const auto Menu = FS->GetMenuData(SelectedID);
 	auto* Rim = RecipePanel(WidgetTree,Aqua,53);
 	RecipePlace(Layer,Rim,585,74,106,106);
 	auto* Preview = Medallion(WidgetTree,bKnown ? FS->GetFoodIcon(SelectedID) : FS->GetMenuData(SelectedID).MenuIcon.Get(),90,TEXT("?"));
@@ -389,20 +390,24 @@ void URecipeBookWidget::RefreshDetail()
 	{
 		const bool bResearchLocked = GI && !GI->IsRecipeUnlocked(SelectedID);
 		RecipePlace(Layer,RecipeLabel(WidgetTree,TEXT("待探索的菜"),24),516,210,243,46);
-		auto* Hint = RecipeLabel(WidgetTree,LockReason.IsEmpty()
-			? TEXT("根据食材的香气和口感，\n选一种做法试试。") : LockReason,16,RecipeMuted);
+		const FString HintText = bResearchLocked && Menu.UsesMachineResearch() && !Menu.ResearchHint.IsEmpty()
+			? Menu.ResearchHint.ToString() : LockReason;
+		auto* Hint = RecipeLabel(WidgetTree,HintText.IsEmpty()
+			? TEXT("根据食材的香气和口感，\n选一种做法试试。") : HintText,16,RecipeMuted);
 		Hint->SetAutoWrapText(true);
 		RecipePlace(Layer,Hint,516,283,243,80);
 		for (int32 I = 0; I < 2; ++I)
 			RecipePlace(Layer,Medallion(WidgetTree,nullptr,70,TEXT("?")),1312,321+I*98,70,70);
-		auto* Explore = ButtonLabel(WidgetTree,TEXT("探索菜肴"),Aqua,RecipeInk,21);
-		Explore->OnClicked.AddDynamic(this,&URecipeBookWidget::OpenExploration);
-		Explore->SetIsEnabled(bResearchLocked && SelectedID != INDEX_NONE);
+		if (!Menu.UsesMachineResearch())
+		{
+			auto* Explore = ButtonLabel(WidgetTree,TEXT("探索菜肴"),Aqua,RecipeInk,21);
+			Explore->OnClicked.AddDynamic(this,&URecipeBookWidget::OpenExploration);
+			Explore->SetIsEnabled(bResearchLocked && SelectedID != INDEX_NONE);
+			RecipePlace(Layer,Explore,1150,724,250,57);
+		}
 		RecipePlace(Layer,RecipeLabel(WidgetTree,TEXT("尚未掌握"),17,RecipeCream),875,728,180,50);
-		RecipePlace(Layer,Explore,1150,724,250,57);
 		return;
 	}
-	const auto Menu = FS->GetMenuData(SelectedID);
 	RecipePlace(Layer,RecipeLabel(WidgetTree,Menu.FoodName,24),514,199,247,43);
 	const TCHAR* MethodName = SelectedID == MenuShopping::RoastApple ? TEXT("烤") : Menu.MachineID == 1002 ? TEXT("煮")
 		: Menu.MachineID == 1004 ? TEXT("切配") : Menu.MachineID == 2005 ? TEXT("榨汁") : TEXT("煎烤");
@@ -574,7 +579,9 @@ void URecipeBookWidget::OpenExploration()
 
 void URecipeBookWidget::SwitchMethod()
 {
-	Method = Method == ETrialMethod::Roast ? ETrialMethod::Boil : Method == ETrialMethod::Boil ? ETrialMethod::Fry : ETrialMethod::Roast;
+	Method = Method == ETrialMethod::Roast ? ETrialMethod::Boil
+		: Method == ETrialMethod::Boil ? ETrialMethod::Fry
+		: Method == ETrialMethod::Fry ? ETrialMethod::Juice : ETrialMethod::Roast;
 	Refresh();
 }
 
@@ -876,9 +883,11 @@ void URecipeBookWidget::DrawExploration()
 	MenuNavigation::Back(WidgetTree, Back, FText::FromString(TEXT("返回菜谱册")));
 	Back->OnClicked.AddDynamic(this,&URecipeBookWidget::ShowRecipes);
 	RecipePlace(Layer,Back,1346,20,62,55);
-	auto* MethodButton = ButtonLabel(WidgetTree,Method == ETrialMethod::Boil ? TEXT("⇄   煮锅 · 煮") : Method == ETrialMethod::Fry ? TEXT("⇄   煎锅 · 煎") : TEXT("⇄   烧烤炉 · 烤"),Teal,RecipeCream,18);
+	auto* MethodButton = ButtonLabel(WidgetTree,Method == ETrialMethod::Boil ? TEXT("⇄   煮锅 · 煮")
+		: Method == ETrialMethod::Fry ? TEXT("⇄   煎锅 · 煎")
+		: Method == ETrialMethod::Juice ? TEXT("⇄   榨汁机 · 榨果汁") : TEXT("⇄   烧烤炉 · 烤"),Teal,RecipeCream,18);
 	MethodButton->OnClicked.AddDynamic(this,&URecipeBookWidget::SwitchMethod);
-	RecipePlace(Layer,MethodButton,849,722,210,58);
+	RecipePlace(Layer,MethodButton,819,722,240,58);
 	const bool bEmpty = Tray.IsEmpty() && LoadedTray.IsEmpty();
 	auto* Cook = ButtonLabel(WidgetTree,bEmpty ? TEXT("请选择食材") : TEXT("开始烹饪"),Honey,RecipeInk,21);
 	Cook->SetIsEnabled(!bEmpty);

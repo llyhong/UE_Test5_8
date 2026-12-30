@@ -3,6 +3,7 @@
 #include "Machine/StorageWarehouse.h"
 #include "Item/FoodSpawner.h"
 #include "UI/KitchenFridgeWidget.h"
+#include "Game/TutorialTaskManager.h"
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
 #include "Components/StaticMeshComponent.h"
@@ -54,6 +55,7 @@ void AShootCharacter::OpenFridge()
 	if (FridgeWidget)
 	{
 		FridgeWidget->Open(*this);
+		ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::ViewFridgeInventory, INDEX_NONE, ActiveFridge.Get());
 		// 开门：短促的开门+门架物品晃动声
 		if (USoundBase* OpenCue = LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/SFX/S_FridgeOpen.S_FridgeOpen")))
 		{

@@ -1,4 +1,5 @@
 #include "UI/TrialKitchenWidget.h"
+#include "Data/TrialMethod.h"
 #include "Machine/ResearchStove.h"
 #include "Machine/FridgeStock.h"
 #include "Machine/StorageWarehouse.h"
@@ -94,20 +95,21 @@ void UTrialKitchenWidget::Refresh()
 	TArray<FString> Names;
 	for (int32 ID : Stove->StoredItemIDs) Names.Add(GI->foodSystem->GetItemDisplayName(ID));
 	for (auto C : Choices) Names.Add(GI->foodSystem->GetItemDisplayName(C.ID));
-	Label(Names.IsEmpty() ? TEXT("烤盘是空的。选食材，再选做法。") : FString::Join(Names,TEXT(" + ")));
+	Label(Names.IsEmpty() ? TEXT("盘中还没有食材。选食材，再选做法。") : FString::Join(Names,TEXT(" + ")));
 	if (!Notice.IsEmpty()) Label(Notice);
 	Button(TEXT("撤回上一份"), [this]{ Choices.Pop(); Refresh(); return FReply::Handled(); }, !Choices.IsEmpty());
-	Button(TEXT("烤"), [this]{ return Cook(false); }, !Names.IsEmpty());
-	Button(TEXT("煮"), [this]{ return Cook(true); }, !Names.IsEmpty());
+	Button(TEXT("烤"), [this]{ return Cook(ETrialMethod::Roast); }, !Names.IsEmpty());
+	Button(TEXT("煮"), [this]{ return Cook(ETrialMethod::Boil); }, !Names.IsEmpty());
+	Button(TEXT("榨果汁"), [this]{ return Cook(ETrialMethod::Juice); }, !Names.IsEmpty());
 	Button(TEXT("离开"), [this]{ RemoveFromParent(); return FReply::Handled(); });
 }
 
-FReply UTrialKitchenWidget::Cook(bool bBoil)
+FReply UTrialKitchenWidget::Cook(ETrialMethod Method)
 {
 	auto* Player = Cast<AShootCharacter>(GetOwningPlayerPawn());
 	if (!Player || !Stove.IsValid() || Stove->bResearching || Player->GetOverlappingResearchStove() != Stove.Get())
 	{ RemoveFromParent(); return FReply::Handled(); }
-	if (TrialKitchen::Submit(Player, Stove.Get(), Fridge.Get(), Choices, bBoil ? ETrialMethod::Boil : ETrialMethod::Roast, Notice)) RemoveFromParent();
+	if (TrialKitchen::Submit(Player, Stove.Get(), Fridge.Get(), Choices, Method, Notice)) RemoveFromParent();
 	else { Choices.Reset(); Refresh(); }
 	return FReply::Handled();
 }

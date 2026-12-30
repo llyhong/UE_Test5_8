@@ -46,16 +46,30 @@ void UResearchCartVisual::Display(ETrialMethod Method,const TArray<int32>& Items
 	if (bInitialized && LastMethod == Method && LastItems == Items) return;
 	const bool bGrill = Method == ETrialMethod::Roast;
 	const bool bSoup = Method == ETrialMethod::Boil;
+	const bool bJuice = Method == ETrialMethod::Juice;
 	if (!bInitialized || LastMethod != Method)
 	{
 		for (UStaticMeshComponent* C : Tools) if (C) C->DestroyComponent();
 		Tools.Reset();
-		Tools.Add(Part(Shape(bGrill ? TEXT("/Game/_Demo/ResearchCart/SM_TableGrill") : TEXT("/Game/_Demo/ResearchCart/SM_TableBurner")),FVector(0,0,79)));
-		if (!bGrill)
+		if (bJuice)
 		{
-			auto* Mesh = Shape(bSoup ? TEXT("/Game/_LOCAL/KitchenAssets/Meshes/SM_Pot") : TEXT("/Game/_LOCAL/KitchenAssets/Meshes/SM_Fry_Pan"));
-			const float Scale = bSoup ? .64f : .61f;
-			if (Mesh) Tools.Add(Part(Mesh,FVector(0,bSoup ? 0 : 10,87.5f-Mesh->GetBoundingBox().Min.Z*Scale),Scale));
+			auto* Mesh = Shape(TEXT("/Game/_LOCAL/AI_Gen/Juicer/SM_Juicer"));
+			if (Mesh)
+			{
+				const FBox Box = Mesh->GetBoundingBox();
+				const float Scale = 80.f / FMath::Max(1., Box.GetSize().GetMax());
+				Tools.Add(Part(Mesh,FVector(0,0,79.f-Box.Min.Z*Scale),Scale));
+			}
+		}
+		else
+		{
+			Tools.Add(Part(Shape(bGrill ? TEXT("/Game/_Demo/ResearchCart/SM_TableGrill") : TEXT("/Game/_Demo/ResearchCart/SM_TableBurner")),FVector(0,0,79)));
+			if (!bGrill)
+			{
+				auto* Mesh = Shape(bSoup ? TEXT("/Game/_LOCAL/KitchenAssets/Meshes/SM_Pot") : TEXT("/Game/_LOCAL/KitchenAssets/Meshes/SM_Fry_Pan"));
+				const float Scale = bSoup ? .64f : .61f;
+				if (Mesh) Tools.Add(Part(Mesh,FVector(0,bSoup ? 0 : 10,87.5f-Mesh->GetBoundingBox().Min.Z*Scale),Scale));
+			}
 		}
 	}
 	for (UStaticMeshComponent* C : Food) if (C) C->DestroyComponent();
@@ -70,7 +84,7 @@ void UResearchCartVisual::Display(ETrialMethod Method,const TArray<int32>& Items
 		const float Scale = (Items.Num() > 1 ? 12.f : 16.f)/FMath::Max(1.,Box.GetSize().GetMax());
 		const float Angle = 2.f*PI*I/Items.Num();
 		const float Radius = Items.Num()==1 ? 0.f : 9.f;
-		const FVector Middle(Radius*FMath::Cos(Angle),Radius*FMath::Sin(Angle),bSoup ? 104.f : bGrill ? 94.f : 94.f);
+		const FVector Middle(Radius*FMath::Cos(Angle),Radius*FMath::Sin(Angle),bJuice ? 152.f : bSoup ? 104.f : 94.f);
 		auto* C = Part(Mesh,Middle-FVector(Box.GetCenter().X,Box.GetCenter().Y,Box.Min.Z)*Scale,Scale);
 		if (!C) continue;
 		if (ID == 10 && bGrill)

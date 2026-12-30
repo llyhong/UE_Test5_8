@@ -2,7 +2,11 @@
 
 入口见[系统文档索引](README.md)。
 
+当前更新：2026-12-29。
+
 ## 功能与流程
+
+- **商人商城镜头**：在 `Kitchen_New` 靠近商人按 `E`，保留原本直开商城的流程。商城打开时，单本地玩家的镜头缓动到柜台前，把商人留在窗口右侧；关闭或切离商城页时缓动回到之前的视角。由商人打开的菜单切回商城页时会重新取景。从 `Tab` 或其它非商人入口打开菜单、以及本地分屏时，不切镜头。
 
 - **Tab 统一界面**（`UPlayerMenuWidget`）：商城 / 小店成长簿 / 食材图鉴 / 食谱图鉴 / 角色五个页签，按 `Tab` 开关，`Esc`、左右方向键、两侧 ‹ › 与页签按钮切换页面。
 - **今日菜单**（`UGateMenuWidget`）：靠近入口门牌按 `E` 打开，可上架 / 下架菜品、设主厨推荐、营业 / 打烊，`E` / `Esc` / 返回按钮关闭。
@@ -30,6 +34,9 @@
 
 ## 可调整配置
 
+- 商人入口沿用 `/Game/_Demo/Data/DT_NPCProfiles` 的 `Shopkeeper` 行与 `/Game/_Demo/Blueprints/NPC/BP_Shopkeeper` 的 `NPCProfile` 引用：`NPCType=Shopkeeper` 且目标页解析为商城时才提供商人取景目标。`InteractionMode` 不变；如改为先对话，则在进入商城时才开始镜头运动。无有效页面时沿用原有回退行为。
+- 镜头表现由 `UPlayerMenuWidget::UpdateShopCamera()` 统一处理：进入、退出均为 `0.32` 秒三次缓动，目标水平视野 `53°`；以商人位置上方 `25 cm` 为取景点，从玩家所在的一侧横向偏转 `25°`，取水平 `550 cm`、高于取景点 `205 cm` 的机位。右侧留白的中心由 `MenuNavigation::MenuWindowRight=.87` 推导，不新增配置行或更改窗口尺寸。镜头只在有效本地玩家和商人都存在时启动；切走、关闭、控件销毁或交互对象失效时清理，若别的系统已接管视角则不强制抢回。
+
 **没有 UE 配置表**：窗口尺寸与任务清单层级是界面布局常量，不是玩法数值，分别集中在 `MenuNavigation::SetMenuWindow()` 与 `EWidgetZOrder` 里。改一处即同步所有菜单窗口，避免各页面尺寸不一致。
 
 | 入口 | 字段 | 默认值或当前值 | 单位、范围与规则 | 生效时机及缺值行为 |
@@ -50,6 +57,8 @@
 
 ## 验证
 
+- 商人镜头：在 `Kitchen_New` 到商人面前按 `E`，确认商城照常可操作、商人在窗口右侧，`Esc` / `Tab` / 关闭按钮返回原视角；再单独按 `Tab` 打开商城，确认视角不动。自动测试 `Shoot.Gameplay.ShopkeeperCamera` 覆盖镜头中间位置、重复打开、页签切换、过渡中关闭和 Tab 入口。
+
 | 检查 | 操作和预期 | 最近结果 |
 | --- | --- | --- |
 | 编译 | UBT 完整编译 `ShootEditor Win64 Development`，生成最终 `UnrealEditor-Shoot.dll`。 | 2026-12-25 UBT `Result: Succeeded`（含 `FridgeHudMask.cpp` 等 5 个 action），主 DLL 晚于全部改动源码；编辑器重启后加载。 |
@@ -63,6 +72,7 @@
 
 | 日期 | 改动与影响 | 配置或资产变更 | 验证结果 |
 | --- | --- | --- | --- |
+| 2026-12-29 | 商人打开商城时增加研究交互风格的镜头运动；关闭或切离后返回原视角。旧行为：只开商城，不移动镜头。 | `ANPC::OpenNPCPage()` 传入商人；`UPlayerMenuWidget` 仅在商人打开的商城页管理临时镜头；`MenuNavigation::MenuWindowRight` 与窗口共用，尺寸不变。无 `.uasset`、配置表、存档或关卡资产改动。 | `ShootEditor Win64 Development` 完整编译成功；`Shoot.Gameplay.ShopkeeperCamera` 通过。`Kitchen_New` PIE 在商人面前调用 E 的交互入口，确认直开商城、启用临时镜头、商人出现在窗口右侧。 |
 | 2026-12-25（首次） | 新增统一窗口尺寸入口，把「今日菜单」与「按 Tab 的菜单」从整屏界面改成居中窗口（旧 `.24,.10,.76,.90` = `52% × 80%`），并让今日菜单不再隐藏 HUD，保证任务列表可见；界面保持居中、玩法逻辑与键位不变。 | `MenuNavigation.h/.cpp` 新增 `SetMenuWindow()`；`PlayerMenuWidget.cpp`(2 处)、`ShopScreenWidget.cpp`(3 处)、`ShopGrowthWidget.cpp`(3 处)、`GateCounter.cpp`(2 处) 的全屏锚点改为调用该函数；`UGateMenuWidget::Open()` 删除 `ModalHud::Hide(*this)` 并移除 `UI/ModalHudMask.h` 引用。无 `.uasset`、配置表、关卡或蓝图改动。 | Live Coding 成功（`patch_1`）；PIE 中 Tab 界面截图确认居中非全屏、任务文字可见、可关闭。 |
 | 2026-12-25 | 按参考面板把两个菜单界面放大到接近全屏的大窗口（旧 `52% × 80%` → 新 `74% × 82%`），并把每日任务清单独立挂到最上层，实现「任务列表永远在最上面」（含菜谱册 / 冰箱界面不再折叠清单）。 | `SetMenuWindow()` 锚点 `.24,.10,.76,.90` → `.13,.09,.87,.91`；`BaseLevelBP.h` 的 `EWidgetZOrder` 新增 `TaskList=3000`；`HUDWidget.cpp::EnsureTutorialGuide()` 删除并入 `WBP_HUD` 画布（`ZOrder=60`）的分支与 `bInsideHud` 字段，改 `AddToPlayerScreen(TaskList)`；`TutorialGuideWidget.cpp::EnsureForPlayer()` 的 `60` 改 `TaskList`；`FridgeHudMask.cpp::ModalHud::Update()` 新增跳过任务清单所在层的判断；`TutorialGuideWidget.h` 与 `PlayerMenuWidget.cpp` 注释同步。无 `.uasset`、配置表、关卡或蓝图改动。 | UBT 完整编译 `ShootEditor` 成功（含 `FridgeHudMask.cpp`，主 DLL 重新生成），重启编辑器后在 Kitchen_New PIE 按 Tab 截图确认窗口约占视口 `73% × 79%`、居中、左上任务清单可见、可关闭；今日菜单共用同一路径，编译通过，门口按 E 待人工确认。 |
 | 2026-12-28（本次） | 修复打开界面时导航游标（`Waypoint` 圆圈 / 米数 / ▶）浮在窗口上方：游标与清单同在 `AddToViewport(TaskList=3000)`，旧条件只检查 `UShopGrowthWidget::IsOpenForPlayer`，其它界面打开时仍显示。改为统一判断界面是否接管输入，为真时只折叠游标、保留清单。 | `TutorialGuideWidget.cpp` 新增 `IsUIOpenForGuide()`（检查 `PC->bShowMouseCursor`、`UCommonUIActionRouterBase::GetActiveInputMode() == Menu`、`UShopGrowthWidget::IsOpenForPlayer`），`NativeTick()` 隐藏条件改用该函数；同步更新 `MenuWindows.md`、`新手引导系统.md`。无 `.uasset`、配置表、关卡或蓝图改动。 | `cl.exe` 单文件编译通过、Live Coding 补丁成功；Kitchen_New PIE 截图对比确认无界面游标可见、商城打开时游标隐藏且清单仍在最上层。磁盘主 DLL 仍需关闭编辑器后完整编译。 |

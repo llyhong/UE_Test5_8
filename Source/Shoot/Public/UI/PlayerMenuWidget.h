@@ -5,6 +5,7 @@
 #include "Components/Button.h"
 #include "PlayerMenuWidget.generated.h"
 
+class ACameraActor;
 class APlayerController;
 class AShootCharacter;
 class UBorder;
@@ -68,7 +69,7 @@ public:
 	 */
 	static void ToggleForPlayer(APlayerController* PC, AShootCharacter* Character, int32 DesiredTab = INDEX_NONE);
 	/** NPC 等明确指定页面的入口，重复打开同一页不会关闭菜单。 */
-	static void OpenForPlayer(APlayerController* PC, AShootCharacter* Character, int32 DesiredTab);
+	static void OpenForPlayer(APlayerController* PC, AShootCharacter* Character, int32 DesiredTab, AActor* InShopkeeper = nullptr);
 	static const TCHAR* GetTabLabel(int32 TabIndex);
 
 	static void CloseForPlayer(APlayerController* PC);
@@ -97,6 +98,8 @@ private:
 	void ShowCurrentPage();
 	void RefreshTabVisuals();
 	void SetMenuInputEnabled(bool bEnabled);
+	void UpdateShopCamera();
+	void RestoreShopCamera();
 
 	UShopScreenWidget* GetShopPage();
 	UShopGrowthWidget* GetGrowthPage();
@@ -135,6 +138,9 @@ private:
 
 	TWeakObjectPtr<APlayerController> OwnerController;
 	TWeakObjectPtr<AShootCharacter> OwnerPawn;
+	TWeakObjectPtr<AActor> Shopkeeper;
+	TWeakObjectPtr<AActor> PreviousShopView;
+	TWeakObjectPtr<ACameraActor> ShopCamera;
 
 	int32 CurrentTab = (int32)EPlayerMenuTab::Shop;
 	bool bOpen = false;

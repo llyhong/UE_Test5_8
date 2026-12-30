@@ -11,6 +11,7 @@ class UCanvasPanelSlot;
 
 namespace MenuNavigation
 {
+	inline constexpr float MenuWindowRight = .87f;
 	/** 菜单窗口：把铺满整屏的层收进屏幕居中的窗口，四周留出 HUD 的每日任务 / 订单列表 */
 	void SetMenuWindow(UCanvasPanelSlot* Slot);
 	UImage* Image(UWidgetTree* Tree, const TCHAR* Asset, float Size);

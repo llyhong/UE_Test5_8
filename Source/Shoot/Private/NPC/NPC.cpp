@@ -147,7 +147,8 @@ void ANPC::HandleDialogueButton_Implementation(APawn* Interactor, int32 ButtonID
 
 bool ANPC::OpenNPCPage(APawn* Interactor)
 {
-	const TOptional<EPlayerMenuTab> Page = GetNPCProfile().ResolvePage(this);
+	const FNPCProfileRow Profile = GetNPCProfile();
+	const TOptional<EPlayerMenuTab> Page = Profile.ResolvePage(this);
 	AShootCharacter* Player = Cast<AShootCharacter>(Interactor);
 	APlayerController* PC = Player ? Cast<APlayerController>(Player->GetController()) : nullptr;
 	if (!Page || !PC || !PC->IsLocalController())
@@ -160,9 +161,11 @@ bool ANPC::OpenNPCPage(APawn* Interactor)
 	{
 		DialogueComponent->CloseDialogue();
 	}
-	UPlayerMenuWidget::OpenForPlayer(PC, Player, static_cast<int32>(Page.GetValue()));
+	const bool bShop = Page.GetValue() == EPlayerMenuTab::Shop;
+	UPlayerMenuWidget::OpenForPlayer(PC, Player, static_cast<int32>(Page.GetValue()),
+		bShop && Profile.NPCType == ENPCType::Shopkeeper ? this : nullptr);
 	const bool bOpened = UPlayerMenuWidget::IsOpenForPlayer(PC);
-	if (bOpened && Page.GetValue() == EPlayerMenuTab::Shop)
+	if (bOpened && bShop)
 	{
 		ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::OpenShop, INDEX_NONE, this);
 	}

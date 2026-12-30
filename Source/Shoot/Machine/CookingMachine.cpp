@@ -22,6 +22,7 @@
 #include "Game/BaseLevelBP.h"
 #include "Game/EconomySystem.h"
 #include "Game/FoodSystem.h"
+#include "Game/ShopGrowth.h"
 #include "Game/PlateSystem.h"
 #include "Item/ItemActor.h"
 #include "Kismet/GameplayStatics.h"
@@ -261,18 +262,20 @@ void ACookingMachine::CollectCandidateMenus(TArray<FMenuData>& OutMenus, bool bL
 	{
 		return Today <= 0 || Menu.UnlockDay <= Today;
 	};
+	const auto IsEligible = [this, GI, bLockedOnly, &IsAvailableToday](const FMenuData& Menu)
+	{
+		if (Menu.FoodID < 0 || !IsAvailableToday(Menu)) return false;
+		const bool bUnlocked = !GI || GI->IsRecipeUnlocked(Menu.FoodID);
+		if (bLockedOnly) return !bUnlocked;
+		return bUnlocked || (Menu.UsesMachineResearch() && Menu.MachineID == MachineID);
+	};
 
 	if (MachineID > 0 && GI && GI->foodSystem)
 	{
 		for (int32 FoodID : GI->foodSystem->GetFoodIDsByMachine(MachineID))
 		{
-			// 研究炉没解锁的菜谱不下锅：否则“研究解锁”只影响订单，玩家照样能直接做
-			if (GI->IsRecipeUnlocked(FoodID) == bLockedOnly)
-			{
-				continue;
-			}
 			FMenuData Data = GI->foodSystem->GetMenuData(FoodID);
-			if (Data.FoodID >= 0 && IsAvailableToday(Data))
+			if (IsEligible(Data))
 			{
 				OutMenus.Add(MoveTemp(Data));
 			}
@@ -300,7 +303,7 @@ void ACookingMachine::CollectCandidateMenus(TArray<FMenuData>& OutMenus, bool bL
 		FMenuData Data = *Row;
 		// 行名约定为 FoodID：以行名为准，行名不是数字时退回行内字段
 		Data.FoodID = Row->ResolveFoodID(Handle.RowName);
-		if ((!GI || GI->IsRecipeUnlocked(Data.FoodID)) == bLockedOnly || !IsAvailableToday(Data))
+		if (!IsEligible(Data))
 		{
 			continue;
 		}
@@ -431,10 +434,10 @@ FString ACookingMachine::GetIngredientRejectionHint(int32 IngredientID)
 	if (!IsShopUnlocked()) return TEXT("这台设备尚未解锁");
 	if (OnFire || Repairing) return TEXT("请先修好这口锅");
 	if (IsFinish || bWaitingForPlate) return TEXT("请先取出锅里的成品");
-	FMenuData LockedRecipe;
-	if (IngredientID >= 0 && CheckMenu(IngredientID, LockedRecipe, true))
-		return FString::Printf(TEXT("「%s」菜谱尚未解锁，请先到研究炉解锁"), *LockedRecipe.FoodName);
 	if (IsFull) return TEXT("锅里的食材已经齐了");
+	FMenuData LockedRecipe;
+	if (IngredientID >= 0 && CheckMenu(IngredientID, LockedRecipe, true) && !LockedRecipe.UsesMachineResearch())
+		return FString::Printf(TEXT("「%s」菜谱尚未解锁，请先到研究炉解锁"), *LockedRecipe.FoodName);
 	return TEXT("这口锅当前没有能加入该食材的配方");
 }
 
@@ -442,7 +445,7 @@ bool ACookingMachine::CanAddFoodMateral(int32 FoodMaterialID)
 {
 	if (!IsShopUnlocked())
 		return false;
-	if (OnFire || Repairing)
+	if (OnFire || Repairing || IsFinish || bWaitingForPlate || bWaitingForOutputSpace)
 		return false;
 
 	FMenuData menuData;
@@ -800,7 +803,8 @@ bool ACookingMachine::AddFoodMateral(int32 FoodMaterialID)
 		}
 		OnAddFoodMateiral();//添加食材回调
 		ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::AddToCooker, FoodMaterialID, this);
-		if (!IsCooking  && tmpMenu.CookingTime>0.0f)
+		const bool bMachineResearch = TargetMenuData.UsesMachineResearch() && TargetMenuData.MachineID == MachineID;
+		if (!IsCooking && (bMachineResearch ? IsFull : tmpMenu.CookingTime > 0.f))
 		{
 			IsCooking = true;
 			CurCookingTime = 0;
@@ -808,7 +812,7 @@ bool ACookingMachine::AddFoodMateral(int32 FoodMaterialID)
 			UpdateProgressWidget();
 		}
 		//这里新添加的食材可能会让烹饪时间变为0，直接完成烹饪，用于测试直接上屎菜
-		if (tmpMenu.CookingTime==0.0f)
+		if (tmpMenu.CookingTime == 0.f && !bMachineResearch)
 		{
 			IsCooking = false;
 			IsFinish = true;
@@ -885,6 +889,7 @@ void ACookingMachine::Tick(float DeltaTime)
 	{
 		if (IsCooking)
 		{
+			const bool bMachineResearch = TargetMenuData.UsesMachineResearch() && TargetMenuData.MachineID == MachineID;
 			float NewCookingTime = CurCookingTime + DeltaTime;
 			if (NewCookingTime > GetRequiredCookTime() )
 			{
@@ -894,7 +899,7 @@ void ACookingMachine::Tick(float DeltaTime)
 			{
 				CurCookingTime = NewCookingTime;
 			}
-			if (OverCookTime >= MaxOverCookTime && TargetMenuData.CanOverCook && !OnFire) //超时
+			if ((!bMachineResearch || IsFinish) && OverCookTime >= MaxOverCookTime && TargetMenuData.CanOverCook && !OnFire) //超时
 			{
 				OnFire = true;
 				IsCooking = false;
@@ -907,6 +912,14 @@ void ACookingMachine::Tick(float DeltaTime)
 			if ((CurCookingTime + OverCookTime) >= GetRequiredCookTime() && !IsFinish && IsFull) //熟了（含灶台加速）
 			{
 				IsFinish = true;
+				if (bMachineResearch && IsShopUnlocked())
+				{
+					if (auto* GI = GetGameInstance<UBaseGameInstance>(); GI && !GI->IsRecipeUnlocked(TargetMenuData.FoodID))
+					{
+						ShopGrowth::RecordResearch(*GI, TargetMenuData.FoodID);
+						GI->UnlockRecipes({TargetMenuData.FoodID});
+					}
+				}
 				ATutorialTaskManager::NotifyAction(GetWorld(), ETutorialTaskType::CookDish, TargetMenuData.FoodID, this);
 				if (!TargetMenuData.CanOverCook)
 				{

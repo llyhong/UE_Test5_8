@@ -5,6 +5,9 @@
 
 #include "Blueprint/WidgetTree.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/BackgroundBlur.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
@@ -28,6 +31,9 @@ namespace
 	}
 
 	const int32 MenuTabCount = static_cast<int32>(EPlayerMenuTab::Count);
+	// Match the guide dialogue's eased camera move, and the research shot's lens.
+	constexpr float ShopCameraBlendTime = .32f;
+	constexpr float ShopCameraFOV = 53.f;
 
 	FButtonStyle MenuButtonStyle(FLinearColor Fill, FLinearColor Outline, float Radius)
 	{
@@ -131,7 +137,7 @@ void UPlayerMenuWidget::ToggleForPlayer(APlayerController* PC, AShootCharacter* 
 	OpenForPlayer(PC, Character, DesiredTab);
 }
 
-void UPlayerMenuWidget::OpenForPlayer(APlayerController* PC, AShootCharacter* Character, int32 DesiredTab)
+void UPlayerMenuWidget::OpenForPlayer(APlayerController* PC, AShootCharacter* Character, int32 DesiredTab, AActor* InShopkeeper)
 {
 	if (!PC || !PC->IsLocalController())
 	{
@@ -140,9 +146,18 @@ void UPlayerMenuWidget::OpenForPlayer(APlayerController* PC, AShootCharacter* Ch
 	UPlayerMenuWidget* Menu = FindMenu(PC);
 	if (Menu && Menu->IsMenuOpen())
 	{
+		if (IsValid(InShopkeeper) && Menu->Shopkeeper.Get() != InShopkeeper)
+		{
+			Menu->RestoreShopCamera();
+			Menu->Shopkeeper = InShopkeeper;
+		}
 		if (DesiredTab != INDEX_NONE && DesiredTab != Menu->GetCurrentTab())
 		{
 			Menu->SelectTab(DesiredTab);
+		}
+		else if (InShopkeeper)
+		{
+			Menu->UpdateShopCamera();
 		}
 		return;
 	}
@@ -158,6 +173,7 @@ void UPlayerMenuWidget::OpenForPlayer(APlayerController* PC, AShootCharacter* Ch
 	}
 	Menu->OwnerController = PC;
 	Menu->OwnerPawn = Character;
+	Menu->Shopkeeper = InShopkeeper;
 	Menu->Open(DesiredTab);
 }
 
@@ -183,6 +199,8 @@ void UPlayerMenuWidget::NativeConstruct()
 
 void UPlayerMenuWidget::NativeDestruct()
 {
+	RestoreShopCamera();
+	Shopkeeper.Reset();
 	// 注意：不要在这里清空页面的关闭回调——回调可能正在执行（页面关闭按钮 → 菜单关闭 → 析构）
 	if (UShopScreenWidget* Shop = ShopPage)
 	{
@@ -355,6 +373,7 @@ void UPlayerMenuWidget::Open(int32 TabIndex)
 	ShowCurrentPage();
 	RefreshTabVisuals();
 	SetMenuInputEnabled(true);
+	UpdateShopCamera();
 }
 
 void UPlayerMenuWidget::Close()
@@ -364,6 +383,8 @@ void UPlayerMenuWidget::Close()
 		return;
 	}
 	bOpen = false;
+	RestoreShopCamera();
+	Shopkeeper.Reset();
 
 	if (UShopScreenWidget* Shop = ShopPage)
 	{
@@ -397,6 +418,71 @@ void UPlayerMenuWidget::SelectTab(int32 TabIndex)
 	TabPopTime = 0.f;
 	ShowCurrentPage();
 	RefreshTabVisuals();
+	UpdateShopCamera();
+}
+
+void UPlayerMenuWidget::UpdateShopCamera()
+{
+	if (CurrentTab != static_cast<int32>(EPlayerMenuTab::Shop))
+	{
+		RestoreShopCamera();
+		return;
+	}
+	auto* PC = OwnerController.Get();
+	const auto* Seller = Shopkeeper.Get();
+	const auto* Pawn = OwnerPawn.Get();
+	auto* World = GetWorld();
+	const auto* GI = GetGameInstance();
+	if (!bOpen || ShopCamera.IsValid() || !PC || !PC->PlayerCameraManager || !Seller || !Pawn || PC->GetPawn() != Pawn
+		|| !World || World->bIsTearingDown || !GI || GI->GetNumLocalPlayers() != 1) return;
+
+	// Look from the customer's side of the counter, with the seller in the clear strip beside the shop UI.
+	const FVector Origin = Seller->GetActorLocation();
+	const FVector Focus = Origin + FVector(0, 0, 25);
+	FVector Approach = (Pawn->GetActorLocation() - Origin).GetSafeNormal2D();
+	if (Approach.IsNearlyZero()) Approach = Seller->GetActorForwardVector().GetSafeNormal2D();
+	// A three-quarter view keeps the camera from looking right through the customer.
+	const FVector Eye = Focus + Approach.RotateAngleAxis(25.0, FVector::UpVector) * 550.0 + FVector(0, 0, 205);
+	const FVector ToFocus = Focus - Eye;
+	const double ScreenAngle = FMath::Atan(MenuNavigation::MenuWindowRight * FMath::Tan(FMath::DegreesToRadians(ShopCameraFOV * .5f)));
+	// Offset the look horizontally, without rolling the horizon.
+	const double YawOffset = FMath::Asin(FMath::Sin(ScreenAngle) / ToFocus.GetSafeNormal().Size2D());
+	FRotator Facing = ToFocus.Rotation();
+	Facing.Yaw -= FMath::RadiansToDegrees(YawOffset);
+	Facing.Pitch = FMath::RadiansToDegrees(FMath::Atan2(ToFocus.Z, ToFocus.Size2D() * FMath::Cos(YawOffset)));
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	Params.Owner = PC;
+	auto* Camera = World->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), Eye, Facing, Params);
+	if (!Camera) return;
+
+	auto* Lens = Camera->GetCameraComponent();
+	Lens->SetConstraintAspectRatio(false);
+	Lens->SetFieldOfView(ShopCameraFOV);
+	Lens->bOverrideAspectRatioAxisConstraint = true;
+	Lens->SetAspectRatioAxisConstraint(AspectRatio_MaintainXFOV);
+	ShopCamera = Camera;
+	PreviousShopView = PC->GetViewTarget();
+	PC->SetViewTargetWithBlend(Camera, ShopCameraBlendTime, VTBlend_Cubic, 0.f, true);
+}
+
+void UPlayerMenuWidget::RestoreShopCamera()
+{
+	auto* Camera = ShopCamera.Get();
+	auto* Previous = PreviousShopView.Get();
+	ShopCamera.Reset();
+	PreviousShopView.Reset();
+	if (!Camera) return;
+
+	if (auto* PC = OwnerController.Get(); PC && PC->GetViewTarget() == Camera && !Camera->GetWorld()->bIsTearingDown)
+	{
+		if (!Previous || PC->GetPawn() != OwnerPawn.Get()) Previous = PC->GetPawn();
+		PC->SetViewTargetWithBlend(Previous, ShopCameraBlendTime, VTBlend_Cubic, 0.f, true);
+		// The camera manager may still be blending away from this actor.
+		Camera->SetLifeSpan(ShopCameraBlendTime + .1f);
+		return;
+	}
+	Camera->Destroy();
 }
 
 void UPlayerMenuWidget::CycleTab(int32 Direction)
@@ -557,6 +643,11 @@ void UPlayerMenuWidget::RefreshTabVisuals()
 void UPlayerMenuWidget::NativeTick(const FGeometry& Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
+	if (ShopCamera.IsValid() && (!Shopkeeper.IsValid() || !OwnerController.IsValid()
+		|| !OwnerPawn.IsValid() || OwnerController->GetPawn() != OwnerPawn.Get()))
+	{
+		RestoreShopCamera();
+	}
 	constexpr float Duration = .16f;
 	if (TabPopTime >= Duration || !TabIcons.IsValidIndex(CurrentTab)) return;
 	TabPopTime = FMath::Min(TabPopTime + DeltaTime, Duration);

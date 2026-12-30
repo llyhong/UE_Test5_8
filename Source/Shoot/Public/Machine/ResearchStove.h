@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Data/TrialMethod.h"
 #include "Interaction/InteractionConfig.h"
 #include "GameFramework/Actor.h"
 #include "ResearchStove.generated.h"
@@ -14,9 +15,6 @@ class ULocalPlayer;
 class AItemActor;
 class AShootCharacter;
 class UResearchProgressWidget;
-
-UENUM(BlueprintType)
-enum class ETrialMethod : uint8 { Roast, Boil, Fry };
 
 /** 一条研究配方：投入指定食材（ItemID-数量）后研究一段时间，完成即解锁对应菜谱（FoodID） */
 USTRUCT(BlueprintType)
